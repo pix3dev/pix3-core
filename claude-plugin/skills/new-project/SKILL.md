@@ -48,6 +48,8 @@ editor in Chrome.
 If the user already described the game, write their description to `<folder>/design/brief.md`
 as they said it, and copy reference images they attached into `<folder>/design/refs/`. Do not
 turn it into a design document yourself — the session in the project does that with the kit.
+If they also said what the prototype is meant to test, or which game it follows, keep those words
+in the brief: the kit's design record starts from them.
 
 ## 4. Hand over
 

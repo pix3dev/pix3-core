@@ -40,12 +40,31 @@ what a pictogram means — give every icon and button one. Draw the pictograms a
 
 Write that translation (or the brief, when there are no references) to `design/GDD.md` with
 the first playable change; an existing game keeps its own design doc instead. Sections:
-**Pitch** (2 lines), **Loop** (3–5 lines), **Unlike the references**, **Not in this prototype**,
-**Decisions** (`X, because Y`, one line each), **Screens** (one line: each screen's focal point,
-its main action — `menu → play; result → again`), **Open questions**. It holds the intent the code
-cannot show: do not restate controls, numbers or anything the scenes and scripts already say.
-At most 60 lines; replace a superseded line, never append history. What is not decided yet is
-an open question — do not invent a design.
+
+- **Pitch** (2 lines).
+- **Hypothesis** (1–2 lines): what this prototype tests, for which player, and what you would
+  see in play if it holds or fails. It is the human's to state: when the brief does not say,
+  it is the first open question — do not make one up.
+- **Loop** (3–5 lines), one turn of it: starting state → the player's action → the reward →
+  what changed for the next turn. The mechanic, not the setting or the story.
+- **Like / unlike the references**: per reference, the mechanic taken as it is, then what
+  differs. Take a proven mechanic before designing a control scheme or an interface of your own.
+- **Not in this prototype**: what the Hypothesis does not need — meta, progression, a second
+  mode, content volume, anything built "for later".
+- **Decisions** (`X, because Y`, one line each). A departure from what the genre's players
+  expect (orientation, session length, control scheme) is a decision and carries its reason.
+- **Screens** (one line: each screen's focal point, its main action — `menu → play; result → again`).
+- **Open questions**.
+
+It holds the intent the code cannot show: do not restate controls, numbers or anything the
+scenes and scripts already say. At most 60 lines; replace a superseded line, never append
+history. What is not decided yet is an open question — do not invent a design.
+
+Before the first build, hold the Loop against what the engine has (the contents lists of the
+`pix3-*` skills). What Pix3 lacks for it — networked play, say — you name in one line, with the
+smaller loop or the workaround you chose, and write under **Decisions** or **Not in this
+prototype**: a prototype that waits on infrastructure tests nothing. Record the gap with
+`pix3 gap` once you have worked around it.
 
 Build and review a reusable UI kit using runtime UI nodes and skin textures:
 panels, slots, tabs, buttons, bars, icons, selected/pressed/disabled states.
@@ -131,6 +150,9 @@ Example — the layout `npm create pix3` sets up (`pix3 new`); other projects di
    A structural choice you made, and anything the human decided or rejected, goes into
    `design/GDD.md` in the same turn; shades, positions and numbers do not. If the game and the
    GDD disagree, say so and fix neither silently. Lines the human wrote are theirs to change.
+   A request that falls under **Not in this prototype** while the Hypothesis has no answer: say
+   so once, in one line, and build its smallest form that plays — the human's choice then
+   replaces the GDD line.
 2. **Sync, then re-read a scene before you edit it.** The human may have moved things in the
    editor a minute ago; a successful `pix3_sync` puts their unsaved edits on disk. Edit the lines
    you mean to change (search/replace), never regenerate a whole scene from memory. After

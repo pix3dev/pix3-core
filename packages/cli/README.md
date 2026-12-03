@@ -622,12 +622,16 @@ edited — replace that line with the three of the starter.
 
 **The design record.** The kit writes no design doc, and `pix3 new` no empty skeleton (it would
 rot). The kit's `AGENTS.md` has the agent write `design/GDD.md` with the first playable change and
-read it before any other file: pitch, loop, how the game differs from its references, what is not
-in the prototype, decisions as `X, because Y`, each screen's focal point (the line `pix3-verify` →
+read it before any other file: pitch, the hypothesis the prototype tests (the human's — an open
+question until they state it), the loop as one turn (state → action → reward → what changed), what
+is taken from the references and how the game differs, what is not in the prototype, decisions as
+`X, because Y` (a departure from the genre's format among them), each screen's focal point (the line `pix3-verify` →
 "Screens" checks the gallery against), open questions — at most 60 lines, superseded
 lines replaced, nothing the scenes and scripts already say. A structural choice, or anything the
 human decided or rejected, is recorded in the same turn, and the final report says which ("none"
-otherwise). It exists because intent, rejected options and scope otherwise live only in chat and
+otherwise). Before the first build the agent holds the loop against what the engine has and names
+what is missing; a request from "not in this prototype" is flagged once and built in its smallest
+form. It exists because intent, rejected options and scope otherwise live only in chat and
 are lost on a new thread, a compaction or a switch of agent — after which the next agent "fixes"
 a deliberate choice. A project with its own design doc keeps that one.
 
