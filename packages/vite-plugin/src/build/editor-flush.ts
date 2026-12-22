@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs';
 
 import { devJsonPath, type DevInfo } from '../dev-info.ts';
+import { askHello } from './hello.ts';
 
 /**
  * Before a build reads the disk (plan §B.6 «npm run build, pix3 check, pix3 smoke»): if
  * `.pix3/dev.json` points at a live dev server, ask it to flush the editor's unsaved scenes first
  * (`POST /__pix3/api/flush`, up to {@link FLUSH_TIMEOUT_MS}). A server that refuses the
- * connection is gone (a stale `dev.json` after a crash); one that accepts it but does not answer
+ * connection, or whose `hello` is not this project's Pix3 editor, is gone (a stale `dev.json` after
+ * a crash, the port reused); one that accepts it but does not answer
  * `hello` within {@link PROBE_TIMEOUT_MS} is alive and busy, and — like an editor that cannot flush
  * in time — is `E_EDITOR_UNSYNCED`: the build would otherwise ship a scene older than what the
  * designer sees.
@@ -43,9 +45,7 @@ export const describeEditorFlush = (result: EditorFlushResult): string | null =>
     case 'no-editor':
       return `dev server at ${result.url}: no editor tab open`;
     case 'no-server':
-      return result.url
-        ? `no dev server at ${result.url} (${result.reason}): .pix3/dev.json is stale`
-        : null;
+      return result.url ? `.pix3/dev.json is stale: ${result.url} ${result.reason}` : null;
     case 'skipped':
       return null;
   }
@@ -71,16 +71,6 @@ const readDevInfo = (root: string): DevInfo | null => {
 const fetchWithTimeout = (url: string, init: RequestInit, timeoutMs: number): Promise<Response> =>
   fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 
-const isTimeout = (error: unknown): boolean =>
-  error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-
-const causeOf = (error: unknown): string => {
-  const cause = (error as { cause?: { code?: unknown; message?: unknown } } | null)?.cause;
-  if (typeof cause?.code === 'string') return cause.code;
-  if (typeof cause?.message === 'string') return cause.message;
-  return error instanceof Error ? error.message : String(error);
-};
-
 /**
  * Flush the editor that `.pix3/dev.json` points at, if any. Throws {@link EditorUnsyncedError}
  * when an editor is connected but did not confirm the flush in time.
@@ -100,19 +90,16 @@ export const flushEditorBeforeBuild = async (
   const timeoutMs = options.timeoutMs ?? FLUSH_TIMEOUT_MS;
   const api = `${info.url.endsWith('/') ? info.url : `${info.url}/`}__pix3/api/`;
   const probeMs = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
-  try {
-    const hello = await fetchWithTimeout(`${api}hello`, {}, probeMs);
-    // Something else answers on that port now (the server is gone, the port reused).
-    if (!hello.ok) return { status: 'no-server', url: info.url, reason: `HTTP ${hello.status}` };
-  } catch (error) {
-    if (isTimeout(error)) {
-      throw new EditorUnsyncedError(
-        `The Pix3 dev server at ${info.url} accepted the connection but did not answer within ` +
-          `${probeMs / 1000} s, so its editor's unsaved scenes could not be flushed. Retry once ` +
-          `it responds, stop it (a stale .pix3/dev.json is ignored), or skip with PIX3_NO_SYNC=1.`
-      );
-    }
-    return { status: 'no-server', url: info.url, reason: causeOf(error) };
+  const hello = await askHello(info.url, { root, timeoutMs: probeMs });
+  if (hello.status === 'absent') {
+    return { status: 'no-server', url: info.url, reason: hello.reason };
+  }
+  if (hello.status === 'timeout') {
+    throw new EditorUnsyncedError(
+      `The Pix3 dev server at ${info.url} accepted the connection but did not answer within ` +
+        `${probeMs / 1000} s, so its editor's unsaved scenes could not be flushed. Retry once ` +
+        `it responds, stop it (a stale .pix3/dev.json is ignored), or skip with PIX3_NO_SYNC=1.`
+    );
   }
   let reply: {
     ok?: boolean;

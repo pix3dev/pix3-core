@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { findUp, logTail } from '../fs-util.ts';
+import { askHello } from './hello.ts';
 
 /**
  * The dev server half of `pix3 editor` (plan §D.3, §D.4 step 1): `.pix3/dev.json` is where the
@@ -43,24 +44,26 @@ export const readDevInfo = (root: string): DevInfo | null => {
   }
 };
 
-/** `GET <url>__pix3/api/hello` answers → the dev server behind `dev.json` is alive. */
-export const probeDevServer = async (
-  url: string,
-  fetchImpl: typeof fetch = fetch
-): Promise<boolean> => {
-  const api = `${url.endsWith('/') ? url : `${url}/`}__pix3/api/hello`;
-  try {
-    const response = await fetchImpl(api, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-    return response.ok;
-  } catch {
-    return false;
-  }
-};
-
 export type DevServerFound =
   | { readonly status: 'live'; readonly info: DevInfo }
-  | { readonly status: 'stale'; readonly info: DevInfo }
+  /** `reason` completes "<url> …": does not answer, another program, another project. */
+  | { readonly status: 'stale'; readonly info: DevInfo; readonly reason: string }
   | { readonly status: 'none' };
+
+/**
+ * Whether a Pix3 dev server (of the project at `root`, when given) answers at `url`: null, or why
+ * not (completes "<url> …").
+ */
+export const whyNotDevServer = async (
+  url: string,
+  options: { readonly root?: string; readonly fetch?: typeof fetch } = {}
+): Promise<string | null> => {
+  const hello = await askHello(url, { ...options, timeoutMs: PROBE_TIMEOUT_MS });
+  if (hello.status === 'pix3') return null;
+  return hello.status === 'absent'
+    ? hello.reason
+    : `does not answer within ${PROBE_TIMEOUT_MS / 1000} s`;
+};
 
 /** What `dev.json` says, checked against the server itself. */
 export const findDevServer = async (
@@ -69,9 +72,8 @@ export const findDevServer = async (
 ): Promise<DevServerFound> => {
   const info = readDevInfo(root);
   if (!info) return { status: 'none' };
-  return (await probeDevServer(info.url, fetchImpl))
-    ? { status: 'live', info }
-    : { status: 'stale', info };
+  const reason = await whyNotDevServer(info.url, { root, fetch: fetchImpl });
+  return reason === null ? { status: 'live', info } : { status: 'stale', info, reason };
 };
 
 /** `node_modules/vite/bin/vite.js` as the project resolves it (the root or an ancestor). */
@@ -119,7 +121,11 @@ export const startDevServer = async (
   while (Date.now() < deadline) {
     if (child.exitCode !== null) break;
     const info = readDevInfo(root);
-    if (info && info.pid !== stale?.pid && (await probeDevServer(info.url, options.fetch))) {
+    if (
+      info &&
+      info.pid !== stale?.pid &&
+      (await whyNotDevServer(info.url, { root, fetch: options.fetch })) === null
+    ) {
       return info;
     }
     await sleep(200);

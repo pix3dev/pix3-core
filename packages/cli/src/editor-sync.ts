@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { askHello } from './editor/hello.ts';
+
 /**
  * Before `pix3 check` / `pix3 smoke` read the project (plan §B.6 «npm run build, pix3 check,
  * pix3 smoke»): if `.pix3/dev.json` points at a live dev server, ask it to flush the editor's
  * unsaved scenes first (`POST /__pix3/api/flush`, up to {@link EDITOR_FLUSH_TIMEOUT_MS}). A
- * server that refuses the connection is gone (a stale `dev.json`); one that accepts it but does
+ * server that refuses the connection, or whose `hello` is not this project's Pix3 editor, is gone
+ * (a stale `dev.json`, the port reused); one that accepts it but does
  * not answer `hello` in time, or an editor that cannot flush in time, is `E_EDITOR_UNSYNCED`, because the check would otherwise judge a scene older
  * than what the designer sees. `--no-sync` skips the step.
  *
@@ -64,20 +67,17 @@ export const syncEditor = async (
   const timeoutMs = options.timeoutMs ?? EDITOR_FLUSH_TIMEOUT_MS;
   const api = `${url.endsWith('/') ? url : `${url}/`}__pix3/api/`;
   const probeMs = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
-  try {
-    const hello = await fetch(`${api}hello`, { signal: AbortSignal.timeout(probeMs) });
-    if (!hello.ok) return { status: 'no-server' };
-  } catch (error) {
-    // Refused: the server is gone (a stale `dev.json`). Accepted but silent: alive and busy, so
-    // the editor's unsaved scenes are unknown — the same answer as a flush that timed out.
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      return {
-        status: 'unsynced',
-        url,
-        reason: `the dev server accepted the connection but did not answer within ${probeMs / 1000} s`,
-      };
-    }
-    return { status: 'no-server' };
+  const hello = await askHello(url, { root: projectRoot, timeoutMs: probeMs });
+  // Refused, or someone else on the port: this project's server is gone (a stale `dev.json`).
+  if (hello.status === 'absent') return { status: 'no-server' };
+  // Accepted but silent: alive and busy, so the editor's unsaved scenes are unknown — the same
+  // answer as a flush that timed out.
+  if (hello.status === 'timeout') {
+    return {
+      status: 'unsynced',
+      url,
+      reason: `the dev server accepted the connection but did not answer within ${probeMs / 1000} s`,
+    };
   }
   try {
     const response = await fetch(`${api}flush`, {

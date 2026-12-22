@@ -542,7 +542,7 @@ const resolveTarget = async (
     // nothing (PipeBlast lab B2): say the server is down instead of falling back to an old build.
     if (found.status === 'stale') {
       return {
-        error: `the dev server in .pix3/dev.json (${found.info.url}) does not answer — start it (\`npm run dev\`, or \`npx pix3 editor\`), or play the build with \`pix3 play dist\``,
+        error: `the dev server in .pix3/dev.json (${found.info.url}) ${found.reason} — start it (\`npm run dev\`, or \`npx pix3 editor\`), or play the build with \`pix3 play dist\``,
       };
     }
     if (args.target === 'dev') {

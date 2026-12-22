@@ -377,8 +377,9 @@ describe('exit codes and coverage', () => {
     const root = newRecipe();
     const server = createServer((req, res) => {
       res.setHeader('Content-Type', 'application/json');
-      if (req.url?.endsWith('/__pix3/api/hello')) res.end('{"ok":true}');
-      else if (req.url?.endsWith('/__pix3/api/flush')) {
+      if (req.url?.endsWith('/__pix3/api/hello')) {
+        res.end('{"root":"/no/such/root","revision":"r1","versions":{"plugin":"2.0.0"}}');
+      } else if (req.url?.endsWith('/__pix3/api/flush')) {
         res.end('{"ok":false,"reason":"gesture_in_progress","editor":true}');
       } else {
         res.statusCode = 404;

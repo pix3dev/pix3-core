@@ -14,6 +14,9 @@ import {
 
 /** The flush before a build tells a gone server from a busy one (`.pix3/dev.json` exists). */
 
+/** The plugin's answer; its root is not on this machine, so it is any project's server. */
+const HELLO = { root: '/no/such/root', revision: 'r1', versions: { plugin: '2.0.0' } };
+
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();
@@ -49,7 +52,7 @@ describe('flushEditorBeforeBuild', () => {
     expect(result).toEqual({
       status: 'no-server',
       url: `http://127.0.0.1:${port}/`,
-      reason: 'ECONNREFUSED',
+      reason: 'does not answer (ECONNREFUSED)',
     });
   });
 
@@ -75,6 +78,28 @@ describe('flushEditorBeforeBuild', () => {
     cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     expect(await flushEditorBeforeBuild(root, { skip: false })).toEqual({ status: 'no-server' });
   });
+
+  it('a port someone else has now is a stale dev.json, never flushed', async () => {
+    const other = mkdtempSync(join(tmpdir(), 'pix3-other-'));
+    cleanup.push(() => rmSync(other, { recursive: true, force: true }));
+    const answers = [
+      '<!doctype html><title>a game</title>',
+      '{"ok":true}',
+      JSON.stringify({ ...HELLO, root: other }),
+    ];
+    for (const answer of answers) {
+      const methods: (string | undefined)[] = [];
+      const port = await listen(
+        createServer((request, response) => {
+          methods.push(request.method);
+          response.end(answer);
+        })
+      );
+      const result = await flushEditorBeforeBuild(projectPointingAt(port), { skip: false });
+      expect(result.status).toBe('no-server');
+      expect(methods).toEqual(['GET']);
+    }
+  });
 });
 
 describe('flushEditorBeforeBuild: what the flush wrote', () => {
@@ -82,7 +107,7 @@ describe('flushEditorBeforeBuild: what the flush wrote', () => {
     const port = await listen(
       createServer((request, response) => {
         response.setHeader('Content-Type', 'application/json');
-        response.end(JSON.stringify(request.url?.endsWith('/flush') ? reply : { ok: true }));
+        response.end(JSON.stringify(request.url?.endsWith('/flush') ? reply : HELLO));
       })
     );
     return projectPointingAt(port);

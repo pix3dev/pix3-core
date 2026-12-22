@@ -13,9 +13,9 @@ import {
 import { readChromeState } from './chrome-state.ts';
 import {
   findDevServer,
-  probeDevServer,
   startDevServer,
   stopDevServer,
+  whyNotDevServer,
   type DevInfo,
 } from './dev-server.ts';
 import {
@@ -227,13 +227,13 @@ export const runEditorCli = async (argv: readonly string[], io: EditorIo): Promi
   } else if (parsed.chromeOnly) {
     io.stderr(
       found.status === 'stale'
-        ? `pix3 editor: .pix3/dev.json points at ${found.info.url}, which does not answer; start the dev server (\`npm run dev\` or \`pix3 editor\` without --chrome-only).\n`
+        ? `pix3 editor: .pix3/dev.json points at ${found.info.url}, which ${found.reason}; start the dev server (\`npm run dev\` or \`pix3 editor\` without --chrome-only).\n`
         : 'pix3 editor: no .pix3/dev.json — start the dev server first (`npm run dev` or `pix3 editor` without --chrome-only).\n'
     );
     return 1;
   } else {
     if (found.status === 'stale') {
-      io.stdout(`Dev server recorded at ${found.info.url} does not answer; starting a new one.\n`);
+      io.stdout(`Dev server recorded at ${found.info.url} ${found.reason}; starting a new one.\n`);
     }
     try {
       info = await startDevServer(root, { port: parsed.devPort });
@@ -281,9 +281,11 @@ const runRemoteEditor = async (
   io: EditorIo,
   env: NodeJS.ProcessEnv
 ): Promise<number> => {
-  if (!(await probeDevServer(editorUrl.slice(0, -'__pix3/'.length)))) {
+  const gameUrl = editorUrl.slice(0, -'__pix3/'.length);
+  const reason = await whyNotDevServer(gameUrl);
+  if (reason !== null) {
     io.stderr(
-      `pix3 editor: ${editorUrl} does not answer as a Pix3 editor. Is the dev server running on the ` +
+      `pix3 editor: ${editorUrl} does not answer as a Pix3 editor: ${gameUrl} ${reason}. Is the dev server running on the ` +
         'remote host (`npm run editor` there) and its port forwarded here (VS Code: the Ports tab)?\n'
     );
     return 1;

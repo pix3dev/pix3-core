@@ -901,8 +901,9 @@ export class Count extends Script {
     });
     const server = createServer((req, res) => {
       res.setHeader('Content-Type', 'application/json');
-      if (req.url?.endsWith('/__pix3/api/hello')) res.end('{"ok":true}');
-      else res.end('{"ok":false,"reason":"timeout","editor":true}');
+      if (req.url?.endsWith('/__pix3/api/hello')) {
+        res.end('{"root":"/no/such/root","revision":"r1","versions":{"plugin":"2.0.0"}}');
+      } else res.end('{"ok":false,"reason":"timeout","editor":true}');
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();

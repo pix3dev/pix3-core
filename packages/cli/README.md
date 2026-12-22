@@ -716,8 +716,10 @@ is gitignored in the starters: the file stays with the checkout.
 Plan §D.3 / §D.4 / §D.5. Idempotent; run it from the project (or `--project <dir>`):
 
 1. **Dev server.** `.pix3/dev.json` (written by `@pix3/vite-plugin` while Vite listens: `url`,
-   `editorUrl`, `port`, `pid`) is probed with `GET <url>__pix3/api/hello`. A live server is
-   reused; a stale record is ignored and `node_modules/vite/bin/vite.js` is started **detached**
+   `editorUrl`, `port`, `pid`) is probed with `GET <url>__pix3/api/hello`: the
+   answer has to be the plugin's JSON (`versions.plugin`, `revision`, `root`) for this very
+   project, a bare 200 is not enough (`src/editor/hello.ts`). A live server is reused; a stale
+   record (no answer, another program or another project on the port) is reported and ignored, and `node_modules/vite/bin/vite.js` is started **detached**
    (`process.execPath`, `cwd` = the project, output in `.pix3/dev.log`), and the command waits
    up to 15 s for the new `dev.json`. `--port <n>` passes `--port --strictPort` to Vite.
    `--stop` sends SIGTERM to the recorded pid (and drops a record whose process is gone).
@@ -843,7 +845,7 @@ booted, frames went by, nothing threw, the bot or the run passed; 1 = otherwise 
 `running` with no frame counted is an error too); 2 = could not run. Code: `src/play/`.
 
 The dev server is the one `.pix3/dev.json` names, asked first (`/__pix3/api/hello`): a server that
-does not answer is refused with exit 2 (start it, or play `dist` explicitly) — the run does not
+does not answer, or is not this project's Pix3 editor, is refused with exit 2 (start it, or play `dist` explicitly) — the run does not
 fall back to an old build. A page that never gets a running player says why: the navigation error,
 or the page's requests that failed or answered ≥ 400 (a module Vite refused).
 

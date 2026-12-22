@@ -10,6 +10,9 @@ import { describeEditorSync, syncEditor } from './editor-sync.ts';
 
 /** `pix3 check` / `smoke` tell a gone dev server from a busy one (the plugin's rule, P13). */
 
+/** The plugin's answer; its root is not on this machine, so it is any project's server. */
+const HELLO = { root: '/no/such/root', revision: 'r1', versions: { plugin: '2.0.0' } };
+
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();
@@ -50,6 +53,28 @@ describe('syncEditor', () => {
     await new Promise<void>(resolve => server.close(() => resolve()));
     expect(await syncEditor(projectPointingAt(port))).toEqual({ status: 'no-server' });
   });
+
+  it('a port someone else has now is a stale dev.json, never flushed', async () => {
+    const other = mkdtempSync(join(tmpdir(), 'pix3-other-'));
+    cleanup.push(() => rmSync(other, { recursive: true, force: true }));
+    const answers = [
+      '<!doctype html><title>a game</title>',
+      '{"ok":true}',
+      JSON.stringify({ ...HELLO, root: other }),
+    ];
+    for (const answer of answers) {
+      const methods: (string | undefined)[] = [];
+      const port = await listen(
+        createServer((request, response) => {
+          methods.push(request.method);
+          response.end(answer);
+        })
+      );
+      const result = await syncEditor(projectPointingAt(port));
+      expect(result.status).toBe('no-server');
+      expect(methods).toEqual(['GET']);
+    }
+  });
 });
 
 describe('syncEditor: what the flush wrote', () => {
@@ -57,7 +82,7 @@ describe('syncEditor: what the flush wrote', () => {
     const port = await listen(
       createServer((request, response) => {
         response.setHeader('Content-Type', 'application/json');
-        response.end(JSON.stringify(request.url?.endsWith('/flush') ? reply : { ok: true }));
+        response.end(JSON.stringify(request.url?.endsWith('/flush') ? reply : HELLO));
       })
     );
     return projectPointingAt(port);

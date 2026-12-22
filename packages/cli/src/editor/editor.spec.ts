@@ -82,6 +82,9 @@ const freePort = async (): Promise<number> => {
   return port;
 };
 
+/** What the plugin answers; its root is not on this machine, so it is any project's server. */
+const HELLO = { root: '/no/such/root', revision: 'r1', versions: { plugin: '2.0.0-alpha.2' } };
+
 let counter = 0;
 const project = (devJson?: Record<string, unknown>): string => {
   const root = join(scratch, `p${++counter}`);
@@ -110,7 +113,7 @@ describe('dev server discovery (.pix3/dev.json)', () => {
   });
 
   it('tells a live server from a stale record by asking /__pix3/api/hello', async () => {
-    const port = await serve({ '/__pix3/api/hello': { ok: true } });
+    const port = await serve({ '/__pix3/api/hello': HELLO });
     const live = project({
       url: `http://127.0.0.1:${port}/`,
       editorUrl: `http://127.0.0.1:${port}/__pix3/`,
@@ -127,6 +130,38 @@ describe('dev server discovery (.pix3/dev.json)', () => {
     });
     expect((await findDevServer(stale)).status).toBe('stale');
     expect((await findDevServer(project())).status).toBe('none');
+  });
+
+  it('takes only a Pix3 editor of this project for live, not any 200', async () => {
+    const recordAt = (port: number): Record<string, unknown> => ({
+      url: `http://127.0.0.1:${port}/`,
+      editorUrl: `http://127.0.0.1:${port}/__pix3/`,
+      port,
+      pid: 1,
+    });
+    // An SPA server: index.html for every path.
+    const spa = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<!doctype html><title>a game</title>');
+    });
+    servers.push(spa);
+    await new Promise<void>(resolve => spa.listen(0, '127.0.0.1', resolve));
+    const address = spa.address();
+    const spaPort = typeof address === 'object' && address ? address.port : 0;
+    const notPix3 = { status: 'stale', reason: expect.stringContaining('is not a Pix3 dev') };
+    expect(await findDevServer(project(recordAt(spaPort)))).toMatchObject(notPix3);
+    const otherJson = await serve({ '/__pix3/api/hello': { ok: true } });
+    expect(await findDevServer(project(recordAt(otherJson)))).toMatchObject(notPix3);
+    // Another project's editor took the port; this project's own one is live.
+    const other = project();
+    const otherPort = await serve({ '/__pix3/api/hello': { ...HELLO, root: other } });
+    const mine = project(recordAt(otherPort));
+    expect(await findDevServer(mine)).toMatchObject({
+      status: 'stale',
+      reason: `serves another Pix3 project (${other})`,
+    });
+    writeFileSync(join(other, '.pix3', 'dev.json'), JSON.stringify(recordAt(otherPort)));
+    expect((await findDevServer(other)).status).toBe('live');
   });
 
   it('finds vite through the project or an ancestor node_modules', () => {
@@ -359,7 +394,7 @@ describe('pix3 editor', () => {
   });
 
   it('with a live server: --no-chrome stops after it, SSH skips Chrome, no Chrome is explained', async () => {
-    const port = await serve({ '/__pix3/api/hello': { ok: true } });
+    const port = await serve({ '/__pix3/api/hello': HELLO });
     const root = project({
       url: `http://127.0.0.1:${port}/`,
       editorUrl: `http://127.0.0.1:${port}/__pix3/`,
@@ -407,7 +442,7 @@ describe('pix3 editor', () => {
     };
   };
   const liveProject = async () => {
-    const port = await serve({ '/__pix3/api/hello': { ok: true } });
+    const port = await serve({ '/__pix3/api/hello': HELLO });
     return {
       root: project({
         url: `http://127.0.0.1:${port}/`,
@@ -581,11 +616,22 @@ describe('pix3 editor', () => {
     expect(run.err()).toContain('does not answer as a Pix3 editor');
   });
 
+  it('--url refuses a server that answers 200 to every path', async () => {
+    const spa = createServer((_req, res) => res.end('<!doctype html><title>a game</title>'));
+    servers.push(spa);
+    await new Promise<void>(resolve => spa.listen(0, '127.0.0.1', resolve));
+    const address = spa.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const run = io(scratch, { PIX3_HOME: join(scratch, 'home-spa') });
+    expect(await runEditorCli(['--url', `http://127.0.0.1:${port}/`], run.io)).toBe(1);
+    expect(run.err()).toContain('is not a Pix3 dev server');
+  });
+
   it.skipIf(process.platform === 'win32')(
     'Remote SSH: the human side opens the forwarded editor and prints the token copy; the remote side sees the forward',
     async () => {
       // The human's machine: no project, the editor of a remote dev server through a forward.
-      const hello = await serve({ '/__pix3/api/hello': { ok: true } });
+      const hello = await serve({ '/__pix3/api/hello': HELLO });
       const editorUrl = `http://127.0.0.1:${hello}/__pix3/`;
       const fake = fakeChrome('fake-chrome-remote');
       const cdp = await freePort();
