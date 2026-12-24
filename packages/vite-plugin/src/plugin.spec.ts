@@ -338,7 +338,7 @@ describe('the sound lab', () => {
       'node_modules/@pix3/cli/package.json': '{ "name": "@pix3/cli", "type": "module" }',
       'node_modules/@pix3/cli/dist/sound-lab/server.js': lab,
     });
-    const { root } = project;
+    const root = project.root.replaceAll('\\', '/'); // as Vite has it, on Windows too
     const read = await project.fetch('/__pix3/api/sound/take?id=door');
     expect(await read.json()).toEqual({ root, method: 'GET', path: 'take', id: 'door' });
     expect((await project.fetch('/__pix3/api/sound/pick', { method: 'POST' })).status).toBe(403);
