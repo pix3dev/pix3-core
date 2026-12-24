@@ -2,13 +2,14 @@ import type { ProjectSound, SoundState } from '../project-sounds.ts';
 
 /** What the lab's page and its server say to each other (`server.ts` ↔ `client.ts`). Types only. */
 
-/** A generation asked for: one per sound at a time. */
+/** One take asked for; they are made in the order asked. */
 export interface LabJob {
+  /** The job's own number, for `cancel`. */
+  readonly job: number;
+  /** The sound it is for. */
   readonly id: string;
   readonly running: boolean;
-  /** Takes still to come. */
-  readonly left: number;
-  /** The last line about it: what is being downloaded, how long a take took. */
+  /** The last line about it: what is being downloaded, that the model loads. */
   readonly note: string;
 }
 
@@ -18,8 +19,12 @@ export interface LabSound extends ProjectSound {
   readonly target: string;
   /** Changes with the finished file's bytes; null when there is none. */
   readonly version: string | null;
-  /** Take names, in order. */
+  /** Take names, oldest first. */
   readonly takes: readonly string[];
+  /** The prompt of each generated take. */
+  readonly prompts?: Readonly<Record<string, string>>;
+  /** An agent that waited for comments was given this one. */
+  readonly given?: boolean;
   /** Why its last generation failed. */
   readonly error?: string;
 }
@@ -27,6 +32,8 @@ export interface LabSound extends ProjectSound {
 export interface LabState {
   readonly sounds: readonly LabSound[];
   readonly jobs: readonly LabJob[];
+  /** An agent will see a comment at once (`pix3 sound list --wait`). */
+  readonly agentWaiting?: boolean;
   readonly model: {
     readonly title: string;
     readonly installed: boolean;

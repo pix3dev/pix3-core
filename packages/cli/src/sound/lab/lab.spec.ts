@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { encodeWav16 } from '../../sfx/synth.ts';
 import { SAMPLE_RATE } from '../finish.ts';
-import { readSounds } from '../project-sounds.ts';
+import { readSounds, waitForComment } from '../project-sounds.ts';
 import { SOUND_MODEL } from '../catalog.ts';
 import { writeTake, type TakeRequest } from '../takes.ts';
 import type { LabSound, LabStateAnswer } from './api.ts';
@@ -80,7 +80,6 @@ const work = (index = 0): void => {
   const { jobs, say } = workers[index];
   for (const { path, prompt, seconds, seed } of jobs.at(-1)!) {
     writeTake(path, tone, { model: SOUND_MODEL.id, prompt, seconds, seed });
-    say({ type: 'take' });
   }
   say({ type: 'done' });
 };
@@ -90,34 +89,44 @@ describe('the sound lab', () => {
     expect((await post('generate', { id: 'door' })).status).toBe(409);
     expect(workers).toHaveLength(0);
     expect((await post('generate', { id: 'door', acceptLicense: true })).status).toBe(200);
-    expect((await post('generate', { id: 'door' })).message).toContain('already');
-    await post('generate', { id: 'tap', takes: 2 });
+    await post('generate', { id: 'tap' });
+    await post('generate', { id: 'door' });
     expect(workers).toHaveLength(1);
-    expect(workers[0].jobs.map(job => job.map(take => take.seed))).toEqual([[1, 2, 3, 4]]);
     expect((await state()).state.jobs).toMatchObject([
-      { id: 'door', running: true, left: 4 },
-      { id: 'tap', running: false, left: 2 },
+      { id: 'door', running: true },
+      { id: 'tap', running: false },
+      { id: 'door', running: false },
     ]);
+    work();
     work();
     work();
     expect((await state()).state.jobs).toEqual([]);
     expect(await sound('door')).toMatchObject({ state: 'choose', version: null });
-    await post('generate', { id: 'door', takes: 1 });
-    expect(workers[0].jobs.at(-1)!.map(take => take.seed)).toEqual([5]);
+    const made = workers[0].jobs.map(job => job.map(({ prompt, seed }) => [prompt, seed]));
+    expect(made).toEqual([[[door.prompt, 1]], [[tap.prompt, 1]], [[door.prompt, 2]]]);
+    for (let i = 0; i < 17; i++) await post('generate', { id: 'door' });
+    expect((await post('generate', { id: 'door' })).status).toBe(409);
   });
 
-  it('generates the prompt as it is when its turn comes', async () => {
-    await post('generate', { id: 'door', acceptLicense: true });
+  it('queues a take with the words it was asked for with', async () => {
+    await post('generate', { id: 'tap', acceptLicense: true });
     await post('generate', { id: 'tap' });
     await post('update', { id: 'tap', prompt: 'glass click', seconds: 2 });
+    await post('generate', { id: 'tap' });
     work();
-    expect(workers[0].jobs.at(-1)![0]).toMatchObject({ prompt: 'glass click', seconds: 2 });
+    expect(workers[0].jobs.at(-1)).toMatchObject([{ prompt: tap.prompt, seconds: 1, seed: 2 }]);
+    work();
+    expect(workers[0].jobs.at(-1)).toMatchObject([{ prompt: 'glass click', seconds: 2, seed: 1 }]);
   });
 
   it('stops a job by its process and goes on with the next; a crash is told', async () => {
     await post('generate', { id: 'door', acceptLicense: true });
+    await post('generate', { id: 'door' });
     await post('generate', { id: 'tap' });
-    await post('cancel', { id: 'door' });
+    const { jobs } = (await state()).state;
+    await post('cancel', { job: jobs[1].job });
+    expect(workers[0].killed).toBe(false);
+    await post('cancel', { job: jobs[0].job });
     expect(workers[0].killed).toBe(true);
     expect((await state()).state.jobs).toMatchObject([{ id: 'tap', running: true }]);
     expect((await sound('door')).error).toBeUndefined();
@@ -143,6 +152,60 @@ describe('the sound lab', () => {
     await post('unpick', { id: 'door' });
     expect((await sound('door')).state).toBe('choose');
     expect(readFileSync(file)).toHaveLength(normal.length);
+  });
+
+  it('deletes takes but the one in the game, and does not make a deleted one again', async () => {
+    await post('generate', { id: 'door', acceptLicense: true });
+    work();
+    await post('generate', { id: 'door' });
+    work();
+    const [first, second] = (await sound('door')).takes;
+    expect((await sound('door')).prompts).toEqual({ [first]: door.prompt, [second]: door.prompt });
+    const cut = { from: 0, to: 0.5, fadeIn: 0, fadeOut: 0, gain: 0 };
+    await post('pick', { id: 'door', take: first, cut });
+    expect((await post('delete', { id: 'door', takes: [first] })).status).toBe(409);
+    expect((await post('delete', { id: 'door', takes: [second] })).status).toBe(200);
+    expect((await sound('door')).takes).toEqual([first]);
+    await post('generate', { id: 'door' });
+    expect(workers[0].jobs.at(-1)!.map(take => take.seed)).toEqual([3]);
+  });
+
+  it("keeps the game's own sound as the first take, once", async () => {
+    mkdirSync(join(root, 'audio'));
+    const file = join(root, 'audio/door.wav');
+    writeFileSync(file, encodeWav16(tone, SAMPLE_RATE));
+    expect(await sound('door')).toMatchObject({ state: 'choose', takes: ['original'] });
+    await post('generate', { id: 'door', acceptLicense: true });
+    work();
+    await post('generate', { id: 'door' });
+    work();
+    const { takes } = await sound('door');
+    expect(takes).toHaveLength(3);
+    expect(takes[0]).toBe('original');
+    const cut = { from: 0, to: 0.5, fadeIn: 0, fadeOut: 0, gain: 0 };
+    await post('pick', { id: 'door', take: takes[1], cut });
+    await post('delete', { id: 'door', takes: ['original'] });
+    await post('unpick', { id: 'door' });
+    expect((await sound('door')).takes).toEqual(takes.slice(1));
+    // There was none before the first pick: what is reopened is no original.
+    writeTake(join(root, '.pix3/sounds/takes/tap/a.wav'), tone, { source: 'a.wav' });
+    await post('pick', { id: 'tap', take: 'a', cut });
+    await post('unpick', { id: 'tap' });
+    expect((await sound('tap')).takes).toEqual(['a']);
+  });
+
+  it('says whether an agent is waiting for comments', async () => {
+    expect((await state()).state.agentWaiting).toBe(false);
+    const waiting = waitForComment(root, 5000);
+    expect((await state()).state.agentWaiting).toBe(true);
+    await post('update', { id: 'door', comment: 'too high' });
+    expect((await sound('door')).given).toBe(false);
+    expect(await waiting).toBe(true);
+    expect((await sound('door')).given).toBe(true);
+    await post('update', { id: 'door', comment: '' });
+    await post('update', { id: 'door', comment: 'too high' });
+    expect((await sound('door')).given).toBe(false);
+    expect((await state()).state.agentWaiting).toBe(false);
   });
 
   it('refuses a broken cut or change and leaves the files alone', async () => {

@@ -226,7 +226,7 @@ file. A disabled entry is not checked.
 
 ```text
 pix3 sound gen "heavy wooden door closes, latch click and a low thud, close, dry" --seconds 2
-                                                # -> 4 takes in .pix3/sounds/takes/
+                                                # -> 2 takes in .pix3/sounds/takes/
 pix3 sound gen "<the same prompt>" --seconds 2 --seed 3 --out audio/door.wav   # finish take 3
 pix3 sound status                               # installed? license accepted? where
 ```
@@ -281,20 +281,26 @@ where a take is missing, `build` keeps the finished file.
   person heard), `picked` (one an agent took so the game has a sound: nobody has listened yet),
   `choose` (takes), `new`. `pick` removes the comment; it records `picked` unless `--heard` says a
   person chose.
+- The sound the game had before the first pick is kept as the take `original`, the first in the
+  list ("before" in the lab): to compare with, or `pick <id> original` to go back to it.
 - `gen --sound <id> --more` counts on from the seeds the prompt already has takes of.
 
 ### The sound lab: listening and choosing over the running game
 
 On the dev server the menu of the "Pix3 editor" link has **Sounds**: a panel over the game that
 keeps running. It shows the list with states, and for a sound its takes, a waveform to trim, the
-level, the prompt, **4 more takes**, **Use in the game** and a comment for the agent. A take is
+level, the volume and the loop, a meter (the bar is the loudest 50 ms, the tick the peak, blue what
+sounds now), **Use in the game** and, beside it, a comment for the agent. The prompt is above the
+takes; **+** at their end queues one more take of it, each press another, so changed words can be
+queued without waiting; the tile after it takes a file. × or Delete drops a take. A take is
 played exactly as its file will be (the page runs the same `src/sound/finish.ts`), and an accepted
 one is heard in the game at once, without a reload. A row lights up when the game plays its sound,
 so a sound heard in play can be found by ear. The first generation shows the license there.
 
 The panel and the commands work on the same files through the same functions, so an agent can write
 the list, generate and act on comments while a person listens; each sees the other's changes within
-a second. The lab is this package's: `src/sound/lab/` → `dist/sound-lab/`, which
+a second. A comment reaches an agent that runs `pix3 sound list --wait` (it returns on the first
+comment); the panel says whether one is listening and otherwise offers a message to paste. The lab is this package's: `src/sound/lab/` → `dist/sound-lab/`, which
 `@pix3/vite-plugin` loads from the project and serves at `/__pix3/api/sound/`
 (`scripts/build-sound-lab.mjs`; a checkout needs it rerun after an edit). The model stays loaded in
 a process of its own between requests and is let go after 5 idle minutes.

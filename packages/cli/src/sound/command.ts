@@ -18,6 +18,7 @@ import {
   soundFile,
   SOUNDS_FILE,
   soundState,
+  waitForComment,
   type ProjectSound,
 } from './project-sounds.ts';
 import {
@@ -29,6 +30,7 @@ import {
   modelDir,
 } from './store.ts';
 import {
+  DEFAULT_TAKES,
   generateTakes,
   listTakes,
   nextSeed,
@@ -69,6 +71,8 @@ const FLAGS = {
   all: { type: 'boolean' },
   more: { type: 'boolean' },
   heard: { type: 'boolean' },
+  wait: { type: 'boolean' },
+  timeout: { type: 'string' },
   source: { type: 'string' },
   from: { type: 'string' },
   to: { type: 'string' },
@@ -92,7 +96,7 @@ type Flags = ReturnType<typeof parse>['values'];
 /** What each action takes besides `--json`. */
 const ACTIONS: Record<string, readonly Flag[]> = {
   gen: ['seconds', 'takes', 'seed', 'out', 'sound', 'all', 'more', 'accept-license'],
-  list: [],
+  list: ['wait', 'timeout'],
   import: ['source'],
   pick: ['from', 'to', 'fade-in', 'fade-out', 'gain', 'heard'],
   build: [],
@@ -178,7 +182,7 @@ const genForList = async (context: Context): Promise<number> => {
     throw new UsageError('--more counts on from the last seed: drop --seed');
   const seeds = {
     first: wholeFlag(flags, 'seed', 1, 0, 0xffffffff - MAX_TAKES),
-    count: wholeFlag(flags, 'takes', 4, 1, MAX_TAKES),
+    count: wholeFlag(flags, 'takes', DEFAULT_TAKES, 1, MAX_TAKES),
   };
   const root = projectRoot(io);
   const named = flags.sound ?? [];
@@ -214,7 +218,7 @@ const gen = async (context: Context): Promise<number> => {
   const seconds = wholeFlag(flags, 'seconds', 2, 1, MAX_SECONDS);
   const { out } = flags;
   const first = wholeFlag(flags, 'seed', 1, 0, 0xffffffff - MAX_TAKES);
-  const count = wholeFlag(flags, 'takes', out === undefined ? 4 : 1, 1, MAX_TAKES);
+  const count = wholeFlag(flags, 'takes', out === undefined ? DEFAULT_TAKES : 1, 1, MAX_TAKES);
   if (out !== undefined && !/\.wav$/i.test(out)) throw new UsageError('--out must end in .wav');
   if (out !== undefined && count > 1)
     throw new UsageError('--out finishes one take: drop --takes, and say which with --seed');
@@ -254,9 +258,14 @@ const gen = async (context: Context): Promise<number> => {
   return 0;
 };
 
-const list = ({ io, flags, words }: Context): number => {
+const list = async ({ io, flags, words }: Context): Promise<number> => {
   if (words.length > 0) throw new UsageError('list takes no arguments');
+  if (flags.timeout !== undefined && !flags.wait)
+    throw new UsageError('--timeout goes with --wait');
+  const timeout = numberFlag(flags, 'timeout', 3600, 1, 86400);
   const root = projectRoot(io);
+  if (flags.wait && !(await waitForComment(root, timeout * 1000)))
+    throw new Error(`no comment in ${timeout} s`);
   const sounds = readSounds(root).sounds.map(sound => ({
     id: sound.id,
     state: soundState(root, sound),

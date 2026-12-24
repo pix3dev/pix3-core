@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { normalizePath, type Plugin } from 'vite';
 import { WebSocket } from 'ws';
 
@@ -329,6 +329,7 @@ describe('the sound lab', () => {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ root, method: req.method, path, id: query.get('id') }));
     },
+    busy: () => globalThis.pix3LabBusy === true,
     close: () => {},
   });`;
 
@@ -343,6 +344,19 @@ describe('the sound lab', () => {
     expect((await project.fetch('/__pix3/api/sound/pick', { method: 'POST' })).status).toBe(403);
     const written = await project.mutate('/__pix3/api/sound/pick', { method: 'POST' });
     expect(await written.json()).toMatchObject({ method: 'POST', path: 'pick' });
+    // Updated under a running dev server: no restart.
+    await sleep(20);
+    project.write(
+      'node_modules/@pix3/cli/dist/sound-lab/server.js',
+      lab.replace('root, method', "version: 'new', method")
+    );
+    // Not over a lab that is generating.
+    vi.stubGlobal('pix3LabBusy', true);
+    const busy = await project.fetch('/__pix3/api/sound/take?id=door');
+    expect(await busy.json()).toMatchObject({ root });
+    vi.unstubAllGlobals();
+    const updated = await project.fetch('/__pix3/api/sound/take?id=door');
+    expect(await updated.json()).toMatchObject({ version: 'new' });
   });
 
   it('says what is missing in a project without the CLI', async () => {

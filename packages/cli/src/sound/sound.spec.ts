@@ -417,6 +417,17 @@ describe('pix3 sound', () => {
     expect((await run(['list'], { cwd })).out).toContain('"too long"');
   });
 
+  it('waits for a comment, and gives up in time', async () => {
+    const cwd = project([door]);
+    const late = await run(['list', '--wait', '--timeout', '1'], { cwd });
+    expect([late.code, late.err]).toEqual([1, 'pix3 sound: no comment in 1 s\n']);
+    writeFileSync(
+      join(cwd, 'design', 'sounds.json'),
+      JSON.stringify({ version: 1, sounds: [{ ...door, comment: 'too high' }] })
+    );
+    expect((await run(['list', '--wait'], { cwd })).out).toContain('"too high"');
+  });
+
   it('counts on from the takes there are with --more', async () => {
     const cwd = project([door]);
     expect((await run(['gen', '--all', '--more', '--takes', '2'], { cwd })).made).toEqual([1, 2]);
@@ -495,6 +506,7 @@ describe('pix3 sound', () => {
     [['gen', 'x', '--gain', '3'], 'gen takes no --gain'],
     [['gen', 'x', '--all'], 'take the prompt'],
     [['gen', 'x', '--more'], '--more goes with'],
+    [['list', '--timeout', '5'], 'goes with --wait'],
     [['gen', '--all', '--more', '--seed', '3'], 'drop --seed'],
     [['pick', 'door'], 'needs a sound id and a take'],
     [['gen'], 'needs a prompt'],

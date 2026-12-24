@@ -1,10 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 import { readTextOrNull, sha256Hex, writeAtomic } from '../fs-util.ts';
 import { encodeWav16 } from '../sfx/synth.ts';
 import type { SoundModel } from './catalog.ts';
-import { SAMPLE_RATE } from './finish.ts';
+import { ORIGINAL_TAKE, SAMPLE_RATE } from './finish.ts';
 import type { SoundGenerator } from './generator.ts';
 import { decodeWav } from './wav.ts';
 
@@ -42,6 +42,9 @@ export interface Take {
 export const takesDir = (root: string, soundId?: string): string =>
   join(root, '.pix3', 'sounds', 'takes', ...(soundId === undefined ? [] : [soundId]));
 
+/** Few: takes of one prompt are much alike, other words change more than another seed. */
+export const DEFAULT_TAKES = 2;
+
 /** The same prompt, length and model give the same name: a take is found again without an index. */
 export const takeStem = (model: SoundModel, prompt: string, seconds: number): string => {
   const words = prompt
@@ -73,27 +76,39 @@ export const writeTake = (path: string, samples: Float32Array, origin: TakeOrigi
 
 export const readTake = (path: string): Float32Array => decodeWav(readFileSync(path)).samples;
 
-export const listTakes = (root: string, soundId: string): Take[] => {
-  const dir = takesDir(root, soundId);
+/** Every origin in the folder, the original and then oldest first; a deleted take leaves its own behind. */
+const origins = (dir: string): { readonly path: string; readonly origin: TakeOrigin }[] => {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
-    .filter(file => file.endsWith('.wav'))
-    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
-    .flatMap(file => {
-      const path = join(dir, file);
-      const origin = readTextOrNull(`${path}.json`);
-      if (origin === null) return [];
-      return [{ name: file.slice(0, -4), path, origin: JSON.parse(origin) as TakeOrigin }];
+    .filter(file => file.endsWith('.wav.json'))
+    .map(file => {
+      const isOriginal = file === `${ORIGINAL_TAKE}.wav.json`;
+      return { file, madeAt: isOriginal ? 0 : statSync(join(dir, file)).mtimeMs };
+    })
+    .sort((a, b) => a.madeAt - b.madeAt || a.file.localeCompare(b.file, 'en', { numeric: true }))
+    .flatMap(({ file }) => {
+      const text = readTextOrNull(join(dir, file));
+      const path = join(dir, file.slice(0, -'.json'.length));
+      return text === null ? [] : [{ path, origin: JSON.parse(text) as TakeOrigin }];
     });
 };
 
-/** The first seed above those a sound's current prompt already has takes of. */
+/** A sound's takes in the order they were made. */
+export const listTakes = (root: string, soundId: string): Take[] =>
+  origins(takesDir(root, soundId))
+    .filter(({ path }) => existsSync(path))
+    .map(({ path, origin }) => ({ name: basename(path, '.wav'), path, origin }));
+
+/** The sound goes, its origin stays: `nextSeed` then does not make the same take again. */
+export const deleteTake = (take: Take): void => rmSync(take.path, { force: true });
+
+/** The first seed above those a sound's current prompt already had takes of. */
 export const nextSeed = (
   model: SoundModel,
   root: string,
   sound: { readonly id: string; readonly prompt: string; readonly seconds: number }
 ): number => {
-  const seeds = listTakes(root, sound.id).flatMap(({ origin }) =>
+  const seeds = origins(takesDir(root, sound.id)).flatMap(({ origin }) =>
     'seed' in origin &&
     origin.model === model.id &&
     origin.prompt === sound.prompt &&

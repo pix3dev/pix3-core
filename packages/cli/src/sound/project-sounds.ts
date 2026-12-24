@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 
 import { readTextOrNull, sha256Hex, writeAtomic } from '../fs-util.ts';
@@ -6,6 +6,7 @@ import { encodeWav16 } from '../sfx/synth.ts';
 import {
   defaultCut,
   finishSound,
+  ORIGINAL_TAKE,
   SAMPLE_RATE,
   SOUND_LEVELS,
   type SoundCut,
@@ -164,6 +165,24 @@ export const buildSound = (root: string, sound: ProjectSound): boolean => {
   return true;
 };
 
+/**
+ * The sound the game had before the first pick, as a take: to compare with and to go back to.
+ * Once: its origin file says it was done, also where there was nothing to keep.
+ */
+export const keepOriginal = (root: string, sound: ProjectSound, picking = false): void => {
+  const file = join(root, soundFile(sound));
+  const take = join(takesDir(root, sound.id), `${ORIGINAL_TAKE}.wav`);
+  if (sound.pick || existsSync(`${take}.json`) || !(picking || existsSync(file))) return;
+  const origin = { source: `${soundFile(sound)} before pix3 sound` };
+  try {
+    const samples = readSoundFile(file);
+    if (defaultCut(samples, SAMPLE_RATE)) return writeTake(take, samples, origin);
+  } catch {
+    // No sound there, or not one that can be read.
+  }
+  writeAtomic(`${take}.json`, `${JSON.stringify(origin, null, 2)}\n`);
+};
+
 /** Record the take as the sound's and write its file; the listener's comment is done with. */
 export const pickTake = (
   root: string,
@@ -183,6 +202,7 @@ export const pickTake = (
   };
   const problem = problemOf({ ...sound, pick });
   if (problem) throw new Error(`sound "${id}" ${problem}`);
+  keepOriginal(root, sound, true);
   // The file first: when it cannot be written, the list keeps the pick and the comment it had.
   if (!buildSound(root, { ...sound, pick })) throw new Error(`the take ${take.name} is gone`);
   return updateSound(root, id, entry => {
@@ -207,4 +227,53 @@ export const importTake = (
     source: origin.source ?? origin.name,
   });
   return name;
+};
+
+/** An agent waits for comments (`pix3 sound list --wait`): it says so here every second. */
+const waitingFile = (root: string): string => join(root, '.pix3', 'sounds', 'agent-waiting');
+const WAITING_FRESH_MS = 5000;
+
+export const isAgentWaiting = (root: string): boolean => {
+  const stat = statSync(waitingFile(root), { throwIfNoEntry: false });
+  return stat !== undefined && Date.now() - stat.mtimeMs < WAITING_FRESH_MS;
+};
+
+/** The comments a waiting agent was given, by sound id. */
+const givenFile = (root: string): string => join(root, '.pix3', 'sounds', 'agent-given.json');
+
+/** Whether an agent has this comment, as it is worded now. */
+export const givenComments = (root: string): ((sound: ProjectSound) => boolean) => {
+  const text = readTextOrNull(givenFile(root));
+  const given = text === null ? {} : (JSON.parse(text) as Record<string, string>);
+  return ({ id, comment }) => comment !== undefined && given[id] === comment;
+};
+
+/** The sound gets a new comment: the same words again are news to the agent. */
+export const forgetGiven = (root: string, id: string): void => {
+  const text = readTextOrNull(givenFile(root));
+  if (text === null) return;
+  const given = JSON.parse(text) as Record<string, string>;
+  delete given[id];
+  writeAtomic(givenFile(root), `${JSON.stringify(given)}\n`);
+};
+
+/** Until a listener has sent a sound back; false when the time ran out first. */
+export const waitForComment = async (root: string, timeoutMs: number): Promise<boolean> => {
+  const until = Date.now() + timeoutMs;
+  try {
+    for (;;) {
+      const comments = readSounds(root).sounds.flatMap(({ id, comment }) =>
+        comment ? [[id, comment]] : []
+      );
+      if (comments.length > 0) {
+        writeAtomic(givenFile(root), `${JSON.stringify(Object.fromEntries(comments))}\n`);
+        return true;
+      }
+      if (Date.now() >= until) return false;
+      writeAtomic(waitingFile(root), `${process.pid}\n`);
+      await new Promise(resolve => setTimeout(resolve, Math.min(1000, until - Date.now())));
+    }
+  } finally {
+    rmSync(waitingFile(root), { force: true });
+  }
 };

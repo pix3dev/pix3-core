@@ -10,7 +10,6 @@ import { generateTakes, type TakeRequest } from '../takes.ts';
 
 export type WorkerMessage =
   | { readonly type: 'note'; readonly line: string }
-  | { readonly type: 'take' }
   | { readonly type: 'done' }
   | { readonly type: 'error'; readonly message: string };
 
@@ -30,10 +29,7 @@ process.on('message', (takes: readonly TakeRequest[]) => {
     try {
       const ready = await (generator ??= load());
       send({ type: 'note', line: 'Generating…' });
-      for (const take of takes) {
-        await generateTakes(SOUND_MODEL, ready, [take], () => {});
-        send({ type: 'take' });
-      }
+      await generateTakes(SOUND_MODEL, ready, takes, () => {});
       send({ type: 'done' });
     } catch (error) {
       generator = null;

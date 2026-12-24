@@ -1,10 +1,12 @@
 import {
   defaultCut,
   finishSound,
+  measure,
   SAMPLE_RATE,
   SOUND_LEVELS,
   type SoundCut,
   type SoundLevel,
+  ORIGINAL_TAKE,
 } from '../finish.ts';
 import type { SoundState } from '../project-sounds.ts';
 import type { LabJob, LabSound, LabState, LabStateAnswer } from './api.ts';
@@ -38,14 +40,39 @@ const STATES: Record<SoundState, string> = {
   choose: 'takes to choose from',
   picked: 'picked by the agent, not heard yet',
   accepted: 'in the game',
-  rework: 'sent back to the agent',
+  rework: 'waits for the agent',
 };
 
 const svg = (body: string): string =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-// Feather `play`, `square`, `x`.
+// Feather `play`, `square`, `plus`, `download`, `repeat`, `message-square`, `x`.
 const PLAY = svg('<polygon points="6 3 20 12 6 21 6 3"/>');
 const STOP = svg('<rect x="5" y="5" width="14" height="14" rx="1"/>');
+const PLUS = svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>');
+const FROM_FILE = svg(
+  '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'
+);
+const REPEAT = svg(
+  '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>'
+);
+const TALK = svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>');
+/** A speaker with three waves; the style dims those above the level. */
+const SPEAKER = svg(
+  '<polygon points="10 6 6 9.5 2.5 9.5 2.5 14.5 6 14.5 10 18 10 6"/><path d="M13 9.6a3.6 3.6 0 0 1 0 4.8"/><path d="M16 7a7.4 7.4 0 0 1 0 10"/><path d="M19 4.4a11.2 11.2 0 0 1 0 15.2"/>'
+);
+const LEVEL_HINTS: Record<SoundLevel, string> = {
+  quiet: 'quiet, for a sound on every tap',
+  normal: 'normal',
+  loud: 'loud, for the rare: a win, an explosion',
+};
+/** The volume slider's ends, dB on top of the level. */
+const GAIN = 20;
+
+/** Said to an agent that is not listening. */
+const CALL_AGENT =
+  'I left comments on the sounds in the sound lab. Work through them, then keep listening: `npx pix3 sound list --wait` returns when I send a sound back.';
+/** The meter's quiet end, dBFS. */
+const FLOOR = -48;
 const CLOSE = svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>');
 
 type Child = Node | string;
@@ -104,6 +131,8 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
   let closed = false;
   const heardAt = new Map<string, number>();
   const versions = new Map<string, string | null>();
+  /** Takes made while the lab is open and not heard yet. */
+  const fresh = new Set<string>();
   const takeSamples = new Map<string, Promise<Float32Array>>();
 
   // --- the server ---
@@ -151,6 +180,10 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
 
   let audio: AudioContext | null = null;
   let source: AudioBufferSourceNode | null = null;
+  /** The row whose finished file plays. */
+  let playingFile: string | null = null;
+  /** The meter is about a finished file, also after its end (a tap is over at once). */
+  let fileMeasured = false;
   /** The playhead over the big wave: where in the take, seconds. */
   let head: { readonly from: number; readonly at: number; readonly length: number } | null = null;
 
@@ -160,17 +193,25 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
   /** Counts the stops: a sound still loading when one comes is not started. */
   let turn = 0;
   let frame = 0;
+  const animate = (): void => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(follow);
+  };
   const stop = (): void => {
     turn += 1;
     cancelAnimationFrame(frame);
+    hear();
     if (source) {
       source.onended = null;
       source.stop();
     }
     source = null;
     head = null;
+    playingFile = null;
     playButton.innerHTML = PLAY;
     drawBig();
+    renderList();
+    if (shownLive > 0) animate();
   };
 
   const play = (sound: Float32Array, loop: boolean, from: number | null): void => {
@@ -186,16 +227,38 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     source.connect(out.destination);
     source.onended = stop;
     source.start();
-    if (from === null) return;
-    head = { from, at: out.currentTime, length: buffer.duration };
-    playButton.innerHTML = STOP;
-    frame = requestAnimationFrame(follow);
+    startedAt = out.currentTime;
+    heardTo = 0;
+    if (from !== null) {
+      head = { from, at: out.currentTime, length: buffer.duration };
+      playButton.innerHTML = STOP;
+    }
+    animate();
   };
 
+  /** The playhead, and the live bar: it falls slowly, a tap of 30 ms is to be seen too. */
+  let shownLive = 0;
+  let startedAt = 0;
+  let heardTo = 0;
+  /** All that sounded since the last frame, however long ago: a slow game skips no tap. */
+  const hear = (): void => {
+    if (!source?.buffer || !audio) return;
+    const sound = source.buffer.getChannelData(0);
+    if (!source.loop && heardTo >= sound.length) return;
+    const from = heardTo % sound.length;
+    const to = Math.round((audio.currentTime - startedAt) * SAMPLE_RATE);
+    if (to <= heardTo) return;
+    const part = sound.subarray(from, from + to - heardTo);
+    heardTo = to;
+    shownLive = Math.max(shownLive, meterAt(measure(part, SAMPLE_RATE).peak));
+  };
   const follow = (): void => {
-    if (!head) return;
-    drawBig();
-    frame = requestAnimationFrame(follow);
+    if (closed) return;
+    if (head) drawBig();
+    shownLive = Math.max(0, shownLive - 1.5);
+    hear();
+    live.style.width = `${shownLive}%`;
+    if (source || shownLive > 0) animate();
   };
 
   const load = async (path: string): Promise<Float32Array> => {
@@ -215,11 +278,32 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     return loading;
   };
 
+  /** How far along the meter, percent. */
+  const meterAt = (db: number): number => Math.min(100, Math.max(0, (1 - db / FLOOR) * 100));
+  const showLevel = (sound: Float32Array | null, what: string): void => {
+    meter.hidden = levelText.hidden = !sound;
+    if (!sound) return;
+    const { peak, loudness } = measure(sound, SAMPLE_RATE);
+    body.style.width = `${meterAt(loudness)}%`;
+    tick.style.left = `${meterAt(peak)}%`;
+    levelText.textContent = `${what}peak ${peak.toFixed(1)} dB, loudness ${loudness.toFixed(1)} dB`;
+  };
+  /** The take shown, cut and levelled: what its file would be. */
+  const finished = (): Float32Array | null => {
+    const sound = current();
+    if (!sound || !samples || !cut) return null;
+    const { level = 'normal', loop = false } = sound;
+    return finishSound(samples, SAMPLE_RATE, cut, { level, loop });
+  };
+
   /** The take as the game will have it. */
   const playTake = (): void => {
     const sound = current();
     if (!sound || !samples || !cut) return;
+    if (take !== null && fresh.delete(take)) render();
     const { level = 'normal', loop = false } = sound;
+    fileMeasured = false;
+    showLevel(finished(), '');
     play(finishSound(samples, SAMPLE_RATE, cut, { level, loop }), loop, cut.from);
   };
 
@@ -228,7 +312,12 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     const mine = turn;
     load(`file?${new URLSearchParams({ id })}`).then(
       file => {
-        if (mine === turn) play(file, false, null);
+        if (mine !== turn) return;
+        play(file, false, null);
+        playingFile = id;
+        fileMeasured = true;
+        showLevel(file, `${id} in the game: `);
+        renderList();
       },
       (error: unknown) => say(error instanceof Error ? error.message : String(error), true)
     );
@@ -237,7 +326,7 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
   // --- the sound shown ---
 
   const current = (): LabSound | null => state?.sounds.find(sound => sound.id === selected) ?? null;
-  const jobOf = (id: string): LabJob | null => state?.jobs.find(job => job.id === id) ?? null;
+  const jobsOf = (id: string): LabJob[] => state?.jobs.filter(job => job.id === id) ?? [];
 
   const select = (id: string): void => {
     if (id === selected) return;
@@ -250,19 +339,25 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     seconds.value = String(sound?.seconds ?? '');
     comment.value = sound?.comment ?? '';
     license.hidden = true;
+    showNext = false;
+    talk(false);
     say('');
     render();
     const first = sound?.pick && sound.takes.includes(sound.pick.take) ? sound.pick.take : null;
     void openTake(first ?? sound?.takes.at(-1) ?? null, false);
   };
 
+  /** The next take made opens by itself: one was asked for and no other is being listened to. */
+  let showNext = false;
   const openTake = async (name: string | null, thenPlay: boolean): Promise<void> => {
     stop();
+    showNext = false;
     const id = selected;
     take = name;
     samples = null;
     cut = null;
     cutChanged = false;
+    fileMeasured = false;
     render();
     if (name === null) return;
     try {
@@ -314,6 +409,7 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     }
     license.hidden = true;
     const id = selected;
+    showNext = true;
     if (await flush()) await act(() => post('generate', { id, acceptLicense }));
   };
 
@@ -324,6 +420,18 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
       if (done && id === selected && cut === chosen) cutChanged = false;
       render();
     });
+  };
+
+  const remove = (names: readonly string[]): void => {
+    const id = selected;
+    // Its neighbour first: nothing is reopened later, over what the listener does by then.
+    if (take !== null && names.includes(take)) {
+      const all = current()?.takes ?? [];
+      const stays = (name: string): boolean => !names.includes(name);
+      const after = all.slice(all.indexOf(take)).find(stays) ?? all.filter(stays).at(-1);
+      void openTake(after ?? null, false);
+    }
+    void act(() => post('delete', { id, takes: names }));
   };
 
   const importFile = async (file: File): Promise<void> => {
@@ -342,6 +450,7 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     if (!cut) return;
     cut = { ...cut, ...change };
     cutChanged = true;
+    fileMeasured = false;
     render();
   };
 
@@ -360,23 +469,33 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
   const wave = el('canvas', { className: 'wave', title: 'Drag an edge to trim; press to play' });
   const playButton = iconButton(PLAY, 'Play the take as the game will');
   playButton.onclick = () => (head ? stop() : playTake());
-  const gain = el('input', { type: 'number', step: '1', min: '-40', max: '20' });
-  gain.oninput = () => trim({ gain: Math.min(20, Math.max(-40, Number(gain.value) || 0)) });
+  const gain = el('input', {
+    type: 'range',
+    step: '1',
+    min: String(-GAIN),
+    max: String(GAIN),
+    title: 'Volume, on top of the level; double-click for 0',
+  });
+  gain.setAttribute('aria-label', 'Volume, dB');
+  const gainText = el('span', { className: 'muted db' });
+  gain.oninput = () => trim({ gain: Number(gain.value) });
   gain.onchange = playTake;
+  gain.ondblclick = () => {
+    trim({ gain: 0 });
+    playTake();
+  };
   const acceptButton = button('Use in the game', accept);
-  acceptButton.className = 'main push';
+  acceptButton.className = 'main';
+  // The loudness as a bar, the peak as a tick, and what sounds right now over them.
+  const body = el('i', { className: 'body' });
+  const live = el('i', { className: 'live' });
+  const tick = el('i', { className: 'tick' });
+  const meter = el('div', { className: 'meter' }, body, live, tick);
+  const levelText = el('div', { className: 'muted level' });
   const unpick = button(
     'Reopen',
     () => void act(() => post('unpick', { id: selected })),
     'The choice is open again; the game keeps the file until another take is used'
-  );
-  const wavePart = el(
-    'div',
-    { className: 'line' },
-    playButton,
-    el('label', { title: 'On top of the level' }, 'dB', gain),
-    acceptButton,
-    unpick
   );
 
   const prompt = el('textarea', { rows: 3, spellcheck: false });
@@ -384,18 +503,23 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
   prompt.oninput = () => {
     // An empty prompt is not saved: it is on its way to another one.
     if (prompt.value.trim()) edit({ prompt: prompt.value.trim() });
+    render();
   };
   const seconds = el('input', { type: 'number', min: '1', max: '30', step: '1' });
   seconds.oninput = () => {
     const value = Number(seconds.value);
     if (Number.isInteger(value) && value >= 1 && value <= 30) edit({ seconds: value });
   };
-  const level = el(
-    'select',
-    { title: 'quiet: on every tap; loud: rare, a win or an explosion' },
-    ...Object.keys(SOUND_LEVELS).map(name => el('option', { value: name, textContent: name }))
-  );
-  const loop = el('input', { type: 'checkbox' });
+  const levels = Object.keys(SOUND_LEVELS) as SoundLevel[];
+  const level = iconButton(SPEAKER, '');
+  level.classList.add('volume');
+  const showLevelChoice = (name: SoundLevel): void => {
+    level.dataset.level = name;
+    level.title = `Level: ${LEVEL_HINTS[name]}. Press for the next one`;
+    level.setAttribute('aria-label', level.title);
+  };
+  const loop = iconButton(REPEAT, 'Loop: an engine, an ambience');
+  loop.classList.add('toggle');
   /** Heard at once, and in the finished file at once. */
   const reshape = (change: { level?: SoundLevel; loop?: boolean }): void => {
     Object.assign(edits, change);
@@ -408,10 +532,28 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
       playTake();
     });
   };
-  level.onchange = () => reshape({ level: level.value as SoundLevel });
-  loop.onchange = () => reshape({ loop: loop.checked });
-  const generateButton = button('4 more takes', () => void generate());
-  const cancelButton = button('Stop', () => void act(() => post('cancel', { id: selected })));
+  level.onclick = () => {
+    const next = levels[(levels.indexOf(level.dataset.level as SoundLevel) + 1) % levels.length];
+    showLevelChoice(next);
+    reshape({ level: next });
+  };
+  loop.onclick = () => {
+    const on = loop.getAttribute('aria-pressed') !== 'true';
+    loop.setAttribute('aria-pressed', String(on));
+    reshape({ loop: on });
+  };
+  const wavePart = el('div', { className: 'line' }, playButton, gain, gainText, level, loop);
+  // The last two of the takes: they stay where they are while takes come and go.
+  const generateButton = iconButton(PLUS, 'Generate a take; press again for one more');
+  generateButton.classList.add('add');
+  generateButton.onclick = () => void generate();
+  const fileButton = iconButton(FROM_FILE, 'Add a sound from a file (or drop it on the panel)');
+  fileButton.classList.add('add');
+  fileButton.onclick = () => picker.click();
+  takes.append(generateButton, fileButton);
+  const sameWords = el('div', { className: 'note muted' });
+  const madeFrom = el('div', { className: 'note muted' });
+  const deleteOld = button('', () => remove(oldTakes()));
   const picker = el('input', { type: 'file', accept: 'audio/*', hidden: true });
   picker.onchange = () => {
     const file = picker.files?.[0];
@@ -419,6 +561,16 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     if (file) void importFile(file);
   };
   const progress = el('div', { className: 'note muted' });
+  const sent = el('div', { className: 'sent' });
+  const callAgent = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(CALL_AGENT);
+      say('Copied: paste it to your agent.');
+    } catch {
+      say(CALL_AGENT); // no clipboard on a page opened by http from another machine
+    }
+  };
+  const copyCall = button('Copy a message for your agent', () => void callAgent());
   const license = el('div', { className: 'part', hidden: true });
 
   const comment = el('textarea', {
@@ -430,6 +582,38 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     void act(() => post('update', { id: selected, comment: comment.value }));
   });
   comment.oninput = () => render();
+  comment.onkeydown = event => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) sendBack.click();
+  };
+  const talkButton = iconButton(TALK, 'Tell the agent what is wrong with it');
+  talkButton.classList.add('talk');
+  const talkBox = el(
+    'div',
+    { className: 'pop', hidden: true },
+    comment,
+    el('div', { className: 'line' }, sendBack),
+    sent,
+    copyCall
+  );
+  const talk = (open: boolean): void => {
+    talkBox.hidden = !open;
+    talkButton.setAttribute('aria-expanded', String(open));
+    if (open) comment.focus();
+  };
+  talkButton.onclick = () => talk(talkBox.hidden);
+  const actions = el(
+    'div',
+    { className: 'line actions' },
+    talkBox,
+    unpick,
+    talkButton,
+    acceptButton
+  );
+  actions.onkeydown = event => {
+    if (event.key !== 'Escape' || talkBox.hidden) return;
+    talk(false);
+    talkButton.focus();
+  };
 
   const message = el('div', { className: 'note muted', hidden: true });
   message.setAttribute('role', 'status');
@@ -437,33 +621,20 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     'div',
     { className: 'detail' },
     el('div', { className: 'head' }, title, about),
+    prompt,
+    el('div', { className: 'line' }, el('label', {}, 'Seconds', seconds), deleteOld),
     takes,
-    wave,
-    wavePart,
-    message,
-    el(
-      'div',
-      { className: 'part' },
-      prompt,
-      el(
-        'div',
-        { className: 'line' },
-        el('label', {}, 'Seconds', seconds),
-        el('label', {}, 'Level', level),
-        el('label', {}, loop, 'Loop')
-      ),
-      el(
-        'div',
-        { className: 'line' },
-        generateButton,
-        cancelButton,
-        button('Add a file', () => picker.click(), 'A recording or a sound from elsewhere'),
-        picker
-      ),
-      progress
-    ),
+    picker,
+    progress,
+    sameWords,
     license,
-    el('div', { className: 'part' }, comment, el('div', { className: 'line' }, sendBack))
+    madeFrom,
+    wave,
+    meter,
+    levelText,
+    wavePart,
+    actions,
+    message
   );
   const panel = el(
     'div',
@@ -473,6 +644,10 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     empty,
     detail
   );
+  panel.addEventListener('pointerdown', event => {
+    const inside = event.composedPath();
+    if (!inside.includes(talkBox) && !inside.includes(talkButton)) talk(false);
+  });
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-label', 'Sound lab');
 
@@ -487,7 +662,7 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
       el('span', { className: 'use' })
     );
     const listen = iconButton(PLAY, `Play ${id} as it is in the game`);
-    listen.onclick = () => playFile(id);
+    listen.onclick = () => (playingFile === id ? stop() : playFile(id));
     return el('div', {}, open, listen);
   };
   const renderList = (): void => {
@@ -501,43 +676,77 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
       const row = rows.get(sound.id)!;
       const [open, listen] = row.children as unknown as [HTMLButtonElement, HTMLButtonElement];
       const [dot, , use] = open.children;
-      const busy = jobOf(sound.id) !== null;
+      const busy = jobsOf(sound.id).length > 0;
       const sounding = now - (heardAt.get(sound.target) ?? -Infinity) < SOUNDING_MS;
       row.className = `row ${sound.id === selected ? 'selected' : ''} ${sounding ? 'sounding' : ''}`;
       dot.className = `dot ${busy ? 'busy' : sound.state}`;
       use.textContent = sound.use;
       open.title = `${sound.use} (${busy ? 'generating' : STATES[sound.state]})`;
       listen.disabled = sound.version === null;
+      const icon = playingFile === sound.id ? STOP : PLAY;
+      if (listen.dataset.icon !== icon) listen.innerHTML = listen.dataset.icon = icon;
     }
+  };
+
+  /** The prompt on the screen, saved or not: what is deleted goes by what the listener sees. */
+  const wordsNow = (sound: LabSound): string => prompt.value.trim() || sound.prompt;
+  /** Of words the prompt no longer has; the one in the game stays. */
+  const oldTakes = (): string[] => {
+    const sound = current();
+    if (!sound?.prompts) return [];
+    const { prompts, pick } = sound;
+    const now = wordsNow(sound);
+    return sound.takes.filter(
+      name => name in prompts && prompts[name] !== now && name !== pick?.take
+    );
   };
 
   let shownTakes = '';
   const renderTakes = (sound: LabSound): void => {
-    const key = JSON.stringify([sound.id, sound.takes]);
+    const coming = jobsOf(sound.id).map(({ job, running }) => ({ job, running }));
+    const key = JSON.stringify([sound.id, sound.takes, coming]);
     if (key !== shownTakes) {
       shownTakes = key;
-      takes.replaceChildren(
+      const hasOriginal = sound.takes[0] === ORIGINAL_TAKE;
+      while (takes.firstChild !== generateButton) takes.firstChild!.remove();
+      generateButton.before(
         ...sound.takes.map((name, i) => {
           const canvas = el('canvas');
-          const item = el(
-            'button',
-            { type: 'button', className: 'take', title: name },
-            String(i + 1),
-            canvas
-          );
+          const label = name === ORIGINAL_TAKE ? 'before' : String(hasOriginal ? i : i + 1);
+          const title = name === ORIGINAL_TAKE ? 'The sound the game had before' : name;
+          const open = el('button', { type: 'button', title }, label, canvas);
+          open.onclick = () => void openTake(name, true);
+          const drop = iconButton(CLOSE, `Delete take ${label}`);
+          drop.classList.add('drop');
+          drop.onclick = () => remove([name]);
+          const item = el('div', {}, open, drop);
           item.dataset.take = name;
-          item.onclick = () => void openTake(name, true);
+          item.onkeydown = event => {
+            if (event.key === 'Delete' || event.key === 'Backspace') drop.click();
+          };
           void loadTake(sound.id, name).then(
             loaded => drawWave(canvas, loaded, '#b8b8b8'),
             () => undefined
           );
           return item;
+        }),
+        ...coming.map(({ job, running }) => {
+          const drop = iconButton(CLOSE, running ? 'Stop making it' : 'Take it off the queue');
+          drop.classList.add('drop');
+          drop.onclick = () => void act(() => post('cancel', { job }));
+          const dot = el('i', { className: running ? 'dot busy' : 'dot' });
+          return el('div', { className: 'take coming' }, dot, drop);
         })
       );
     }
     for (const item of takes.children as HTMLCollectionOf<HTMLElement>) {
-      item.setAttribute('aria-pressed', String(item.dataset.take === take));
-      item.classList.toggle('pick', item.dataset.take === sound.pick?.take);
+      const name = item.dataset.take;
+      if (name === undefined) continue;
+      const [open, drop] = item.children as unknown as [HTMLButtonElement, HTMLButtonElement];
+      const picked = name === sound.pick?.take;
+      open.setAttribute('aria-pressed', String(name === take));
+      item.className = `take ${picked ? 'pick' : ''} ${fresh.has(name) ? 'fresh' : ''}`;
+      drop.hidden = picked; // the game has it
     }
   };
 
@@ -584,30 +793,52 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     title.textContent = sound.id;
     about.textContent = `${sound.use} · ${STATES[sound.state]}`;
     renderTakes(sound);
-    takes.hidden = sound.takes.length === 0;
-    wave.hidden = wavePart.hidden = take === null;
+    wave.hidden = wavePart.hidden = acceptButton.hidden = take === null;
+    if (!fileMeasured) showLevel(finished(), '');
+    const words = take === null ? undefined : sound.prompts?.[take];
+    madeFrom.hidden = words === undefined || words === wordsNow(sound);
+    madeFrom.textContent = `Made from other words: ${words ?? ''}`;
     const isPick = sound.pick !== undefined && sound.pick.take === take;
     const settled = isPick && !cutChanged && sound.state === 'accepted';
     playButton.disabled = !cut;
     gain.disabled = !cut;
     if (shadow.activeElement !== gain) gain.value = String(cut?.gain ?? 0);
+    const db = cut?.gain ?? 0;
+    gainText.textContent = `${db > 0 ? '+' : ''}${db} dB`;
     acceptButton.disabled = !cut || settled;
-    acceptButton.textContent = settled ? 'In the game' : 'Use in the game';
+    acceptButton.textContent = settled ? '✓ In the game' : 'Use in the game';
+    acceptButton.classList.toggle('done', settled);
     unpick.hidden = !isPick;
-    level.value = sound.level ?? 'normal';
-    loop.checked = sound.loop ?? false;
+    showLevelChoice(sound.level ?? 'normal');
+    loop.setAttribute('aria-pressed', String(sound.loop ?? false));
 
-    const job = jobOf(sound.id);
-    generateButton.disabled = job !== null;
-    generateButton.textContent = sound.takes.length > 0 ? '4 more takes' : 'Generate 4 takes';
-    cancelButton.hidden = job === null;
+    const job = jobsOf(sound.id).at(0);
+    const typedPrompt = prompt.value.trim();
+    const alike = Object.values(sound.prompts ?? {}).filter(one => one === typedPrompt).length;
+    sameWords.hidden = job !== undefined || alike < 2;
+    sameWords.textContent =
+      'More takes of the same words sound much alike: change the words first.';
+    const old = oldTakes();
+    deleteOld.hidden = old.length === 0;
+    deleteOld.textContent = `Delete ${old.length} old`;
+    deleteOld.title = 'The takes made from earlier words of the prompt';
     progress.hidden = !job && !sound.error;
     progress.className = `note ${job ? 'muted' : 'bad'}`;
-    progress.textContent = job ? `${job.note} ${job.left} to go` : (sound.error ?? '');
+    progress.textContent = job?.note ?? sound.error ?? '';
     const said = comment.value.trim();
     sendBack.disabled = said === (sound.comment ?? '');
     sendBack.textContent =
       sound.comment && !said ? 'Withdraw the comment' : 'Send back to the agent';
+    const reached = sound.given === true || state.agentWaiting === true;
+    sent.hidden = !sound.comment && state.agentWaiting !== true;
+    copyCall.hidden = !sound.comment || reached;
+    sent.className = `sent ${reached ? 'good' : ''}`;
+    if (!sound.comment) sent.textContent = 'An agent is listening for comments.';
+    else if (sound.given)
+      sent.textContent = '✓ The agent has your comment. New takes will show up here.';
+    else if (reached) sent.textContent = 'Sending it to the agent…';
+    else sent.textContent = 'Saved, but no agent is listening right now. Tell yours to look:';
+    talkButton.dataset.sent = !sound.comment ? '' : sound.given ? 'given' : 'waiting';
     drawBig();
   };
 
@@ -663,7 +894,15 @@ export const mountSoundLab = (host: SoundLabHost): (() => void) => {
     if (typed !== prompt && edits.prompt === undefined) prompt.value = sound.prompt;
     if (typed !== seconds && edits.seconds === undefined) seconds.value = String(sound.seconds);
     if ((before?.comment ?? '') !== (sound.comment ?? '')) comment.value = sound.comment ?? '';
+    const made = before ? sound.takes.filter(name => !before.takes.includes(name)) : [];
+    if (before?.id === sound.id) for (const name of made) fresh.add(name);
     render();
+    if (before?.comment && !sound.comment && before.prompt !== sound.prompt)
+      say('The agent changed the prompt.');
+    if (made.length > 0 && showNext && !source && !cutChanged && !made.includes(take ?? '')) {
+      void openTake(made[0], false);
+      return;
+    }
     const gone = take !== null && !sound.takes.includes(take);
     if ((take === null || gone) && sound.takes.length > 0) void openTake(sound.takes[0], false);
     else if (gone) void openTake(null, false);

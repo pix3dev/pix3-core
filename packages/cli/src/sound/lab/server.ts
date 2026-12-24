@@ -9,7 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { SOUND_MODEL } from '../catalog.ts';
 import {
   buildSound,
+  forgetGiven,
+  givenComments,
   importTake,
+  isAgentWaiting,
+  keepOriginal,
   pickTake,
   readSounds,
   soundFile,
@@ -18,7 +22,14 @@ import {
   type ProjectSound,
 } from '../project-sounds.ts';
 import { acceptLicense, downloadBytes, isLicenseAccepted, isModelInstalled } from '../store.ts';
-import { listTakes, nextSeed, requestTakes, takesDir, type TakeRequest } from '../takes.ts';
+import {
+  deleteTake,
+  listTakes,
+  nextSeed,
+  requestTakes,
+  takesDir,
+  type TakeRequest,
+} from '../takes.ts';
 import type { LabJob, LabSound, LabState } from './api.ts';
 import type { WorkerMessage } from './worker.ts';
 
@@ -34,9 +45,10 @@ import type { WorkerMessage } from './worker.ts';
  * | `GET state?tag=` | `LabStateAnswer`; 204 while nothing changed |
  * | `GET take?id=&take=`, `GET file?id=` | a take, the finished sound: WAV |
  * | `POST update` | `{id, prompt?, seconds?, level?, loop?, comment?}` |
- * | `POST generate` | `{id, takes?, acceptLicense?}`: more takes of the current prompt |
- * | `POST cancel` | `{id}` |
+ * | `POST generate` | `{id, acceptLicense?}`: one more take of the prompt as it is now, queued |
+ * | `POST cancel` | `{job}` |
  * | `POST pick` | `{id, take, cut}` → the finished file is written |
+ * | `POST delete` | `{id, takes}`: take names, not the one in the game |
  * | `POST unpick` | `{id}`: the choice is open again, the file stays |
  * | `POST import?id=&name=` | a sound file's bytes as one more take |
  */
@@ -45,8 +57,8 @@ const MAX_JSON = 1 << 20;
 const MAX_IMPORT = 1 << 26;
 /** The model is let go after this long without work. */
 const IDLE_MS = 5 * 60_000;
-const DEFAULT_TAKES = 4;
-const MAX_TAKES = 16;
+/** Waiting for one sound: more is a stuck key. */
+const MAX_QUEUED = 16;
 
 /** The generator process; `worker.ts` behind `fork` outside the tests. */
 export interface LabWorker {
@@ -73,6 +85,8 @@ const forkWorker =
 export interface SoundLab {
   /** `path` is what follows `/api/sound/`. */
   handle(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams): void;
+  /** Generating: closing it now would lose the takes asked for. */
+  busy(): boolean;
   close(): void;
 }
 
@@ -85,9 +99,11 @@ class RequestError extends Error {
 }
 
 interface Job {
+  readonly job: number;
   readonly id: string;
-  readonly takes: number;
-  left: number;
+  /** As they were when the button was pressed: the next press may be for other words. */
+  readonly prompt: string;
+  readonly seconds: number;
   note: string;
 }
 
@@ -111,7 +127,8 @@ export const createSoundLab = (options: {
   const openWorker = options.openWorker ?? forkWorker(env);
   const model = SOUND_MODEL;
 
-  // --- generation: one job at a time, in the order asked ---
+  // --- generation: one take at a time, in the order asked ---
+  let lastJob = 0;
   const queue: Job[] = [];
   const failures = new Map<string, string>();
   let running: Job | null = null;
@@ -136,7 +153,6 @@ export const createSoundLab = (options: {
       message => {
         if (worker !== mine || !running) return;
         if (message.type === 'note') running.note = message.line;
-        else if (message.type === 'take') running.left -= 1;
         else finish(message.type === 'error' ? message.message : undefined);
       },
       () => {
@@ -159,11 +175,10 @@ export const createSoundLab = (options: {
     }
     running = job;
     try {
-      // The prompt as it is now, not as it was when the button was pressed.
-      const sound = soundOf(job.id);
-      const takes = requestTakes(model, takesDir(root, job.id), sound, {
-        first: nextSeed(model, root, sound),
-        count: job.takes,
+      soundOf(job.id); // still in the list
+      const takes = requestTakes(model, takesDir(root, job.id), job, {
+        first: nextSeed(model, root, job),
+        count: 1,
       });
       worker ??= startWorker();
       worker.send(takes);
@@ -191,7 +206,7 @@ export const createSoundLab = (options: {
 
   const state = (): LabState => {
     const jobs = [...(running ? [running] : []), ...queue].map(
-      ({ id, left, note }): LabJob => ({ id, left, note, running: id === running?.id })
+      ({ job, id, note }): LabJob => ({ job, id, note, running: job === running?.job })
     );
     const about = {
       title: model.title,
@@ -201,18 +216,25 @@ export const createSoundLab = (options: {
       downloadBytes: downloadBytes(model),
     };
     try {
+      const given = givenComments(root);
       const sounds = readSounds(root).sounds.map((sound): LabSound => {
         const error = failures.get(sound.id);
+        keepOriginal(root, sound);
+        const takes = listTakes(root, sound.id);
         return {
           ...sound,
           state: soundState(root, sound),
           target: soundFile(sound),
           version: version(soundFile(sound)),
-          takes: listTakes(root, sound.id).map(take => take.name),
+          takes: takes.map(take => take.name),
+          prompts: Object.fromEntries(
+            takes.flatMap(({ name, origin }) => ('prompt' in origin ? [[name, origin.prompt]] : []))
+          ),
+          given: given(sound),
           ...(error ? { error } : {}),
         };
       });
-      return { sounds, jobs, model: about };
+      return { sounds, jobs, model: about, agentWaiting: isAgentWaiting(root) };
     } catch (error) {
       const problem = error instanceof Error ? error.message : String(error);
       return { sounds: [], jobs, model: about, problem };
@@ -223,6 +245,7 @@ export const createSoundLab = (options: {
   const actions: Record<string, (body: Body) => void> = {
     update: body => {
       const { id } = soundOf(body.id);
+      if (typeof body.comment === 'string') forgetGiven(root, id);
       const sound = updateSound(root, id, entry => {
         const target: Record<string, unknown> = entry as unknown as Record<string, unknown>;
         for (const key of ['prompt', 'seconds', 'level', 'loop'])
@@ -236,25 +259,22 @@ export const createSoundLab = (options: {
       if (body.level !== undefined || body.loop !== undefined) buildSound(root, sound);
     },
     generate: body => {
-      const { id } = soundOf(body.id);
-      const takes = body.takes ?? DEFAULT_TAKES;
-      if (!Number.isInteger(takes) || Number(takes) < 1 || Number(takes) > MAX_TAKES)
-        throw new RequestError(400, `"takes" is a whole number, 1..${MAX_TAKES}.`);
+      const { id, prompt, seconds } = soundOf(body.id);
       if (!isLicenseAccepted(model, env)) {
         if (body.acceptLicense !== true)
           throw new RequestError(409, 'The license of the model is not accepted yet.');
         acceptLicense(model, env);
       }
-      if (running?.id === id || queue.some(job => job.id === id))
-        throw new RequestError(409, `${id} is already being generated.`);
+      if (queue.filter(job => job.id === id).length >= MAX_QUEUED)
+        throw new RequestError(409, `${MAX_QUEUED} takes of ${id} are waiting already.`);
       failures.delete(id);
-      queue.push({ id, takes: Number(takes), left: Number(takes), note: 'Waiting…' });
+      queue.push({ job: (lastJob += 1), id, prompt, seconds, note: 'Waiting…' });
       next();
     },
     cancel: body => {
-      const waiting = queue.findIndex(job => job.id === body.id);
+      const waiting = queue.findIndex(({ job }) => job === body.job);
       if (waiting >= 0) queue.splice(waiting, 1);
-      if (running && running.id === body.id) {
+      if (running && running.job === body.job) {
         // The model cannot be interrupted, its process can.
         stopWorker();
         finish();
@@ -263,6 +283,13 @@ export const createSoundLab = (options: {
     pick: body => {
       const { id } = soundOf(body.id);
       pickTake(root, id, takeOf(id, body.take), body.cut as Parameters<typeof pickTake>[3]);
+    },
+    delete: body => {
+      const { id, pick } = soundOf(body.id);
+      if (!Array.isArray(body.takes)) throw new RequestError(400, '"takes" is a list of names.');
+      if (pick && body.takes.includes(pick.take))
+        throw new RequestError(409, 'This take is in the game: use another one first.');
+      for (const take of body.takes.map(name => takeOf(id, name))) deleteTake(take);
     },
     unpick: body => {
       updateSound(root, soundOf(body.id).id, entry => {
@@ -348,6 +375,7 @@ export const createSoundLab = (options: {
         json(res, error instanceof RequestError ? error.status : 422, { error: 'sound', message });
       });
     },
+    busy: () => running !== null,
     close: () => {
       queue.length = 0;
       running = null;

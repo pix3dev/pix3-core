@@ -3,6 +3,9 @@
 /** Of every take and finished file. */
 export const SAMPLE_RATE = 44100;
 
+/** The take that is the game's own sound from before the first pick; always the first in the list. */
+export const ORIGINAL_TAKE = 'original';
+
 /** Below this a sample is silence (-50 dB of the sound's own peak). */
 const SILENCE = 0.00316;
 /** Seconds kept before the attack and after the last audible sample. */
@@ -83,6 +86,15 @@ const closeLoop = (samples: Float32Array, rate: number): Float32Array => {
     out[i] = samples[i] * Math.sin(angle) + samples[length + i] * Math.cos(angle);
   }
   return out;
+};
+
+/** What {@link SOUND_LEVELS} speak of, dBFS: the peak and the loudest 50 ms. */
+export const measure = (
+  samples: Float32Array,
+  rate: number
+): { readonly peak: number; readonly loudness: number } => {
+  const db = (value: number): number => 20 * Math.log10(Math.max(value, 1e-6));
+  return { peak: db(peakOf(samples)), loudness: db(loudnessOf(samples, rate)) };
 };
 
 export const finishSound = (

@@ -365,7 +365,7 @@ export const COMMAND_USAGE = {
   sound: `Usage: pix3 sound gen "<prompt>" [--seconds <n>] [--takes <n>] [--seed <n>] [--out <file.wav>]
                   [--accept-license] [--json]
        pix3 sound gen (--sound <id>… | --all) [--takes <n>] [--seed <n> | --more] [--json]
-       pix3 sound list [--json]
+       pix3 sound list [--wait [--timeout <s>]] [--json]
        pix3 sound import <id> <file> [--source <text>] [--json]
        pix3 sound pick <id> <take|seed> [--from <s>] [--to <s>] [--fade-in <s>] [--fade-out <s>]
                   [--gain=<dB>] [--heard] [--json]
@@ -379,7 +379,8 @@ four cores after ~10 s of loading, up to 3 GB of memory. The first use downloads
   prompt      English: what sounds, the material, how it is recorded ("single gold coin pickup,
               bright metallic ding, dry, one shot, no music")
   --seconds   length to generate, whole seconds 1..30 (default 2)
-  --takes     how many variations, seeds counted up from --seed (default 4, 1 with --out)
+  --takes     how many variations, seeds counted up from --seed (default 2: they are much alike;
+              1 with --out)
   --seed      the first seed (default 1); the same prompt, length and seed give the same take
   --out       finish one take into this file: silence cut at both ends, a short fade, peak
               up to -1 dB, 44.1 kHz mono WAV. A take made before is reused, so picking one is instant:
@@ -397,7 +398,8 @@ The game's sounds: design/sounds.json (in git), written by hand or by an agent:
               --more: new takes after the ones there are
   list        each sound's state: new, choose (has takes), picked (a pick nobody heard), accepted
               (a person chose it), rework (the listener left a "comment": change the prompt,
-              delete the comment, gen again)
+              delete the comment, gen again). --wait: return when there is a comment (exit 1
+              after --timeout, default 3600 s); the lab shows the person an agent is listening
   import      any WAV (other formats through ffmpeg, if there is one) as a take: a recording, a
               voice, a sound from another service; --source says where it is from
   pick        a take by name or by seed: writes "pick" and the finished file. --heard: a person

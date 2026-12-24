@@ -52,6 +52,15 @@ Not checked: Windows, macOS, arm64.
 - **SL14. An agent's pick is marked** (`unheard`, state `picked`) so that it can work alone without
   its choice passing for a person's. `--heard` when a person said which.
 - **SL15. Takes are numbered, their seed and origin only in the tooltip**: enough of a blind choice.
+- **SL16. Two takes, not four** (the owner by ear: takes of one prompt hardly differ); the panel says
+  to change the words. A deleted take leaves its origin file, so its seed is not made again.
+- **SL17. "Send back" reaches the agent through `pix3 sound list --wait`**, which marks itself in
+  `.pix3/sounds/agent-waiting`; the panel shows whether anyone listens.
+- **SL18. The game's own sound is the first take** (`original`, "before"), kept once, before the first
+  pick replaces the file: a new sound is judged against what the game had.
+- **SL19. One press, one take, queued with the words of that moment** (the owner's layout of
+  2026-12-24): the prompt above the takes, "+" and "from a file" as the last tiles of the list, the
+  level and the loop as icon buttons, the volume as a slider, the comment in a popover.
 - Not done: comparing models side by side (there is one worth it), adding a sound in the lab (the
   agent writes the list).
 
