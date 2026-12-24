@@ -22,6 +22,7 @@ pix3 character-compile <spec> [--dry-run] [--force] [--json] [--project <dir>]
 pix3 slice <sheet.png> --grid CxR | --blobs [--key auto|#rrggbb] [--anim <slug>] [--out <dir>]
                                               cut a generated sheet into frame PNGs (+ a .pix3anim)
 pix3 sound gen "<prompt>" [--seconds <n>] [--takes <n>] [--seed <n>] [--out <f.wav>] [--json]
+pix3 sound list | gen --all | import <id> <file> | pick <id> <take> | build   # design/sounds.json
 pix3 sfx <preset|"text"> [--out <f.wav>] [--seed <n>] [--json]
                                               synthesize a sound effect to WAV, offline
 pix3 gap "<what was missing>" [--kind …] [--list] record what the agent had to work around
@@ -244,9 +245,59 @@ the person first.
 
 A take is the model's raw output with a `.json` beside it (model, prompt, seconds, seed); the same
 prompt, length and seed find it again, so finishing one is instant. `--out` cuts the silence at
-both ends, fades the last 50 ms and sets the peak to -1 dB: 44.1 kHz mono WAV. Lengths are whole
-seconds because the model turns fractional ones into noise. A sound made elsewhere (a recording,
-ElevenLabs, Gemini TTS) needs nothing from Pix3: put the file in `audio/`.
+both ends, fades the last 50 ms and levels it as `loud` below: 44.1 kHz mono WAV. Lengths are whole
+seconds because the model turns fractional ones into noise.
+
+### The game's list of sounds: `design/sounds.json`
+
+```json
+{
+  "version": 1,
+  "sounds": [
+    {
+      "id": "door",
+      "use": "a room opens",
+      "prompt": "heavy wooden door closes, low thud, close, dry",
+      "seconds": 2,
+      "level": "normal"
+    }
+  ]
+}
+```
+
+`pix3 sound gen --all` makes takes for every sound without a pick, `pick <id> <take|seed>` records
+the one a person chose and writes `audio/<id>.wav` (`"file"` for another place), `build` writes the
+files again after a changed level. The list is in git, the takes are not:
+where a take is missing, `build` keeps the finished file.
+
+- `level` is how loud by how often: `quiet` (every tap; peak -14 dB, loudest 50 ms at -24 dB RMS),
+  `normal` (-6 / -16), `loud` (rare; -1 / -9). Whichever limit is met first holds, so a dense
+  whoosh does not drown a click. `--gain=<dB>` of `pick` goes on top.
+- `loop: true` blends the last 150 ms into the start; nothing is trimmed or faded.
+- `import <id> <file>` brings a sound from elsewhere (a recording, Gemini TTS, ElevenLabs) as one
+  more take. WAV is read directly, other formats need `ffmpeg` on the machine. Pix3 calls no
+  outside service itself.
+- The state in `list` is derived: `rework` (the listener left a `comment`), `accepted` (a pick a
+  person heard), `picked` (one an agent took so the game has a sound: nobody has listened yet),
+  `choose` (takes), `new`. `pick` removes the comment; it records `picked` unless `--heard` says a
+  person chose.
+- `gen --sound <id> --more` counts on from the seeds the prompt already has takes of.
+
+### The sound lab: listening and choosing over the running game
+
+On the dev server the menu of the "Pix3 editor" link has **Sounds**: a panel over the game that
+keeps running. It shows the list with states, and for a sound its takes, a waveform to trim, the
+level, the prompt, **4 more takes**, **Use in the game** and a comment for the agent. A take is
+played exactly as its file will be (the page runs the same `src/sound/finish.ts`), and an accepted
+one is heard in the game at once, without a reload. A row lights up when the game plays its sound,
+so a sound heard in play can be found by ear. The first generation shows the license there.
+
+The panel and the commands work on the same files through the same functions, so an agent can write
+the list, generate and act on comments while a person listens; each sees the other's changes within
+a second. The lab is this package's: `src/sound/lab/` → `dist/sound-lab/`, which
+`@pix3/vite-plugin` loads from the project and serves at `/__pix3/api/sound/`
+(`scripts/build-sound-lab.mjs`; a checkout needs it rerun after an edit). The model stays loaded in
+a process of its own between requests and is let go after 5 idle minutes.
 
 `src/sound/onnx-patch.ts` sets one attribute in the downloaded graph that makes ONNX Runtime use
 its integer kernels: ~13 s a take becomes ~5 s.

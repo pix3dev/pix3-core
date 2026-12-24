@@ -59,6 +59,9 @@ Usage:
   pix3 sound gen "<prompt>"        Generate a sound effect with a local model on the CPU, no
         [--seconds N] [--takes N]  Python and no key: takes to choose from in
         [--seed N] [--out <f.wav>] .pix3/sounds/takes/, --out: the finished file of one take
+  pix3 sound list|gen --all|pick <id> <take>|import <id> <file>|build
+                                   The game's sounds, design/sounds.json: takes for what has
+                                   none, the picked one finished into audio/<id>.wav
   pix3 sound install|status        The model, once per machine (1.3 GB; its own license, which
         [--accept-license]         a person has to accept)
   pix3 sfx <preset|"text">         Synthesize a sound effect offline into a WAV (coin, jump,
@@ -361,6 +364,12 @@ export const COMMAND_USAGE = {
 `,
   sound: `Usage: pix3 sound gen "<prompt>" [--seconds <n>] [--takes <n>] [--seed <n>] [--out <file.wav>]
                   [--accept-license] [--json]
+       pix3 sound gen (--sound <id>… | --all) [--takes <n>] [--seed <n> | --more] [--json]
+       pix3 sound list [--json]
+       pix3 sound import <id> <file> [--source <text>] [--json]
+       pix3 sound pick <id> <take|seed> [--from <s>] [--to <s>] [--fade-in <s>] [--fade-out <s>]
+                  [--gain=<dB>] [--heard] [--json]
+       pix3 sound build [<id>…] [--json]
        pix3 sound install [--accept-license]
        pix3 sound status [--json]
 
@@ -373,13 +382,30 @@ four cores after ~10 s of loading, up to 3 GB of memory. The first use downloads
   --takes     how many variations, seeds counted up from --seed (default 4, 1 with --out)
   --seed      the first seed (default 1); the same prompt, length and seed give the same take
   --out       finish one take into this file: silence cut at both ends, a short fade, peak
-              -1 dB, 44.1 kHz mono WAV. A take made before is reused, so picking one is instant:
+              up to -1 dB, 44.1 kHz mono WAV. A take made before is reused, so picking one is instant:
               repeat the command with its --seed and --out
   --accept-license  record that a person accepted the model's license (asked once per machine)
   --json      print { model, prompt, seconds, takes: [{ seed, path, reused }], out }
 Takes are .pix3/sounds/takes/<prompt>-<id>-<seed>.wav (not in git) with a .json beside each.
-Exit: 0 = done, 1 = failed (network, disk, a silent take), 2 = usage, 3 = the license is not
+
+The game's sounds: design/sounds.json (in git), written by hand or by an agent:
+  { "version": 1, "sounds": [ { "id": "door", "use": "a room opens", "prompt": "…", "seconds": 2,
+    "level": "quiet" | "normal" | "loud", "loop": true, "file": "audio/door.wav" } ] }
+  level       quiet: every tap; normal (default); loud: rare, a win or an explosion
+  loop        the end is blended into the start; file defaults to audio/<id>.wav
+  gen --all   takes for every sound without a pick; --sound <id> (repeatable) for that one;
+              --more: new takes after the ones there are
+  list        each sound's state: new, choose (has takes), picked (a pick nobody heard), accepted
+              (a person chose it), rework (the listener left a "comment": change the prompt,
+              delete the comment, gen again)
+  import      any WAV (other formats through ffmpeg, if there is one) as a take: a recording, a
+              voice, a sound from another service; --source says where it is from
+  pick        a take by name or by seed: writes "pick" and the finished file. --heard: a person
+              chose it; without it the sound stays marked as not listened to
+  build       write the finished files again (after a changed level, loop or file)
+Exit: 0 = done, 1 = failed (network, disk, a silent take, a broken list), 2 = usage, 3 = the license is not
 accepted yet: show it to the person you work for, and repeat with --accept-license if they agree.
+A person listens and chooses in the sound lab: the running game's "Pix3 editor" menu, Sounds.
 `,
   sfx: `Usage: pix3 sfx <preset|"description"> [--out <file.wav>] [--seed <n>] [--rate <hz>] [--json]
 

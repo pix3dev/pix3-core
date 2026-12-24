@@ -11,6 +11,7 @@ import type { EditorSocket } from './editor-socket.ts';
 import { editorSessionFor, type RequestGuard } from './guard.ts';
 import { errorBody, HttpError, readJson, sendJson } from './http.ts';
 import type { ImageProxy } from './image-proxy.ts';
+import type { SoundLabHost } from './sound-lab.ts';
 
 /**
  * `/__pix3/*` (plan §B.1): the editor page and the file API. Mounted as a pre-middleware, so it
@@ -31,6 +32,7 @@ import type { ImageProxy } from './image-proxy.ts';
  * | `POST /__pix3/api/history/record` | `{path, text, author: 'rejected-draft', note?}` → the entry (any tab) |
  * | `POST /__pix3/api/history/restore` | `{path, id}` (+ `If-Match`) → written back, seen as `external` |
  * | `POST /__pix3/api/handover/claim` | `{writerId}` → the disk the new writer starts from |
+ * | `* /__pix3/api/sound/…` | the sound lab, served by the project's `@pix3/cli` (`sound-lab.ts`) |
  * | `POST /__pix3/api/sync` | the barrier (§B.3) |
  * | `POST /__pix3/api/flush` | step 0 of the barrier on its own (`vite build`, `pix3 check`/`smoke` before they read the disk) |
  * | `GET\|PUT /__pix3/api/keys` | image-gen key status `{set, last4?}` per provider / set or remove one (never echoed) |
@@ -53,6 +55,7 @@ export interface RouterDeps {
   /** Handed to the editor page on a top-level navigation; required by `keys` and `proxy`. */
   readonly sessionToken: string;
   readonly imageProxy: ImageProxy;
+  readonly soundLab: SoundLabHost;
   /** The prebuilt editor's stylesheet (`@pix3/editor-core/dist/editor.css`), or null. */
   readonly editorCss: () => Buffer | null;
   readonly log: (line: string) => void;
@@ -166,6 +169,10 @@ export const createRouter = (deps: RouterDeps) => {
         return;
       }
       throw new HttpError(405, 'method', 'GET or PUT.');
+    }
+    if (api.startsWith('sound/')) {
+      await deps.soundLab.handle(req, res, api.slice('sound/'.length), url);
+      return;
     }
     const handler = Object.hasOwn(apiRoutes, api) ? apiRoutes[api][method] : undefined;
     if (handler) {

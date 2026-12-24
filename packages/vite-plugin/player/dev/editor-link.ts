@@ -6,8 +6,11 @@
  * the editor. The editor answers in `packages/editor-core/src/host/editor-presence.ts`.
  *
  * Its chevron opens a menu (upward: the link sits in the bottom corner) of other ways in —
- * {@link MENU_ITEMS}, today the profiler (this page again with `?debug`).
+ * {@link MENU_ITEMS}: the sound lab (`sound-lab.ts`) and the profiler (this page again with
+ * `?debug`).
  */
+
+import { openSoundLab, wasSoundLabOpen, type GameSounds } from './sound-lab';
 
 /** Keep in step with `editor-presence.ts` in editor-core. */
 export const EDITOR_PRESENCE_CHANNEL = 'pix3-editor-presence';
@@ -67,7 +70,15 @@ interface MenuItem {
   readonly label: string;
   readonly title: string;
   readonly icon: string;
-  readonly run: () => void;
+  readonly run: (link: LinkContext) => void;
+}
+
+/** What a menu item can reach. */
+interface LinkContext {
+  readonly editorUrl: string;
+  readonly game: GameSounds | null;
+  /** A line in the link, for a few seconds. */
+  readonly say: (text: string) => void;
 }
 
 const STYLE = `
@@ -111,6 +122,10 @@ const CHEVRON_ICON =
 const PROFILER_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>';
 
+// Feather `volume-2`.
+const SOUNDS_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
+
 /** The chevron menu, bottom-up as listed. Editor modes and "send a node to the agent" go here. */
 const MENU_ITEMS: readonly MenuItem[] = [
   {
@@ -119,6 +134,13 @@ const MENU_ITEMS: readonly MenuItem[] = [
     title: 'Reload this page with the debug overlay: profiler, pause and step',
     icon: PROFILER_ICON,
     run: () => window.location.assign(profilerUrl(window.location.href)),
+  },
+  {
+    id: 'sounds',
+    label: 'Sounds',
+    title: "Listen to the game's sounds, choose takes and make new ones, over the running game",
+    icon: SOUNDS_ICON,
+    run: link => void openSoundLab(link),
   },
 ];
 
@@ -131,7 +153,7 @@ const isHidden = (): boolean => {
 };
 
 /** Mount the link; returns the teardown. Hidden for the rest of the tab's session by its close button. */
-export function mountEditorLink(editorUrl: string): () => void {
+export function mountEditorLink(editorUrl: string, game: GameSounds | null = null): () => void {
   if (isHidden()) return () => undefined;
   const host = document.createElement('div');
   host.className = 'pix3-editor-link';
@@ -147,7 +169,7 @@ export function mountEditorLink(editorUrl: string): () => void {
     .join('')}</div>
   <button type="button" data-action="open" title="Open this project in the Pix3 editor">${EDIT_ICON}<span>Pix3 editor</span></button>
   <button type="button" class="more" data-action="menu" aria-haspopup="menu" aria-expanded="false" title="More" aria-label="More ways to open">${CHEVRON_ICON}</button>
-  <span class="note" hidden>Already open in another tab</span>
+  <span class="note" role="status" hidden></span>
   <button type="button" class="close" data-action="hide" title="Hide" aria-label="Hide the editor link">${CLOSE_ICON}</button>
 </div>`;
   const link = root.querySelector('.link') as HTMLElement;
@@ -173,6 +195,13 @@ export function mountEditorLink(editorUrl: string): () => void {
     link.addEventListener(type, event => event.stopPropagation());
   }
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  const say = (text: string): void => {
+    note.textContent = text;
+    note.hidden = false;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => (note.hidden = true), 5000);
+  };
+  const context: LinkContext = { editorUrl, game, say };
   const teardown = (): void => {
     clearTimeout(noteTimer);
     document.removeEventListener('pointerdown', closeOutside);
@@ -184,7 +213,7 @@ export function mountEditorLink(editorUrl: string): () => void {
     const item = MENU_ITEMS.find(candidate => candidate.id === itemId);
     if (item) {
       setMenu(false);
-      item.run();
+      item.run(context);
       return;
     }
     const action = target?.closest('[data-action]')?.getAttribute('data-action');
@@ -200,13 +229,12 @@ export function mountEditorLink(editorUrl: string): () => void {
     } else if (action === 'open') {
       setMenu(false);
       void openEditor(editorUrl).then(outcome => {
-        if (outcome !== 'already-open') return;
-        note.hidden = false;
-        clearTimeout(noteTimer);
-        noteTimer = setTimeout(() => (note.hidden = true), 3000);
+        if (outcome === 'already-open') say('Already open in another tab');
       });
     }
   });
   document.body.appendChild(host);
+  // An edit of the game's code reloads its page: the lab comes back with it.
+  if (wasSoundLabOpen()) void openSoundLab(context);
   return teardown;
 }

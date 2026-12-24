@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { EDITOR_PRESENCE_CHANNEL, isEditorOpen, mountEditorLink, profilerUrl } from './editor-link';
 
@@ -56,6 +56,23 @@ describe('editor link', () => {
     more?.click();
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     expect(menu?.hidden).toBe(true);
+    unmount();
+  });
+
+  it.each([
+    ['{"error":"no_sound_lab","message":"The sound lab needs @pix3/cli"}', 'needs @pix3/cli'],
+    ['{"error":"not_found","message":"Not found."}', 'Restart the dev server'],
+  ])('says why there is no sound lab: %s', async (body, said) => {
+    const answer = new Response(body, { status: 404 });
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer);
+    const unmount = mountEditorLink('/__pix3/');
+    const root = document.querySelector('.pix3-editor-link')?.shadowRoot;
+    root?.querySelector<HTMLButtonElement>('[data-item="sounds"]')?.click();
+    const note = root?.querySelector<HTMLElement>('.note');
+    await vi.waitFor(() => expect(note?.textContent).toContain(said));
+    expect(note?.hidden).toBe(false);
+    expect(fetched).toHaveBeenCalledWith('/__pix3/api/sound/client.js');
+    fetched.mockRestore();
     unmount();
   });
 

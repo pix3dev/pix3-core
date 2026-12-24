@@ -35,6 +35,8 @@
       ]
     },
     "packages/cli": {
+      // `pix3 sound import` converts what is not a WAV with it when the machine has one
+      "ignoreBinaries": ["ffmpeg"],
       "entry": [
         "scripts/*.mjs!",
         // The bin's source (`scripts/build-bin.mjs` bundles it into `dist/index.js`). A brace
@@ -44,6 +46,8 @@
         // esbuild entry points named by path in smoke/bundle.ts, validate/bundle.ts, render/bundle.ts
         "src/smoke/worker.ts!",
         "src/render/page-host.ts!",
+        // scripts/build-sound-lab.mjs; the vite-plugin loads `server.js`, the game's page `client.js`
+        "src/sound/lab/{server,worker,client}.ts!",
         "src/tree/defaults.ts!",
         "src/validate/bundle-main.ts!",
         "src/{smoke,validate}/bundle-entries/*.ts!"

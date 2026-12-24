@@ -73,7 +73,7 @@ declare module 'virtual:pix3/network' {
 }
 
 declare module 'virtual:pix3/dev' {
-  import type { AudioService, RuntimeRenderer, SceneRunner } from '@pix3/runtime';
+  import type { AssetLoader, AudioService, RuntimeRenderer, SceneRunner } from '@pix3/runtime';
   /** Dev: the URL's `?scene=` (`res://` stripped), or null. Build: always null. */
   export function devSceneOverride(): string | null;
   /** `?run=<json>` on the dev server — a test run's `RunOverrides` (`seed`, `reducedMotion`, `storage`, `config`); null in a build. */
@@ -106,6 +106,8 @@ declare module 'virtual:pix3/dev' {
     readonly runner: SceneRunner;
     readonly renderer: RuntimeRenderer;
     readonly audio: AudioService;
+    /** The sound lab's (`player/dev/sound-lab.ts`): a changed file is read again. */
+    readonly assets: AssetLoader;
     readonly state: {
       status: string;
       errors: string[];

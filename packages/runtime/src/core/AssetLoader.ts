@@ -147,6 +147,18 @@ export class AssetLoader {
     this.textureCache.delete(resourcePath);
   }
 
+  /**
+   * Read an audio file again that changed on disk (dev: the sound lab), so the next play is the new
+   * one. The old copy plays until the new one is decoded; a file never loaded stays unloaded.
+   */
+  async reloadAudio(resourcePath: string): Promise<void> {
+    if (!this.audioService || !this.resources.getAudioBuffer(resourcePath)) return;
+    const blob = await this.resources.readBlob(resourcePath);
+    const buffer = await this.audioService.decodeAudioData(await blob.arrayBuffer());
+    this.resources.setAudioBuffer(resourcePath, buffer);
+    this.audioMetadataCache.set(resourcePath, { resourcePath, sizeBytes: blob.size });
+  }
+
   getAudioMetadata(resourcePath: string): LoadedAudioMetadata | null {
     const metadata = this.audioMetadataCache.get(resourcePath);
     return metadata ? { ...metadata } : null;

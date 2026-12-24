@@ -429,7 +429,7 @@ export const devSource = (mode: 'dev' | 'none', options?: DevSourceOptions): str
     `  }`,
     `  if (!editorUrl || window.top !== window || params.has('clean')) return;`,
     `  import(${JSON.stringify(options.editorLinkPath)}).then(`,
-    `    link => link.mountEditorLink(editorUrl),`,
+    `    link => link.mountEditorLink(editorUrl, context),`,
     `    failed('editor link')`,
     `  );`,
     `}`,

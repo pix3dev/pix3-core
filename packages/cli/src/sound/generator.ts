@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Tokenizer } from '@huggingface/tokenizers';
 
 import type { SoundModel } from './catalog.ts';
+import { SAMPLE_RATE } from './finish.ts';
 import { modelDir, runtimeRequireBase } from './store.ts';
 
 /**
@@ -13,7 +14,6 @@ import { modelDir, runtimeRequireBase } from './store.ts';
  * decoder's overlapping windows). No Python, no GPU.
  */
 
-export const SAMPLE_RATE = 44100;
 const SAMPLES_PER_FRAME = 4096;
 const LATENT = 256;
 const TEXT_TOKENS = 256;

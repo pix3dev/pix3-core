@@ -241,6 +241,34 @@ node in any scene (it draws nothing; give the visuals to a scene). Commands it r
 `scene.commands` belong to the scene and go with it. `pix3 check` reports an autoload that does
 not resolve (`E_AUTOLOAD`).
 
+## The game's sounds (`design/sounds.json`)
+
+1. Write the list: one entry per event the player should hear.
+   ```json
+   { "version": 1, "sounds": [
+     { "id": "door", "use": "a room opens", "seconds": 2, "level": "normal",
+       "prompt": "heavy wooden door closes, latch click and a low thud, close, dry, one shot, no music" }
+   ] }
+   ```
+   `prompt` in English: what sounds, its material, how it is recorded. `level`: `quiet` for what
+   plays on every tap or step, `loud` for the rare (a win, an explosion), else `normal`.
+   `"loop": true` for an engine or an ambience. The file is `audio/<id>.wav`.
+2. `npx pix3 sound gen --all` makes 4 takes for each sound without a pick (about 5 s a take). Exit 3:
+   show the printed license to the human; `--accept-license` only on their yes.
+3. The human listens in the sound lab: on the running game (`npm run dev`), the arrow of the
+   "Pix3 editor" button → **Sounds**. They hear the takes there, trim, choose, change prompts and
+   leave comments. Tell them it is ready. You cannot hear: never say which take is best.
+   - Working alone, so that the game is not silent: `npx pix3 sound pick door 1`. It is marked
+     `picked`, not listened to; say so in your report. The lab offers it to the human first.
+   - They told you which one: add `--heard` (`--from`, `--to`, `--gain=-3` to trim).
+4. `npx pix3 sound list` shows what is left. `rework` = the human left a `comment`: change the
+   prompt by it, delete the comment, `npx pix3 sound gen --sound door`. Same prompt, other takes:
+   `--more`. The lab may be open meanwhile: change one entry at a time, never write back a list
+   read earlier.
+5. A voice or a sound from an outside service (Gemini TTS, ElevenLabs) with the human's key: call
+   it yourself, then `npx pix3 sound import door file.wav --source ElevenLabs` makes it a take.
+6. Play it by `res://audio/door.wav` (`scene.audio.play`, `AudioPlayer`, `core:PlaySound`).
+
 ## Build options
 
 `npm run build` writes `dist/index.html` (one self-contained file) and

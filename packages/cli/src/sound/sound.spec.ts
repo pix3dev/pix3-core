@@ -9,11 +9,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { SOUND_MODEL, type SoundModel } from './catalog.ts';
 import { runSoundCli, type SoundDeps } from './command.ts';
+import { defaultCut, finishSound } from './finish.ts';
 import { decodeWindows, frameCount, noiseSchedule, seededNoise } from './generator.ts';
 import { lengthDelimited, useIntegerMatMul, varint } from './onnx-patch.ts';
-import { polish } from './polish.ts';
+import { readSounds } from './project-sounds.ts';
 import { acceptLicense, ensureInstalled, isModelInstalled, modelDir } from './store.ts';
 import { untarSelected } from './untar.ts';
+import { decodeWav, resample } from './wav.ts';
+import { encodeWav16 } from '../sfx/synth.ts';
 
 const scratch = mkdtempSync(join(tmpdir(), 'pix3-sound-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -100,6 +103,16 @@ describe('untarSelected', () => {
   });
 });
 
+describe('untarSelected on a failure', () => {
+  it('rejects when a file cannot be written', async () => {
+    const dir = freshDir();
+    const tar = (async function* () {
+      yield tarEntry('package/a', Buffer.from('a'));
+    })();
+    await expect(untarSelected(tar, () => dir)).rejects.toThrow('EISDIR');
+  });
+});
+
 describe('the sampler around the model', () => {
   it('pads the length with headroom to an even number of frames', () => {
     expect(frameCount(2)).toBe(88);
@@ -139,20 +152,90 @@ describe('the sampler around the model', () => {
   });
 });
 
-describe('polish', () => {
-  it('cuts the silence, levels the peak and ends at zero', () => {
-    const rate = 1000;
-    const take = new Float32Array(2000);
-    for (let i = 500; i < 900; i++) take[i] = i % 2 ? 0.2 : -0.2;
-    const out = polish(take, rate);
-    expect(out).not.toBeNull();
-    expect(out?.length).toBe(5 + 400 + 20);
-    expect(Math.max(...(out ?? []))).toBeCloseTo(0.891, 3);
-    expect(Math.abs(out?.at(-1) ?? 1)).toBe(0);
+describe('finishing a take', () => {
+  const rate = 1000;
+  const take = new Float32Array(2000);
+  for (let i = 500; i < 900; i++) take[i] = i % 2 ? 0.2 : -0.2;
+  const peak = (samples: Float32Array): number => Math.max(...samples.map(Math.abs));
+
+  it('cuts the silence and ends at zero', () => {
+    const cut = defaultCut(take, rate);
+    expect(cut).toEqual({ from: 0.495, to: 0.92, fadeIn: 0, fadeOut: 0.05, gain: 0 });
+    const out = finishSound(take, rate, cut!, { level: 'loud' });
+    expect(out).toHaveLength(425);
+    expect(Math.abs(out.at(-1) ?? 1)).toBe(0);
+    expect(defaultCut(new Float32Array(100), rate)).toBeNull();
   });
 
-  it('says a silent take is silent', () => {
-    expect(polish(new Float32Array(100), 1000)).toBeNull();
+  it('levels a dense sound by its loudness, a click by its peak', () => {
+    const cut = defaultCut(take, rate)!;
+    // A full-scale square is as loud as its peak: the loudness limit (-16 dB) is met first.
+    expect(peak(finishSound(take, rate, cut, { level: 'normal' }))).toBeCloseTo(
+      10 ** (-16 / 20),
+      3
+    );
+    const click = new Float32Array(1000);
+    click[100] = 0.1;
+    const quiet = finishSound(click, rate, { ...cut, from: 0, to: 0.5 }, { level: 'quiet' });
+    expect(peak(quiet)).toBeCloseTo(10 ** (-14 / 20), 3);
+    const pushed = finishSound(
+      click,
+      rate,
+      { ...cut, from: 0, to: 0.5, gain: 20 },
+      { level: 'loud' }
+    );
+    expect(peak(pushed)).toBeCloseTo(1, 6);
+  });
+
+  it('closes a loop: its last sample runs into its first', () => {
+    const ramp = Float32Array.from({ length: 2000 }, (_, i) => i / 2000);
+    const cut = defaultCut(ramp, rate, true)!;
+    const out = finishSound(ramp, rate, cut, { level: 'normal', loop: true });
+    expect(out).toHaveLength(2000 - 150);
+    expect(Math.abs(out[0] - out[out.length - 1])).toBeLessThan(0.01 * peak(out));
+  });
+});
+
+describe('reading other sounds', () => {
+  const wav = (tag: number, bits: number, channels: number, body: Buffer): Buffer => {
+    const head = Buffer.alloc(44);
+    head.write('RIFF', 0);
+    head.write('WAVEfmt ', 8);
+    head.writeUInt32LE(16, 16);
+    head.writeUInt16LE(tag, 20);
+    head.writeUInt16LE(channels, 22);
+    head.writeUInt32LE(24000, 24);
+    head.writeUInt16LE(bits, 34);
+    head.write('data', 36);
+    head.writeUInt32LE(body.length, 40);
+    return Buffer.concat([head, body]);
+  };
+
+  it('decodes PCM and float, mixing the channels', () => {
+    const stereo = Buffer.alloc(4);
+    stereo.writeInt16LE(16384, 0);
+    expect(decodeWav(wav(1, 16, 2, stereo))).toEqual({
+      samples: new Float32Array([0.25]),
+      rate: 24000,
+    });
+    expect(decodeWav(wav(1, 24, 1, Buffer.from([0, 0, 0xc0]))).samples[0]).toBe(-0.5);
+    const float = Buffer.alloc(4);
+    float.writeFloatLE(0.75);
+    expect(decodeWav(wav(3, 32, 1, float)).samples[0]).toBe(0.75);
+    expect(() => decodeWav(wav(85, 16, 1, float))).toThrow('not supported');
+    expect(() => decodeWav(Buffer.from('ID3 something else'))).toThrow('not a WAV');
+  });
+
+  it('resamples a tone to the same tone', () => {
+    const tone = (rate: number, hz: number): Float32Array =>
+      Float32Array.from({ length: rate / 10 }, (_, i) => Math.sin((2 * Math.PI * hz * i) / rate));
+    const up = resample(tone(24000, 1000), 24000, 44100);
+    const wanted = tone(44100, 1000);
+    expect(up).toHaveLength(wanted.length);
+    for (let i = 200; i < 4000; i++) expect(Math.abs(up[i] - wanted[i])).toBeLessThan(0.01);
+    // 15 kHz does not fit 22.05 kHz: it must go, not fold down.
+    const gone = resample(tone(44100, 15000), 44100, 22050).slice(200, 2000);
+    expect(Math.max(...gone.map(Math.abs))).toBeLessThan(0.01);
   });
 });
 
@@ -294,13 +377,131 @@ describe('pix3 sound', () => {
     expect(existsSync(join(cwd, 'x.wav'))).toBe(false);
   });
 
+  const project = (sounds: unknown): string => {
+    const cwd = freshDir();
+    mkdirSync(join(cwd, 'design'));
+    writeFileSync(join(cwd, 'design', 'sounds.json'), JSON.stringify({ version: 1, sounds }));
+    return cwd;
+  };
+  const door = { id: 'door', use: 'a room opens', prompt: 'wooden door', seconds: 2 };
+  const states = async (cwd: string): Promise<string[]> =>
+    (JSON.parse((await run(['list', '--json'], { cwd })).out) as { state: string }[]).map(
+      sound => sound.state
+    );
+
+  it('takes a listed sound from new to accepted, and back on a comment', async () => {
+    const cwd = project([door, { ...door, id: 'tap', level: 'quiet', file: 'audio/ui/tap.wav' }]);
+    expect(await states(cwd)).toEqual(['new', 'new']);
+    expect((await run(['gen', '--sound', 'door', '--takes', '2'], { cwd })).made).toEqual([1, 2]);
+    expect(await states(cwd)).toEqual(['choose', 'new']);
+    expect((await run(['pick', 'door', '2', '--to', '1.5', '--gain=-3'], { cwd })).out).toContain(
+      'res://audio/door.wav'
+    );
+    expect(readSounds(cwd).sounds[0].pick).toMatchObject({
+      take: expect.stringMatching(/^wooden-door-[0-9a-f]{8}-2$/) as string,
+      from: 0,
+      to: 1.5,
+      gain: -3,
+      origin: { model: SOUND_MODEL.id, prompt: 'wooden door', seconds: 2, seed: 2 },
+    });
+    expect(decodeWav(readFileSync(join(cwd, 'audio', 'door.wav'))).samples).toHaveLength(66150);
+    // --all leaves the accepted sound alone.
+    expect((await run(['gen', '--all', '--takes', '1'], { cwd })).made).toEqual([1]);
+    expect(await states(cwd)).toEqual(['picked', 'choose']); // nobody said they heard it
+    await run(['pick', 'door', '2', '--heard'], { cwd });
+    expect(await states(cwd)).toEqual(['accepted', 'choose']);
+    const list = readSounds(cwd);
+    list.sounds[0].comment = 'too long';
+    writeFileSync(join(cwd, 'design', 'sounds.json'), JSON.stringify(list));
+    expect(await states(cwd)).toEqual(['rework', 'choose']);
+    expect((await run(['list'], { cwd })).out).toContain('"too long"');
+  });
+
+  it('counts on from the takes there are with --more', async () => {
+    const cwd = project([door]);
+    expect((await run(['gen', '--all', '--more', '--takes', '2'], { cwd })).made).toEqual([1, 2]);
+    expect((await run(['gen', '--sound', 'door', '--more', '--takes', '2'], { cwd })).made).toEqual(
+      [3, 4]
+    );
+  });
+
+  it('imports a file as a take and builds it again without the model', async () => {
+    const cwd = project([door]);
+    const tone = Float32Array.from({ length: 24000 }, (_, i) => Math.sin(i / 10) / 2);
+    writeFileSync(join(cwd, 'My voice.wav'), encodeWav16(tone, 24000));
+    const imported = await run(
+      ['import', 'door', 'My voice.wav', '--source', 'ElevenLabs', '--json'],
+      { cwd }
+    );
+    const { take } = JSON.parse(imported.out) as { take: string };
+    expect(take).toMatch(/^My-voice-[0-9a-f]{8}$/);
+    expect((await run(['pick', 'door', take], { cwd })).code).toBe(0);
+    expect(readSounds(cwd).sounds[0].pick?.origin).toEqual({ source: 'ElevenLabs' });
+    const file = join(cwd, 'audio', 'door.wav');
+    const before = readFileSync(file);
+    rmSync(file);
+    expect((await run(['build'], { cwd })).out).toBe('door -> audio/door.wav\n');
+    expect(readFileSync(file).equals(before)).toBe(true);
+    // Another machine has the list and the file, not the takes.
+    rmSync(join(cwd, '.pix3'), { recursive: true });
+    expect((await run(['build'], { cwd })).out).toContain('not on this machine');
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it('picks the whole of a loop whose length is no round number of milliseconds', async () => {
+    const cwd = project([{ ...door, loop: true }]);
+    const tone = Float32Array.from({ length: 44133 }, (_, i) => Math.sin(i / 10) / 2);
+    writeFileSync(join(cwd, 'hum.wav'), encodeWav16(tone, 44100));
+    const imported = await run(['import', 'door', 'hum.wav', '--json'], { cwd });
+    const { take } = JSON.parse(imported.out) as { take: string };
+    expect((await run(['pick', 'door', take], { cwd })).err).toBe('');
+  });
+
+  it('keeps the list as it was when the picked file cannot be written', async () => {
+    const cwd = project([{ ...door, comment: 'too long' }]);
+    await run(['gen', '--sound', 'door', '--takes', '1'], { cwd });
+    writeFileSync(join(cwd, 'audio'), 'a file where the folder should be');
+    expect((await run(['pick', 'door', '1'], { cwd })).code).toBe(1);
+    expect(readSounds(cwd).sounds[0]).toEqual({ ...door, comment: 'too long' });
+  });
+
+  it('makes a take again when its sound was deleted', async () => {
+    const { cwd, out } = await run(['gen', 'coin', '--takes', '1', '--json']);
+    const [take] = (JSON.parse(out) as { takes: { path: string }[] }).takes;
+    rmSync(join(cwd, take.path));
+    expect((await run(['gen', 'coin', '--out', 'coin.wav'], { cwd })).made).toEqual([1]);
+  });
+
   it.each([
-    [[], 'gen, install or status'],
+    [[door, door], 'two sounds are called "door"'],
+    [[door, { ...door, id: 'b', file: 'audio/door.wav' }], 'file of another'],
+    [[door, { ...door, id: 'b', file: 'audio/Door.wav' }], 'file of another'],
+    [[{ ...door, file: 'audio/./door.wav' }], 'inside the project'],
+    [[{ ...door, id: '../x' }], 'needs an "id"'],
+    [[{ ...door, file: '../x.wav' }], 'inside the project'],
+    [[{ ...door, file: 'C:/x.wav' }], 'inside the project'],
+    [[{ ...door, seconds: 1.5 }], 'whole "seconds"'],
+    [[{ ...door, level: 'huge' }], 'quiet, normal, loud'],
+    [[{ ...door, pick: { take: '../../x' } }], 'without a take name'],
+  ])('names what is wrong in the list (%#)', async (sounds, message) => {
+    const { code, err } = await run(['list'], { cwd: project(sounds) });
+    expect(code).toBe(1);
+    expect(err).toContain(message);
+  });
+
+  it.each([
+    [[], 'say one of gen, list'],
+    [['play'], 'unknown action "play"'],
+    [['gen', 'x', '--gain', '3'], 'gen takes no --gain'],
+    [['gen', 'x', '--all'], 'take the prompt'],
+    [['gen', 'x', '--more'], '--more goes with'],
+    [['gen', '--all', '--more', '--seed', '3'], 'drop --seed'],
+    [['pick', 'door'], 'needs a sound id and a take'],
     [['gen'], 'needs a prompt'],
     [['gen', 'x', '--seconds', '1.5'], 'whole number'],
     [['gen', 'x', '--out', 'x.mp3'], '.wav'],
     [['gen', 'x', '--out', 'x.wav', '--takes', '2'], 'one take'],
-    [['gen', 'x', '--loud'], 'unknown option --loud'],
+    [['gen', 'x', '--loud'], "Unknown option '--loud'"],
   ])('refuses %j', async (argv, message) => {
     const { code, err } = await run(argv);
     expect(code).toBe(2);

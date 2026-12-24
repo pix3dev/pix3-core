@@ -323,6 +323,36 @@ describe('write protection', () => {
   });
 });
 
+describe('the sound lab', () => {
+  const lab = `export const createSoundLab = ({ root }) => ({
+    handle: (req, res, path, query) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ root, method: req.method, path, id: query.get('id') }));
+    },
+    close: () => {},
+  });`;
+
+  it("hands /__pix3/api/sound/ to the project's @pix3/cli, behind the write guard", async () => {
+    project = await startProject({
+      'node_modules/@pix3/cli/package.json': '{ "name": "@pix3/cli", "type": "module" }',
+      'node_modules/@pix3/cli/dist/sound-lab/server.js': lab,
+    });
+    const { root } = project;
+    const read = await project.fetch('/__pix3/api/sound/take?id=door');
+    expect(await read.json()).toEqual({ root, method: 'GET', path: 'take', id: 'door' });
+    expect((await project.fetch('/__pix3/api/sound/pick', { method: 'POST' })).status).toBe(403);
+    const written = await project.mutate('/__pix3/api/sound/pick', { method: 'POST' });
+    expect(await written.json()).toMatchObject({ method: 'POST', path: 'pick' });
+  });
+
+  it('says what is missing in a project without the CLI', async () => {
+    project = await startProject();
+    const answer = await project.fetch('/__pix3/api/sound/client.js');
+    expect(answer.status).toBe(404);
+    expect(((await answer.json()) as { message: string }).message).toContain('@pix3/cli');
+  });
+});
+
 describe('file API', () => {
   it('creates, reads with an ETag, and refuses a stale If-Match with 412', async () => {
     const p = await start();

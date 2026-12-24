@@ -20,6 +20,7 @@ import { RequestGuard } from './server/guard.ts';
 import { defaultPix3Home, IMAGE_PROVIDERS, ImageKeyStore } from './server/image-keys.ts';
 import { DEFAULT_UPSTREAMS, ImageProxy, UPSTREAM_ENV } from './server/image-proxy.ts';
 import { createRouter } from './server/router.ts';
+import { SoundLabHost } from './server/sound-lab.ts';
 import { SyncBarrier } from './sync/barrier.ts';
 import type { ScriptGraph } from './sync/script-graph.ts';
 import type { Pix3Options } from './index.ts';
@@ -70,6 +71,7 @@ export const startEditorServer = async (
     ) as Record<(typeof IMAGE_PROVIDERS)[number], string>,
     log,
   });
+  const soundLab = new SoundLabHost(root);
   const files = new ProjectFiles({
     root,
     log,
@@ -145,6 +147,7 @@ export const startEditorServer = async (
       // Handed to the editor page on a top-level navigation only (`editorSessionFor`).
       sessionToken: randomBytes(32).toString('base64url'),
       imageProxy,
+      soundLab,
       editorCss: () => (editorCss && existsSync(editorCss) ? readFileSync(editorCss) : null),
     })
   );
@@ -172,6 +175,7 @@ export const startEditorServer = async (
   httpServer?.on('close', () => {
     clearDevInfo(root);
     socket.close();
+    void soundLab.close();
     void files.close();
   });
   return { files, socket, barrier };

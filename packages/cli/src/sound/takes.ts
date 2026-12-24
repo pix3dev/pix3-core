@@ -1,0 +1,120 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { readTextOrNull, sha256Hex, writeAtomic } from '../fs-util.ts';
+import { encodeWav16 } from '../sfx/synth.ts';
+import type { SoundModel } from './catalog.ts';
+import { SAMPLE_RATE } from './finish.ts';
+import type { SoundGenerator } from './generator.ts';
+import { decodeWav } from './wav.ts';
+
+/**
+ * Takes: raw sounds to choose from, in `.pix3/sounds/takes/` (not in git) — in a folder of its own
+ * for a sound of the project's list. Beside each a `.json` with what made it, written after the
+ * sound: with it, the take is whole.
+ */
+
+/** What made a take: the model's input, or where an imported file came from. */
+export type TakeOrigin =
+  | {
+      readonly model: string;
+      readonly prompt: string;
+      readonly seconds: number;
+      readonly seed: number;
+    }
+  | { readonly source: string };
+
+export interface TakeRequest {
+  readonly path: string;
+  readonly prompt: string;
+  readonly seconds: number;
+  readonly seed: number;
+  readonly reused: boolean;
+}
+
+export interface Take {
+  /** File name without `.wav`. */
+  readonly name: string;
+  readonly path: string;
+  readonly origin: TakeOrigin;
+}
+
+export const takesDir = (root: string, soundId?: string): string =>
+  join(root, '.pix3', 'sounds', 'takes', ...(soundId === undefined ? [] : [soundId]));
+
+/** The same prompt, length and model give the same name: a take is found again without an index. */
+export const takeStem = (model: SoundModel, prompt: string, seconds: number): string => {
+  const words = prompt
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 40)
+    .replace(/^-|-$/g, '');
+  const id = sha256Hex(JSON.stringify([model.id, prompt, seconds])).slice(0, 8);
+  return words ? `${words}-${id}` : id;
+};
+
+export const requestTakes = (
+  model: SoundModel,
+  dir: string,
+  sound: { readonly prompt: string; readonly seconds: number },
+  seeds: { readonly first: number; readonly count: number }
+): TakeRequest[] =>
+  Array.from({ length: seeds.count }, (_, i) => {
+    const { prompt, seconds } = sound;
+    const seed = seeds.first + i;
+    const path = join(dir, `${takeStem(model, prompt, seconds)}-${seed}.wav`);
+    return { path, prompt, seconds, seed, reused: existsSync(path) && existsSync(`${path}.json`) };
+  });
+
+export const writeTake = (path: string, samples: Float32Array, origin: TakeOrigin): void => {
+  writeAtomic(path, encodeWav16(samples, SAMPLE_RATE));
+  writeAtomic(`${path}.json`, `${JSON.stringify(origin, null, 2)}\n`);
+};
+
+export const readTake = (path: string): Float32Array => decodeWav(readFileSync(path)).samples;
+
+export const listTakes = (root: string, soundId: string): Take[] => {
+  const dir = takesDir(root, soundId);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter(file => file.endsWith('.wav'))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+    .flatMap(file => {
+      const path = join(dir, file);
+      const origin = readTextOrNull(`${path}.json`);
+      if (origin === null) return [];
+      return [{ name: file.slice(0, -4), path, origin: JSON.parse(origin) as TakeOrigin }];
+    });
+};
+
+/** The first seed above those a sound's current prompt already has takes of. */
+export const nextSeed = (
+  model: SoundModel,
+  root: string,
+  sound: { readonly id: string; readonly prompt: string; readonly seconds: number }
+): number => {
+  const seeds = listTakes(root, sound.id).flatMap(({ origin }) =>
+    'seed' in origin &&
+    origin.model === model.id &&
+    origin.prompt === sound.prompt &&
+    origin.seconds === sound.seconds
+      ? origin.seed
+      : []
+  );
+  return Math.max(0, ...seeds) + 1;
+};
+
+/** Generate the takes that are not there yet, one by one. */
+export const generateTakes = async (
+  model: SoundModel,
+  generator: SoundGenerator,
+  takes: readonly TakeRequest[],
+  log: (line: string) => void
+): Promise<void> => {
+  for (const { path, prompt, seconds, seed } of takes) {
+    const startedAt = performance.now();
+    const samples = await generator.generate(prompt, seconds, seed);
+    writeTake(path, samples, { model: model.id, prompt, seconds, seed });
+    log(`seed ${seed}: ${((performance.now() - startedAt) / 1000).toFixed(1)} s`);
+  }
+};

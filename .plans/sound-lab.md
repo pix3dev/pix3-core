@@ -24,18 +24,36 @@ ended up writing its own lab to generate and approve sounds. Owner's request, 20
 
 Not checked: Windows, macOS, arm64.
 
-## Stage 2 — the project's list of sounds
+## Stage 2 — the project's list of sounds (done 2026-12-24)
 
-A file with, per sound: id, where it plays, prompt, seconds, status, comment, the picked take, trim,
-fades, gain by kind of event (a click under a fanfare). Import of any file as a take. Loops with a
-seam. Smaller files than WAV without ffmpeg, if a pure-JS encoder proves good enough.
+`design/sounds.json`, `pix3 sound list | gen --all | import | pick | build`. Decisions:
 
-## Stage 3 — the lab page
+- **SL7. States are derived** (comment → `rework`, pick → `accepted`, takes → `choose`, else `new`),
+  not stored: they cannot disagree with the files.
+- **SL8. Three levels instead of decibels per sound**: a peak and a 50 ms RMS limit, the lower
+  wins. The numbers come from myciv3's table; the owner has not judged them by ear yet.
+- **SL9. The pick keeps its origin** (model, prompt, seconds, seed): takes are not in git, and
+  `build` keeps the finished file where they are missing.
+- **SL10. WAV only.** The JS MP3 encoders are LGPL, not for this package. If size hurts a playable,
+  the lab page can encode in the browser.
 
-A page of the dev server, not an editor panel: takes side by side, blind pick, trimming on the
-waveform, accept / reject / comment; the agent reads the comments and rewrites prompts. Models
-compared side by side once there is a second one worth it. From roadlancer: `sounds.json`, the
-waveform trim. From myciv3: statuses, comments, four takes with a blind choice.
+## Stage 3 — the lab over the running game (2026-12-24)
+
+"Pix3 editor" menu → **Sounds**. Decisions:
+
+- **SL11. A panel over the game, not a page** (the owner's word): sounds are judged where they play,
+  prompts changed and takes made while debugging. The game keeps running, an accepted sound is
+  swapped in without a reload, and a row lights up when the game plays its sound.
+- **SL12. The lab lives in `@pix3/cli`** (`src/sound/lab/`: server, client, worker); the vite-plugin
+  loads it from the project and mounts it behind its own guard. One implementation of the list for
+  the person and the agent, and the page runs `finish.ts` itself, so a take sounds as its file will.
+- **SL13. The generator is a child process**, kept for 5 idle minutes: loading takes 10 s, a take 5,
+  and 3 GB must not stay in the dev server. Stop = kill the process.
+- **SL14. An agent's pick is marked** (`unheard`, state `picked`) so that it can work alone without
+  its choice passing for a person's. `--heard` when a person said which.
+- **SL15. Takes are numbered, their seed and origin only in the tooltip**: enough of a blind choice.
+- Not done: comparing models side by side (there is one worth it), adding a sound in the lab (the
+  agent writes the list).
 
 ## Stage 4 — a real game
 

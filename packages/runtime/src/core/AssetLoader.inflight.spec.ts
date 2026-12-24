@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssetLoader } from './AssetLoader';
+import type { AudioService } from './AudioService';
 import type { ResourceManager } from './ResourceManager';
 
 /**
@@ -96,5 +97,26 @@ describe('AssetLoader in-flight tracking', () => {
     // Two real attempts, not one cached rejection served twice.
     expect(resources.readBlob).toHaveBeenCalledTimes(2);
     expect(unhandled).toEqual([]);
+  });
+});
+
+describe('AssetLoader.reloadAudio', () => {
+  it('replaces a loaded sound, and leaves one the game never loaded alone', async () => {
+    const loaded = new Map([['res://a.wav', { name: 'old' } as unknown as AudioBuffer]]);
+    const readBlob = vi.fn(() => Promise.resolve(new Blob(['new'])));
+    const fresh = { name: 'new' } as unknown as AudioBuffer;
+    const loader = new AssetLoader(
+      {
+        readBlob,
+        getAudioBuffer: (path: string) => loaded.get(path),
+        setAudioBuffer: (path: string, buffer: AudioBuffer) => loaded.set(path, buffer),
+      } as unknown as ResourceManager,
+      { decodeAudioData: () => Promise.resolve(fresh) } as unknown as AudioService
+    );
+    await loader.reloadAudio('res://b.wav');
+    expect(readBlob).not.toHaveBeenCalled();
+    await loader.reloadAudio('res://a.wav');
+    expect(await loader.loadAudio('res://a.wav')).toBe(fresh);
+    expect(loaded.size).toBe(1);
   });
 });
