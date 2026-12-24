@@ -279,10 +279,10 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
   Every request (these two, `AudioPlayer`, `core:PlaySound`) is journaled even when nothing is
   audible: `scene.audio.requested()` → `{ total, last: [{ sound, frame }] }`, and a run reports it
   as `sounds` (`pix3 play`, `pix3_game_run`).
-  Sound without the editor: `pix3 sfx coin` writes `audio/coin.wav` (presets `coin`, `jump`,
-  `hit`, `explosion`, `powerup`, `click`, `whoosh` (a swap, a swipe), `chime` (a match), `win`,
-  `lose`, `deny` (a wrong move), or words: `pix3 sfx "short high coin pickup" --out audio/pickup.wav`;
-  `--seed <n>` for a variation) — offline, no key; `.wav` plays everywhere `.ogg`/`.mp3` do.
+  Sound effects: `pix3 sound gen "<English: what, material, close, dry, one shot>"` makes 4 takes
+  with a local model; the human picks by ear, `--seed <n> --out audio/door.wav` finishes that one.
+  Exit 3: show the printed license to the human, `--accept-license` only on their yes. Files from
+  a service you call yourself (Gemini TTS, ElevenLabs) go into `audio/` too. Placeholder: `pix3 sfx coin`.
   Sound cannot be proven audible from the bridge: the browser only starts Web Audio after
   a real user gesture, and a synthetic click from chrome-devtools-mcp is not one. Report a sound as
   "code path verified, audibility not" and ask the human to listen.

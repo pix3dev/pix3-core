@@ -21,6 +21,7 @@ pix3 character-compile <spec> [--dry-run] [--force] [--json] [--project <dir>]
                                               a 2D character (.pix3anim + prefab) from frame PNGs
 pix3 slice <sheet.png> --grid CxR | --blobs [--key auto|#rrggbb] [--anim <slug>] [--out <dir>]
                                               cut a generated sheet into frame PNGs (+ a .pix3anim)
+pix3 sound gen "<prompt>" [--seconds <n>] [--takes <n>] [--seed <n>] [--out <f.wav>] [--json]
 pix3 sfx <preset|"text"> [--out <f.wav>] [--seed <n>] [--json]
                                               synthesize a sound effect to WAV, offline
 pix3 gap "<what was missing>" [--kind …] [--list] record what the agent had to work around
@@ -220,7 +221,39 @@ file. A disabled entry is not checked.
 | `E_AUTOLOAD` | error | an autoload that would never run: no `singleton`/`scriptPath`, a repeated singleton, a script that is missing, outside the script folders, not an entry, or exporting no class named like the file (level 1, by text); at level 2, the class named like the file is not a `Script` |
 | `W_STORAGE_NAMESPACE` | warning | `storage.namespace` is missing while a project script says `storage`, or is not `[A-Za-z0-9][A-Za-z0-9._-]*`: the save falls back to the project name as a slug, which another game on the same origin can share; the fix carries a fresh namespace |
 
-## `pix3 sfx` — sound effects without the editor
+## `pix3 sound` — sound effects from a local model
+
+```text
+pix3 sound gen "heavy wooden door closes, latch click and a low thud, close, dry" --seconds 2
+                                                # -> 4 takes in .pix3/sounds/takes/
+pix3 sound gen "<the same prompt>" --seconds 2 --seed 3 --out audio/door.wav   # finish take 3
+pix3 sound status                               # installed? license accepted? where
+```
+
+Stable Audio 3 Small SFX (int8) runs on the CPU through ONNX Runtime inside this Node process: no
+Python, no key, no GPU. The first use downloads both into `~/.pix3/sound` (`PIX3_HOME` moves it),
+once for every project; delete that folder to get the space back. An interrupted download is
+continued; every file is checked against a SHA pinned in `src/sound/catalog.ts`. `HF_ENDPOINT` and
+`npm_config_registry` point it at mirrors. Platforms: Linux x64/arm64, Windows x64/arm64, macOS on
+Apple silicon. Loading takes ~10 s, a take of 1–3 s about 5 s on four cores, memory up to 3 GB.
+
+**The model has a license of its own**, the Stability AI Community License: commercial use needs a
+registration, and it ends above USD 1M of yearly revenue, affiliates included. The command prints
+the terms and exits 3 until `--accept-license` is given (recorded once per machine); an agent asks
+the person first.
+
+A take is the model's raw output with a `.json` beside it (model, prompt, seconds, seed); the same
+prompt, length and seed find it again, so finishing one is instant. `--out` cuts the silence at
+both ends, fades the last 50 ms and sets the peak to -1 dB: 44.1 kHz mono WAV. Lengths are whole
+seconds because the model turns fractional ones into noise. A sound made elsewhere (a recording,
+ElevenLabs, Gemini TTS) needs nothing from Pix3: put the file in `audio/`.
+
+`src/sound/onnx-patch.ts` sets one attribute in the downloaded graph that makes ONNX Runtime use
+its integer kernels: ~13 s a take becomes ~5 s.
+
+## `pix3 sfx` — synthesized blips, instant and offline
+
+For a placeholder or a retro look; for a sound that should be believed, `pix3 sound` above.
 
 ```text
 pix3 sfx coin                                   # -> audio/coin.wav in the project root

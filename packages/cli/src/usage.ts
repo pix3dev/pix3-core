@@ -56,6 +56,11 @@ Usage:
   pix3 character-compile <spec>    A 2D character from frame PNGs: <slug>.pix3anim with
         [--dry-run] [--force]      <variant>.<state> clips + a prefab with
         [--json] [--project <dir>] core:CharacterVisual2D (refuses to overwrite)
+  pix3 sound gen "<prompt>"        Generate a sound effect with a local model on the CPU, no
+        [--seconds N] [--takes N]  Python and no key: takes to choose from in
+        [--seed N] [--out <f.wav>] .pix3/sounds/takes/, --out: the finished file of one take
+  pix3 sound install|status        The model, once per machine (1.3 GB; its own license, which
+        [--accept-license]         a person has to accept)
   pix3 sfx <preset|"text">         Synthesize a sound effect offline into a WAV (coin, jump,
         [--out <file.wav>]         hit, explosion, powerup, click, whoosh, chime, win, lose,
                                    deny; or "big explosion")
@@ -353,6 +358,28 @@ export const COMMAND_USAGE = {
 
   Exit: 0 = written (or nothing to do), 1 = refused (bad spec, missing frame, existing files),
   2 = usage or no project.
+`,
+  sound: `Usage: pix3 sound gen "<prompt>" [--seconds <n>] [--takes <n>] [--seed <n>] [--out <file.wav>]
+                  [--accept-license] [--json]
+       pix3 sound install [--accept-license]
+       pix3 sound status [--json]
+
+Generates sound effects with Stable Audio 3 Small SFX on this machine's CPU: about 5 s a take on
+four cores after ~10 s of loading, up to 3 GB of memory. The first use downloads the model and its runtime
+(1.3 GB) into ~/.pix3/sound, for every project; nothing else has to be installed.
+  prompt      English: what sounds, the material, how it is recorded ("single gold coin pickup,
+              bright metallic ding, dry, one shot, no music")
+  --seconds   length to generate, whole seconds 1..30 (default 2)
+  --takes     how many variations, seeds counted up from --seed (default 4, 1 with --out)
+  --seed      the first seed (default 1); the same prompt, length and seed give the same take
+  --out       finish one take into this file: silence cut at both ends, a short fade, peak
+              -1 dB, 44.1 kHz mono WAV. A take made before is reused, so picking one is instant:
+              repeat the command with its --seed and --out
+  --accept-license  record that a person accepted the model's license (asked once per machine)
+  --json      print { model, prompt, seconds, takes: [{ seed, path, reused }], out }
+Takes are .pix3/sounds/takes/<prompt>-<id>-<seed>.wav (not in git) with a .json beside each.
+Exit: 0 = done, 1 = failed (network, disk, a silent take), 2 = usage, 3 = the license is not
+accepted yet: show it to the person you work for, and repeat with --accept-license if they agree.
 `,
   sfx: `Usage: pix3 sfx <preset|"description"> [--out <file.wav>] [--seed <n>] [--rate <hz>] [--json]
 

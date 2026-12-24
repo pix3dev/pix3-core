@@ -391,7 +391,8 @@ with:
 - what you could not verify (feel, audibility, small shakes, anything the bridge cannot see);
 - placeholders you left — art (`ColorRect2D`, tinted PNGs, hand-written SVGs) and sound. A sound
   you made with `pix3 sfx` is a real `.wav`, not a placeholder in the file sense, but say it is a
-  synthesised stand-in and that you could not listen to it.
+  synthesised stand-in and that you could not listen to it. Same for a `pix3 sound` take nobody
+  has picked by ear.
 
 If the human reports an error from the editor, ask for the exact text (the editor's console
 or the load error shown on the scene), fix the first one, and check again.
