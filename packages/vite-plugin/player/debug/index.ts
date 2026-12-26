@@ -1,6 +1,7 @@
 import { installEditorRpc, pageRole } from '../dev/editor-rpc';
 import type { Pix3DebugContext } from './context';
 import { DebugOverlay } from './overlay';
+import { RecordMode } from './record/record-mode';
 import { DebugSession } from './session';
 
 /** `__PIX3_PLAYER__.debug`: the debug session's numbers, live scene and controls, for an agent. */
@@ -15,7 +16,10 @@ export type Pix3PlayerDebug = Pick<
   | 'step'
   | 'physicsWireframe'
   | 'directionAxes'
->;
+> & {
+  /** Record mode: takes of the game as MP4, once the developer switched it on. */
+  readonly record: Pick<RecordMode, 'status' | 'start' | 'stop' | 'list' | 'export'>;
+};
 
 /**
  * Debug mode (`/?debug` on the dev server; `virtual:pix3/dev` imports this only then, and a
@@ -33,10 +37,17 @@ export function mountDebugOverlay(
   const session = new DebugSession(context);
   session.start();
   const params = new URLSearchParams(location.search);
-  if (params.has('mute')) context.audio.mute();
+  const muted = params.has('mute');
+  if (muted) context.audio.mute();
   const role = pageRole(location.search);
   const rpc = role ? installEditorRpc({ state: context.state, debug: session }, role) : null;
-  const overlay = new DebugOverlay(session, options.editorUrl ?? null, rpc);
+  const { width, height } = context.viewportBaseSize;
+  const record = new RecordMode(context, {
+    api: options.editorUrl ? `${options.editorUrl}api/` : null,
+    orientation: width > height ? 'landscape' : 'portrait',
+    muted,
+  });
+  const overlay = new DebugOverlay(session, record, options.editorUrl ?? null, rpc);
   overlay.mount();
   context.state.debug = {
     snapshot: () => session.snapshot(),
@@ -48,9 +59,17 @@ export function mountDebugOverlay(
     step: () => session.step(),
     physicsWireframe: on => session.physicsWireframe(on),
     directionAxes: on => session.directionAxes(on),
+    record: {
+      status: params => record.status(params),
+      start: params => record.start(params),
+      stop: params => record.stop(params),
+      list: () => record.list(),
+      export: params => record.export(params),
+    },
   };
   return () => {
     rpc?.dispose();
+    record.dispose();
     overlay.dispose();
     session.dispose();
     delete context.state.debug;

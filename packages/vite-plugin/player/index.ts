@@ -258,7 +258,14 @@ export async function startGame(
     installNetworkService(runner);
     // Debug mode (`/?debug`, dev only): the overlay subscribes before the scene loads, so a
     // failed boot still shows its errors there.
-    installDevTools({ runner, renderer, audio: audioService, assets: assetLoader, state });
+    installDevTools({
+      runner,
+      renderer,
+      audio: audioService,
+      assets: assetLoader,
+      state,
+      viewportBaseSize: runtimeViewportBaseSize,
+    });
     runner.setBatching2DEnabled(true);
     // A test run's seed and component config (`?run=`, dev only; always null in a build).
     const run = devRunOverrides();

@@ -282,6 +282,47 @@ works; a run with a stated success condition does:
   have (so do the scene/prefab thumbnails in the assets panel), so neither is evidence either
   way.
 
+### Gameplay video — Record mode
+
+For a video of the game (a project page, a post), not for checking your work (`pix3 play` does that).
+The human first turns on **Record** → **Record mode** in the debug panel of any game page
+(`/?debug`); `record_mode_off` means they have not: ask, do not click it for them. Then, with
+`evaluate_script` on your game page, which must be the visible tab (`select_page` with
+`bringToFront`):
+
+```js
+async () =>
+  __PIX3_PLAYER__.debug.record.start({
+    name: 'round',
+    screen: 'ip14',
+    quality: 'high',
+    fps: 30,
+    format: 'screen',
+    audio: true,
+    pointer: 'touch',
+    seed: 7,
+    bot: { name: 'round', args: {} },
+    maxSeconds: 30,
+  });
+```
+
+- `screen`: `window`, `ip14`, `ip14pm`, `ipse`, `px7p`, `s23u`, `androg`, `ipadp`, `ipada`, `tabs8`,
+  `tablg`; `orientation` is the project's unless you say. `quality`: `standard` / `high` / `best`.
+  `format`: `screen`, `16x9`, `9x16`, `1x1`. Everything has a default.
+- With a `bot` the take ends a second after its verdict; without one play yourself or ask the human
+  to, then `record.stop()` (`stop({discard: true})` drops it).
+- `record.status({waitSec: 20})` waits for the take; `last` is the saved file: `path`, `seconds`,
+  `dropped`, `warnings`. Read the warnings: no sound, a hidden page, late frames. Many `dropped`
+  means a lower `quality`, or another take when the machine is free.
+- **Look at it before you show it:** `record.export({take: '<file>', target: 'sheet'})` makes a PNG of
+  eight frames; read it. `export({take, from, to})` cuts, `target: 'preview'` makes a silent clip of
+  at most 12 s.
+- Only the canvas is recorded: HTML the game lays over it is missing from the video.
+
+Takes are in `.pix3/videos/` (not in git, never overwritten). To put one on the game's MY.GAMES JAM
+page: show the human the file, and after their yes send it with the JAM server's `push_media` and
+`attach_media` (`video`, and the clip as `preview`). Ask before replacing a video that is there.
+
 ## 6. Before a build
 
 `npm run build` flushes the editor itself (and fails with `E_EDITOR_UNSYNCED` when the editor

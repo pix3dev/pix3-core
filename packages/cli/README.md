@@ -991,7 +991,7 @@ such import: the CLI injects the host as an IIFE (bundled into `dist/play/prebui
 from source in a checkout) and the policy it compiles with the project's esbuild; neither carries
 `@pix3/runtime` (a shim recognises the page's nodes by shape and brings the few runtime values the
 host calls; `three` is a second copy there, math only). Tools: `game_run`, `game_controls`,
-`game_cancel`, `bot_start`; a refusal is `{ok: false, reason, detail}` as on the bridge. One run
+`game_cancel`, `bot_start` (`pace: 'realtime'` for a recording); a refusal is `{ok: false, reason, detail}` as on the bridge. One run
 at a time (`run_active` for the second); a cancelled run, or one whose page goes away
 (`pagehide`), cancels the pointer it held, lets the game run on and hands its frames back to rAF.
 While a run holds the page its frames come from `BackgroundTicker`'s worker when the page is

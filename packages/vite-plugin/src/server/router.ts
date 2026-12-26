@@ -12,6 +12,7 @@ import { editorSessionFor, type RequestGuard } from './guard.ts';
 import { errorBody, HttpError, readJson, sendJson } from './http.ts';
 import type { ImageProxy } from './image-proxy.ts';
 import type { SoundLabHost } from './sound-lab.ts';
+import type { VideoStore } from './videos.ts';
 
 /**
  * `/__pix3/*` (plan §B.1): the editor page and the file API. Mounted as a pre-middleware, so it
@@ -33,6 +34,8 @@ import type { SoundLabHost } from './sound-lab.ts';
  * | `POST /__pix3/api/history/restore` | `{path, id}` (+ `If-Match`) → written back, seen as `external` |
  * | `POST /__pix3/api/handover/claim` | `{writerId}` → the disk the new writer starts from |
  * | `* /__pix3/api/sound/…` | the sound lab, served by the project's `@pix3/cli` (`sound-lab.ts`) |
+ * | `GET\|PUT /__pix3/api/videos` | Record mode's takes in `.pix3/videos/`: `{videos}` / save one (`?name=&type=&meta=`) |
+ * | `GET\|HEAD /__pix3/api/videos/file?file=` | a take's bytes |
  * | `POST /__pix3/api/sync` | the barrier (§B.3) |
  * | `POST /__pix3/api/flush` | step 0 of the barrier on its own (`vite build`, `pix3 check`/`smoke` before they read the disk) |
  * | `GET\|PUT /__pix3/api/keys` | image-gen key status `{set, last4?}` per provider / set or remove one (never echoed) |
@@ -56,6 +59,7 @@ export interface RouterDeps {
   readonly sessionToken: string;
   readonly imageProxy: ImageProxy;
   readonly soundLab: SoundLabHost;
+  readonly videos: VideoStore;
   /** The prebuilt editor's stylesheet (`@pix3/editor-core/dist/editor.css`), or null. */
   readonly editorCss: () => Buffer | null;
   readonly log: (line: string) => void;
@@ -79,6 +83,7 @@ export const createRouter = (deps: RouterDeps) => {
   const { files } = deps;
   const readFile: Handler = (req, res, url, head) => files.readFile(req, res, url, head);
   const historyVersion: Handler = (_req, res, url, head) => files.historyVersion(res, url, head);
+  const videoFile: Handler = (_req, res, url, head) => deps.videos.send(res, url, head);
   const jsonMutation =
     (op: 'mkdir' | 'delete' | 'move'): Handler =>
     async (req, res) =>
@@ -106,6 +111,11 @@ export const createRouter = (deps: RouterDeps) => {
         return claimed;
       }),
     },
+    videos: {
+      GET: json(() => deps.videos.list()),
+      PUT: json((req, url) => deps.videos.save(req, url)),
+    },
+    'videos/file': { GET: videoFile, HEAD: videoFile },
     sync: { POST: json(async req => deps.barrier.sync(parseSyncRequest(await readJson(req)))) },
     flush: {
       POST: json(async req =>

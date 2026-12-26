@@ -86,6 +86,7 @@ const context = (runner: ReturnType<typeof fakeRunner>['runner']) => {
       } as unknown as RuntimeRenderer,
       audio: { getActivePlaybackSnapshot: () => [] } as unknown as AudioService,
       state,
+      viewportBaseSize: { width: 1080, height: 1920 },
     },
   };
 };

@@ -1,4 +1,4 @@
-import type { RuntimeRenderer, SceneRunner } from '@pix3/runtime';
+import type { RunnerFrameScheduler, RuntimeRenderer, SceneRunner } from '@pix3/runtime';
 import { BRIDGE_TOOLS, validateParams } from '@/host/bridge-tools';
 import {
   errors as capturedErrors,
@@ -71,8 +71,8 @@ interface PageWindow extends Window {
 export interface PageTools {
   /**
    * `game_run` (the params of `pix3_game_run`), `game_controls`, `game_cancel`, `bot_start`
-   * (`{name, args?}`: the realtime policy run of `pix3 play --bot`, read through
-   * `window.__PIX3_PAGE_BOT__`), and the live reads behind `pix3_scene` on the page —
+   * (`{name, args?, pace?}`: the policy run of `pix3 play --bot`, read through
+   * `window.__PIX3_PAGE_BOT__`; `pace: 'realtime'` plays at a player's speed, for a recording), and the live reads behind `pix3_scene` on the page —
    * `live_node` (`{nodeId, byName?}` → `{node, screen, components}`, `screen` in this page's CSS
    * px) and `live_find` (`{text}` → `{matches}`). A refusal is `{ok: false, reason, detail}`, as
    * on the bridge.
@@ -100,7 +100,8 @@ const buildPageWorld = (
   runner: SceneRunner,
   canvas: HTMLCanvasElement,
   page: Window,
-  shots: PageBotShot[]
+  /** Null: pictures are not taken here (a recording must not stop for one). */
+  shots: PageBotShot[] | null
 ): BotWorld => {
   const sink = new DomInputSink(canvas, page);
   const scene = runner as unknown as BotSceneHandle;
@@ -188,6 +189,7 @@ const buildPageWorld = (
     },
     dispatchCommand: (name, args) => dispatchBotCommand(runner, name, args),
     requestScreenshot: (name, frame) => {
+      if (!shots) return `screenshot "${name}" at frame ${frame}: not taken while recording.`;
       // Paused on the tick the policy saw, and painted: a batch paints only its last tick, so this
       // one may not have been drawn yet.
       runner.pause();
@@ -259,22 +261,34 @@ const pageRuntime = (player: PagePlayer, page: Window): GameRuntimeHandle | null
 
 let backgroundTicker: BackgroundTicker | null = null;
 
+/** Counts the frames into `__PIX3_PLAYER__.frames` exactly as the player's own scheduler does. */
+const countedFrames =
+  (player: PagePlayer) =>
+  (callback: (time: number) => void) =>
+  (time: number): void => {
+    player.frames++;
+    callback(time);
+  };
+
+/** The player's own frame source. */
+const rafScheduler = (player: PagePlayer): RunnerFrameScheduler => {
+  const counted = countedFrames(player);
+  return {
+    request: callback => requestAnimationFrame(counted(callback)),
+    cancel: handle => cancelAnimationFrame(handle),
+  };
+};
+
 /**
  * Worker-driven frames while the page is hidden (S0.2: a hidden page gets no rAF, and a run on the
- * agent's background page would stall), for the length of a run; rAF again afterwards. The
- * frames are counted into `__PIX3_PLAYER__.frames` exactly as the player's own scheduler does.
+ * agent's background page would stall), for the length of a run; rAF again afterwards.
  */
 const setBackgroundTicks = (player: PagePlayer, on: boolean): void => {
   const runner = player.runner;
   if (!runner || on === (backgroundTicker !== null)) return;
   // The run keeps the game `active`: no background pause, no `scene.app.onBackground`.
   runner.setBackgroundHeld(on);
-  const counted =
-    (callback: (time: number) => void) =>
-    (time: number): void => {
-      player.frames++;
-      callback(time);
-    };
+  const counted = countedFrames(player);
   if (on) {
     const ticker = new BackgroundTicker();
     backgroundTicker = ticker;
@@ -285,13 +299,60 @@ const setBackgroundTicks = (player: PagePlayer, on: boolean): void => {
     });
     return;
   }
-  runner.setFrameScheduler({
-    request: callback => requestAnimationFrame(counted(callback)),
-    cancel: handle => cancelAnimationFrame(handle),
-  });
+  runner.setFrameScheduler(rafScheduler(player));
   backgroundTicker?.dispose();
   backgroundTicker = null;
   setEditorKeepAlive(false);
+};
+
+const TICK_MS = 1000 / 60;
+
+/**
+ * A bot at a player's speed: the policy's ticks stay 1/60 s each, and every animation frame runs as
+ * many as the wall clock owes — every second frame on a 120 Hz screen, two on a page that paints at
+ * 30. Returns the way back.
+ */
+const paceToWallClock = (player: PagePlayer, runner: SceneRunner): (() => void) => {
+  const counted = countedFrames(player);
+  let owedMs = 0;
+  let last: number | null = null;
+  let ticks = 1;
+  let pending = 0;
+  const setTicks = (count: number): void => {
+    ticks = count;
+    // `muteAudio: false`: a recording hears the game.
+    runner.setTimeMode({
+      mode: 'fixed',
+      fixedDeltaSec: 1 / 60,
+      ticksPerFrame: count,
+      muteAudio: false,
+    });
+  };
+  setTicks(1);
+  runner.setFrameScheduler({
+    request: callback => {
+      const run = counted(callback);
+      const step = (time: number): void => {
+        owedMs += last === null ? TICK_MS : time - last;
+        last = time;
+        const due = Math.round(owedMs / TICK_MS);
+        if (due < 1) {
+          pending = requestAnimationFrame(step);
+          return;
+        }
+        const count = Math.min(due, BOT_TICKS_PER_FRAME);
+        // A long stall is lost time, not a burst of game to catch up on.
+        owedMs = due > count ? 0 : owedMs - count * TICK_MS;
+        if (count !== ticks) setTicks(count);
+        run(time);
+      };
+      pending = requestAnimationFrame(step);
+      return pending;
+    },
+    // One frame is ever armed; `step` may have re-armed it under another handle.
+    cancel: () => cancelAnimationFrame(pending),
+  });
+  return () => runner.setFrameScheduler(rafScheduler(player));
 };
 
 /** The one run a page holds at a time: a `game_run` or a `bot_start`. */
@@ -323,13 +384,17 @@ const releaseInterrupted = (runtime: GameRuntimeHandle, wasPaused: boolean): voi
  * Start a policy in realtime on the running game (`pix3 play --bot`): fixed 1/60 s ticks, four per
  * painted frame, `bot.screenshot` pauses for the CLI's picture. Throws a sentence when the page
  * has no running game, another run holds it, or the policy does not load.
+ *
+ * `realtime` is the pace of a recording: {@link paceToWallClock} on the page's own frames, sound on,
+ * no stop for a picture, and the game runs on after the verdict (the take has a tail).
  */
 const startPageBot = async (
   player: PagePlayer,
   page: PageWindow,
   options: PageTestOptions,
   name: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  realtime: boolean
 ): Promise<PageBotHandle> => {
   if (active) throw new Error(busy().detail);
   const runtime = pageRuntime(player, page);
@@ -342,7 +407,7 @@ const startPageBot = async (
   const session = new BotSession(
     loaded.name,
     loaded.policy,
-    buildPageWorld(runner, canvas, page, shots),
+    buildPageWorld(runner, canvas, page, realtime ? null : shots),
     error => errors.push(error.message),
     args
   );
@@ -350,18 +415,25 @@ const startPageBot = async (
   // tick's game time followed it, so `bot.frame` was not game time and a 300 ms effect lived a
   // different number of ticks each run — no frame of it could be asked for (core-tests/game8).
   const previousTime = runner.getTimeMode();
-  // Four ticks per animation frame, one paint each: a headless page paints in software, and
-  // painting every tick held a round to 6–8 frames a second (core-tests/game14). A picture or the
-  // verdict paints its own tick (`renderOnce`), so nothing a policy photographs is a stale frame.
-  runner.setTimeMode({
-    mode: 'fixed',
-    fixedDeltaSec: 1 / 60,
-    ticksPerFrame: BOT_TICKS_PER_FRAME,
-    renderEveryNTicks: BOT_TICKS_PER_FRAME,
-  });
-  runtime.setFocusPauseSuppressed(true);
+  let restorePace: () => void;
+  if (realtime) {
+    restorePace = paceToWallClock(player, runner);
+  } else {
+    // Four ticks per animation frame, one paint each: a headless page paints in software, and
+    // painting every tick held a round to 6–8 frames a second (core-tests/game14). A picture or the
+    // verdict paints its own tick (`renderOnce`), so nothing a policy photographs is a stale frame.
+    runner.setTimeMode({
+      mode: 'fixed',
+      fixedDeltaSec: 1 / 60,
+      ticksPerFrame: BOT_TICKS_PER_FRAME,
+      renderEveryNTicks: BOT_TICKS_PER_FRAME,
+    });
+    runtime.setFocusPauseSuppressed(true);
+    restorePace = () => runtime.setFocusPauseSuppressed(false);
+  }
   // Hold the frame the verdict was reached on: the final screenshot shows what was judged.
   const detach = tickBotOnFrames(runner, session, () => {
+    if (realtime) return;
     runner.pause();
     runner.renderOnce();
   });
@@ -373,7 +445,7 @@ const startPageBot = async (
       detach();
       session.dispose();
       runner.setTimeMode(previousTime);
-      runtime.setFocusPauseSuppressed(false);
+      restorePace();
     }
     return session.report();
   };
@@ -486,9 +558,10 @@ export const installPageTools = (options: PageTestOptions): PageTools => {
         }
         case 'bot_start': {
           if (typeof record.name !== 'string')
-            return refuse('invalid_spec', 'bot_start takes {name, args?}.');
+            return refuse('invalid_spec', 'bot_start takes {name, args?, pace?}.');
           const args = (record.args ?? {}) as Record<string, unknown>;
-          await startPageBot(player, page, options, record.name, args);
+          const realtime = record.pace === 'realtime';
+          await startPageBot(player, page, options, record.name, args, realtime);
           return { ok: true };
         }
         default:

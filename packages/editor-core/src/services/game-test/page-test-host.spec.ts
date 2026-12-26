@@ -254,6 +254,57 @@ describe('the run contract', () => {
     raf.mockRestore();
   });
 
+  it('a bot at a player’s pace ticks 1/60 s by the wall clock, on any screen, and hides nothing', async () => {
+    const { player, tools } = mountPlayer({
+      '/design/tests/bots/idle.ts': { default: { name: 'idle', tick: () => undefined } },
+    });
+    const { runner } = player;
+    const modes: Record<string, unknown>[] = [];
+    const setTimeMode = runner.setTimeMode;
+    runner.setTimeMode = config => {
+      modes.push(config as unknown as Record<string, unknown>);
+      setTimeMode(config);
+    };
+    const frames: ((time: number) => void)[] = [];
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+      frames.push(callback);
+      return frames.length;
+    });
+    expect(await tools.call('bot_start', { name: 'idle', pace: 'realtime' })).toEqual({ ok: true });
+    expect(modes).toEqual([
+      { mode: 'fixed', fixedDeltaSec: 1 / 60, ticksPerFrame: 1, muteAudio: false },
+    ]);
+    // Frames stay the page's own (no worker), so a video is as smooth as the screen.
+    expect(runner.held).toBe(false);
+
+    const scheduler = runner.schedulers[0] as {
+      request(callback: (time: number) => void): number;
+    };
+    /** Ticks of game run in a second of a screen refreshing at `hz`. */
+    let now = 0;
+    const second = (hz: number): number => {
+      let ticks = 0;
+      const loop = (): void => {
+        ticks += Number(modes.at(-1)?.ticksPerFrame);
+        scheduler.request(loop);
+      };
+      if (frames.length === 0) scheduler.request(loop);
+      for (let i = 0; i < hz; i += 1) {
+        now += 1000 / hz;
+        frames.shift()?.(now);
+      }
+      return ticks;
+    };
+    for (const hz of [60, 120, 30, 144]) {
+      frames.length = 0;
+      expect(Math.abs(second(hz) - 60), `${hz} Hz`).toBeLessThanOrEqual(2);
+    }
+    raf.mockRestore();
+    await tools.call('game_cancel');
+    expect(runner.getTimeMode().mode).toBe('realtime');
+    expect(runner.schedulers).toHaveLength(2);
+  });
+
   it('a run that ends on its own leaves the game paused on its outcome frame', async () => {
     const { player, tools } = mountPlayer();
     await tools.call('game_run', { until: [{ kind: 'frames', n: 3 }] });

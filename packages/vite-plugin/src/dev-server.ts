@@ -21,6 +21,7 @@ import { defaultPix3Home, IMAGE_PROVIDERS, ImageKeyStore } from './server/image-
 import { DEFAULT_UPSTREAMS, ImageProxy, UPSTREAM_ENV } from './server/image-proxy.ts';
 import { createRouter } from './server/router.ts';
 import { SoundLabHost } from './server/sound-lab.ts';
+import { VideoStore } from './server/videos.ts';
 import { SyncBarrier } from './sync/barrier.ts';
 import type { ScriptGraph } from './sync/script-graph.ts';
 import type { Pix3Options } from './index.ts';
@@ -148,6 +149,7 @@ export const startEditorServer = async (
       sessionToken: randomBytes(32).toString('base64url'),
       imageProxy,
       soundLab,
+      videos: new VideoStore(root),
       editorCss: () => (editorCss && existsSync(editorCss) ? readFileSync(editorCss) : null),
     })
   );

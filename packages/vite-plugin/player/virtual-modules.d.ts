@@ -108,6 +108,7 @@ declare module 'virtual:pix3/dev' {
     readonly audio: AudioService;
     /** The sound lab's (`player/dev/sound-lab.ts`): a changed file is read again. */
     readonly assets: AssetLoader;
+    readonly viewportBaseSize: { readonly width: number; readonly height: number };
     readonly state: {
       status: string;
       errors: string[];

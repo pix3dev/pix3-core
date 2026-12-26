@@ -2,16 +2,20 @@ import { openEditor } from '../dev/editor-link';
 import type { EditorRpc, PageInfo } from '../dev/editor-rpc';
 import { LONG_FRAME_MS, type FrameRing } from './frame-stats';
 import { escapeHtml, row, section } from './markup';
+import type { RecordMode } from './record/record-mode';
+import { RecordTab } from './record/record-tab';
 import { SceneTab } from './scene-tab';
 import type { DebugSession, DebugSnapshot } from './session';
 
 /**
  * The debug overlay's DOM: a panel over the game's top-right corner (collapsed, a chip in the
  * bottom-left one), in a shadow root so the
- * game's CSS cannot reach it (and its CSS cannot reach the game). Two tabs: **Profiler**, whose
+ * game's CSS cannot reach it (and its CSS cannot reach the game). Three tabs: **Profiler**, whose
  * chart repaints at 8 Hz and text at 2 Hz (each text refresh closes an averaging window), from
  * timers rather than the game's frame listener, so a slow page shows a slow overlay instead of a
- * slower game; and **Scene** (`scene-tab.ts`), the live object tree, read on demand.
+ * slower game; **Scene** (`scene-tab.ts`), the live object tree, read on demand; and **Record**
+ * (`record/`), the switch that lets an agent record the game. While it is on, the header says so,
+ * collapsed too.
  *
  * A page the editor opened (`rpc`, plan play-in-page S4) starts collapsed, names its role in the
  * header, and — the human's page — offers "Show agent" (pause + a message for the agent on the
@@ -108,6 +112,14 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; max-height: 160p
 .alert[hidden], .handoff[hidden] { display: none; }
 .handoff { margin-top: 6px; }
 .handoff pre { user-select: all; border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; padding: 4px; }
+.rec { color: #ff6b6b; white-space: nowrap; font-weight: 600; }
+.rec[hidden] { display: none; }
+.switch { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.record-form { display: grid; gap: 4px; }
+.record-form label:not(.switch) { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+select { font: inherit; color: inherit; background: #26262a; border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 4px; padding: 1px 4px; }
+.row > a:first-child { color: #4ea1ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .swatch { display: inline-block; width: 8px; height: 8px; margin-right: 4px; vertical-align: -1px; border: 1px solid rgba(255,255,255,0.3); }
 `;
 
@@ -142,6 +154,8 @@ const writeCollapsed = (collapsed: boolean): void => {
   }
 };
 
+type Tab = 'profiler' | 'scene' | 'record';
+
 export class DebugOverlay {
   private readonly host = document.createElement('div');
   private readonly root: ShadowRoot;
@@ -153,14 +167,17 @@ export class DebugOverlay {
   private readonly stepButton: HTMLButtonElement;
   private readonly collapseButton: HTMLButtonElement;
   private readonly sceneTab: SceneTab;
+  private readonly recordTab: RecordTab;
+  private readonly rec: HTMLElement;
   private readonly alert: HTMLElement;
   private readonly handoff: HTMLElement;
-  private tab: 'profiler' | 'scene' = 'profiler';
+  private tab: Tab = 'profiler';
   private timer: ReturnType<typeof setInterval> | null = null;
   private ticks = 0;
 
   constructor(
     private readonly session: DebugSession,
+    private readonly record: RecordMode,
     private readonly editorUrl: string | null = null,
     private readonly rpc: EditorRpc | null = null
   ) {
@@ -173,6 +190,7 @@ export class DebugOverlay {
   <header>
     <span class="title">Pix3 debug</span>
     ${rpc ? `<span class="role" title="Opened by the Pix3 editor">${rpc.role === 'agent' ? "agent's page" : 'from editor'}</span>` : ''}
+    <span class="rec" hidden></span>
     <span class="fps">– fps</span>
     <button type="button" data-action="pause" aria-pressed="false" title="Freeze the game (manual time mode)">Pause</button>
     <button type="button" data-action="step" title="Advance one frame while paused" disabled>Step</button>
@@ -183,7 +201,7 @@ export class DebugOverlay {
   <div class="alert" hidden><span></span><button type="button" data-action="show-agent" title="Pause here and copy a message for the agent">Copy for agent</button></div>
   <div class="handoff" hidden></div>
   <div class="body">
-    <nav class="tabs"><button type="button" data-action="tab" data-tab="profiler" aria-pressed="true">Profiler</button><button type="button" data-action="tab" data-tab="scene" aria-pressed="false">Scene</button></nav>
+    <nav class="tabs"><button type="button" data-action="tab" data-tab="profiler" aria-pressed="true">Profiler</button><button type="button" data-action="tab" data-tab="scene" aria-pressed="false">Scene</button><button type="button" data-action="tab" data-tab="record" aria-pressed="false">Record</button></nav>
     <div data-pane="profiler">
       <canvas></canvas>
       <div class="legend"><span><i style="background:${COLORS.logic}"></i>logic</span><span><i style="background:${COLORS.render}"></i>render</span><span><i style="background:${COLORS.other}"></i>other</span><span class="muted">lines: 16.7 / 33.3 ms</span></div>
@@ -191,6 +209,7 @@ export class DebugOverlay {
       <section><button type="button" data-action="reset" title="Reset percentiles, long frames and the program count">Reset stats</button></section>
     </div>
     <div data-pane="scene" hidden></div>
+    <div data-pane="record" hidden></div>
   </div>
 </div>`;
     const pick = <T extends Element>(selector: string): T => root.querySelector(selector) as T;
@@ -201,6 +220,9 @@ export class DebugOverlay {
     this.pauseButton = pick('[data-action="pause"]');
     this.stepButton = pick('[data-action="step"]');
     this.collapseButton = pick('[data-action="collapse"]');
+    this.rec = pick('.rec');
+    this.recordTab = new RecordTab(record, pick('[data-pane="record"]'));
+    record.onChange = () => this.onRecordChange();
     this.alert = pick('.alert');
     this.handoff = pick('.handoff');
     this.sceneTab = new SceneTab(
@@ -269,6 +291,7 @@ export class DebugOverlay {
     this.pauseButton.textContent = snapshot.paused ? 'Resume' : 'Pause';
     this.pauseButton.setAttribute('aria-pressed', String(snapshot.paused));
     this.stepButton.disabled = !snapshot.paused;
+    this.renderRecording();
     // The human's page: the newest error, and the way to hand it to the agent.
     const latest = this.rpc?.role === 'designer' ? snapshot.errors.recent.at(-1) : undefined;
     this.alert.hidden = !latest;
@@ -276,6 +299,21 @@ export class DebugOverlay {
       (this.alert.firstElementChild as HTMLElement).textContent =
         `${snapshot.errors.count} error${snapshot.errors.count === 1 ? '' : 's'}: ${latest.message}`;
     }
+  }
+
+  private onRecordChange(): void {
+    this.renderRecording();
+    this.recordTab.render();
+    void this.recordTab.readTakes();
+  }
+
+  private renderRecording(): void {
+    this.rec.hidden = !this.record.mode;
+    if (this.rec.hidden) return;
+    void this.record.status().then(({ state, seconds }) => {
+      this.rec.textContent = state === 'recording' ? `REC ${seconds.toFixed(0)} s` : 'rec on';
+      this.rec.title = 'Record mode: an agent on this page may record the game';
+    });
   }
 
   /** Pause, and put a message on the clipboard that tells the agent how to read this page. */
@@ -339,9 +377,7 @@ export class DebugOverlay {
         break;
       case 'tab':
         this.showTab(
-          (event.target as Element).closest('[data-tab]')?.getAttribute('data-tab') === 'scene'
-            ? 'scene'
-            : 'profiler'
+          (event.target as Element).closest('[data-tab]')?.getAttribute('data-tab') as Tab
         );
         break;
       default:
@@ -351,7 +387,7 @@ export class DebugOverlay {
   };
 
   /** Opening Scene reads the live tree (it is never read on a timer). */
-  private showTab(tab: 'profiler' | 'scene'): void {
+  private showTab(tab: Tab): void {
     this.tab = tab;
     for (const button of this.root.querySelectorAll('[data-tab]')) {
       button.setAttribute('aria-pressed', String(button.getAttribute('data-tab') === tab));
@@ -361,6 +397,7 @@ export class DebugOverlay {
     }
     this.panel.classList.toggle('wide', tab === 'scene');
     if (tab === 'scene') this.sceneTab.refresh();
+    this.recordTab.show(tab === 'record');
   }
 
   private setCollapsed(collapsed: boolean): void {

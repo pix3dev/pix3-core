@@ -595,6 +595,43 @@ describe('AudioService', () => {
       service.dispose();
     });
 
+    it('a recorder’s tap hears the master bus and keeps an unfocused page sounding', () => {
+      const service = new AudioService();
+      const ctx = context();
+      const stop = vi.fn();
+      const target = { stream: { getTracks: () => [{ stop }] } };
+      Object.assign(ctx, { createMediaStreamDestination: () => target });
+
+      const tap = service.openTap()!;
+      const master = ctx.createdFilters[0];
+      expect(master.connect).toHaveBeenCalledWith(target);
+      expect(tap.running).toBe(true);
+      documentFocused = false;
+      window.dispatchEvent(new Event('blur'));
+      ctx.settle();
+      expect(ctx.state).toBe('running');
+      // A paused game is silent in the video as well.
+      service.setPaused(true);
+      ctx.settle();
+      expect(tap.running).toBe(false);
+      service.setPaused(false);
+      ctx.settle();
+
+      tap.close();
+      tap.close();
+      ctx.settle();
+      expect(master.disconnect).toHaveBeenCalledExactlyOnceWith(target);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(ctx.state).toBe('suspended');
+      service.dispose();
+    });
+
+    it('has no tap where Web Audio gives no stream', () => {
+      const service = new AudioService();
+      expect(service.openTap()).toBeNull();
+      service.dispose();
+    });
+
     it('stays silent after a resume that arrives while the page is away', () => {
       const service = new AudioService();
       const ctx = context();

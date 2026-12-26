@@ -26,6 +26,14 @@ interface AudioBus {
   userVolume: number;
 }
 
+/** The game's mix as a stream, for a recorder ({@link AudioService.openTap}). */
+export interface AudioTap {
+  readonly stream: MediaStream;
+  /** Whether the mixer runs. False until a gesture unlocks audio: the stream is silent. */
+  readonly running: boolean;
+  close(): void;
+}
+
 export interface ActiveAudioPlaybackSnapshot {
   readonly id: string;
   readonly label: string;
@@ -127,6 +135,8 @@ export class AudioService {
    * up where the pause caught it.
    */
   private pausedByHost = false;
+  /** Open {@link openTap} taps: while there is one, a page without focus is heard. */
+  private openTaps = 0;
   private disposeLifecycle: (() => void) | null = null;
   /** Whether the browser has ever permitted this context to run (autoplay unlock has happened). */
   private unlockedByGesture = false;
@@ -339,8 +349,41 @@ export class AudioService {
     this.updateWantsAudible();
   }
 
+  /**
+   * What the speakers get, as a stream — the whole mix, after the master bus. While a tap is open
+   * the page keeps sounding without focus (whoever records works in another window). Null without
+   * Web Audio. Close it when done.
+   */
+  openTap(): AudioTap | null {
+    const { context } = this;
+    const master = this.buses.get('master');
+    if (!context || !master || typeof context.createMediaStreamDestination !== 'function') {
+      return null;
+    }
+    const output = master.filter ?? master.input;
+    const target = context.createMediaStreamDestination();
+    output.connect(target);
+    this.openTaps += 1;
+    this.updateWantsAudible();
+    let open = true;
+    return {
+      stream: target.stream,
+      get running() {
+        return context.state === 'running';
+      },
+      close: () => {
+        if (!open) return;
+        open = false;
+        output.disconnect(target);
+        for (const track of target.stream.getTracks()) track.stop();
+        this.openTaps -= 1;
+        this.updateWantsAudible();
+      },
+    };
+  }
+
   private updateWantsAudible(): void {
-    this.wantsAudible = this.pageActive && !this.pausedByHost;
+    this.wantsAudible = (this.pageActive || this.openTaps > 0) && !this.pausedByHost;
     this.reconcileContextState();
   }
 
@@ -662,6 +705,7 @@ export class AudioService {
     this.wantsAudible = true;
     this.pageActive = true;
     this.pausedByHost = false;
+    this.openTaps = 0;
     this.unlockedByGesture = false;
     this.interactedSinceBlur = false;
     this.primed = false;
