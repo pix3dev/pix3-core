@@ -23,7 +23,7 @@ describe('OpenAIImageProvider', () => {
 
     const result = await provider.generate(
       { prompt: 'a red cube', aspectRatio: '16:9', quality: 'high', background: 'transparent' },
-      { modelId: 'gpt-image-1.5', transport: fetchImpl }
+      { modelId: 'gpt-image-2.6-flare', transport: fetchImpl }
     );
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -35,10 +35,10 @@ describe('OpenAIImageProvider', () => {
 
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body).toMatchObject({
-      model: 'gpt-image-1.5',
+      model: 'gpt-image-2.6-flare',
       prompt: 'a red cube',
       n: 1,
-      size: '1536x1024', // 16:9 → landscape
+      size: '1360x768', // 16:9 in steps of 16 pixels
       quality: 'high',
       background: 'transparent',
       output_format: 'png',
@@ -52,7 +52,7 @@ describe('OpenAIImageProvider', () => {
 
     await provider.generate(
       { prompt: 'x', aspectRatio: '1:1', background: 'auto' },
-      { modelId: 'gpt-image-1.5', transport: fetchImpl }
+      { modelId: 'gpt-image-2.6-flare', transport: fetchImpl }
     );
 
     const body = JSON.parse(
@@ -72,7 +72,7 @@ describe('OpenAIImageProvider', () => {
         references: [{ mimeType: 'image/png', data: b64 }],
         background: 'transparent',
       },
-      { modelId: 'gpt-image-1.5', transport: fetchImpl }
+      { modelId: 'gpt-image-2.6-flare', transport: fetchImpl }
     );
 
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
@@ -81,7 +81,7 @@ describe('OpenAIImageProvider', () => {
     expect(init.headers).toBeUndefined();
     const form = init.body as FormData;
     expect(form).toBeInstanceOf(FormData);
-    expect(form.get('model')).toBe('gpt-image-1.5');
+    expect(form.get('model')).toBe('gpt-image-2.6-flare');
     expect(form.get('prompt')).toBe('edit this');
     expect(form.get('background')).toBe('transparent');
     expect(form.getAll('image[]').length).toBe(1);
@@ -96,14 +96,14 @@ describe('OpenAIImageProvider', () => {
         })
     );
     await expect(
-      provider.generate({ prompt: 'x' }, { modelId: 'gpt-image-1.5', transport: fetchImpl })
+      provider.generate({ prompt: 'x' }, { modelId: 'gpt-image-2.6-flare', transport: fetchImpl })
     ).rejects.toMatchObject({ kind: 'missing-key', message: 'No openai API key here.' });
   });
 
   it('maps a 401 to an http ImageGenError carrying the status', async () => {
     const fetchImpl = vi.fn(async () => errJson(401, 'Incorrect API key provided'));
     const error = await provider
-      .generate({ prompt: 'x' }, { modelId: 'gpt-image-1.5', transport: fetchImpl })
+      .generate({ prompt: 'x' }, { modelId: 'gpt-image-2.6-flare', transport: fetchImpl })
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ImageGenError);
     expect(error).toMatchObject({ kind: 'http', status: 401 });

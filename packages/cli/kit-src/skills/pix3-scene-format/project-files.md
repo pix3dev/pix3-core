@@ -19,7 +19,7 @@ the sha256 of every file you wrote, or (no editor) `pix3 smoke <the scene>`.
 | a language added or removed | [Add or remove a locale](#add-or-remove-a-locale) |
 | project settings (resolution, entry scene, quality, fonts …) | [`pix3project.yaml`](#pix3projectyaml) |
 | a build, an export | `npm run build` → `dist/` — [Build options](#build-options) |
-| an image | write an SVG (AGENTS.md rule 5), or the human generates one in the editor's Generate panel and saves it into the project |
+| an image | write an SVG (AGENTS.md rule 5), or draw one: [Pictures from an image model](#pictures-from-an-image-model). The human can do the same in the editor's Asset Generator |
 
 ## New scene
 
@@ -270,6 +270,35 @@ not resolve (`E_AUTOLOAD`).
 5. A voice or a sound from an outside service (Gemini TTS, ElevenLabs) with the human's key: call
    it yourself, then `npx pix3 sound import door file.wav --source ElevenLabs` makes it a take.
 6. Play it by `res://audio/door.wav` (`scene.audio.play`, `AudioPlayer`, `core:PlaySound`).
+
+## Pictures from an image model
+
+`npx pix3 image gen` draws with Gemini or OpenAI on the human's API key. Every picture is a paid call
+(about $0.03 at 1K; the price is printed first), so ask before the first one unless they told you to
+generate art, and say in your report how many you made.
+
+1. `npx pix3 image status`: which keys are set, the models, the prices. Exit 3 from `gen` = no key:
+   tell the human how to add one (the message says it), never ask for the key in the chat. Until
+   then, an SVG or a placeholder.
+2. **One piece first, at game scale.** Draw one object, put it in the scene, look at a screenshot of
+   the game. Only when it fits, draw the rest from it:
+   ```bash
+   npx pix3 image gen "gold coin icon, thick dark outline, soft top light" --out sprites/coin.png
+   npx pix3 image gen "a ruby and an opal, wide gap between them, same outline and light as coin.png" --ref sprites/coin.png --slice --names ruby,opal --out sprites/gems
+   ```
+   A set drawn as one sheet (`--slice`) matches better and costs one picture; ask for wide gaps.
+3. The prompt says what the object is, its view, material, outline and light. The background is
+   `--bg`, not words: "white background" or "checkerboard" in the prompt leaves a fringe. Name a
+   reference by its file name. A backdrop: `--bg opaque --aspect 9:16` (Gemini returns a JPEG, and
+   `--out` gets that extension). Pixel art: `--hard-alpha 128`.
+4. Look at the file before you use it: the count, the edges, stray text. An image viewer that ignores
+   alpha shows noise or a hard halo around a transparent picture: that is the colour under clear
+   pixels, not a background. Trust `alpha.clear` in `--json` (above 0 = the background is really
+   clear) and a screenshot of the game; do not pay for a redraw because of it. Every picture stays in
+   `.pix3/images/` (not in git) with a `.json` of its prompt and model; copy the model and the prompt
+   into the note you keep beside imported art.
+5. `--ref` files and the prompt leave the machine. Send art of this game and what the human gave
+   you for it; no screenshots with personal data, no art you have no right to.
 
 ## Build options
 

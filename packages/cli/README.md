@@ -21,6 +21,9 @@ pix3 character-compile <spec> [--dry-run] [--force] [--json] [--project <dir>]
                                               a 2D character (.pix3anim + prefab) from frame PNGs
 pix3 slice <sheet.png> --grid CxR | --blobs [--key auto|#rrggbb] [--anim <slug>] [--out <dir>]
                                               cut a generated sheet into frame PNGs (+ a .pix3anim)
+pix3 image gen "<prompt>" [--ref <f>] [--bg transparent|opaque|auto] [--out <f.png>] [--slice] [--dry]
+                                              draw a picture with Gemini / OpenAI (your key, paid)
+pix3 image status                             which keys are set, models, prices
 pix3 sound gen "<prompt>" [--seconds <n>] [--takes <n>] [--seed <n>] [--out <f.wav>] [--json]
 pix3 sound list | gen --all | import <id> <file> | pick <id> <take> | build   # design/sounds.json
 pix3 sfx <preset|"text"> [--out <f.wav>] [--seed <n>] [--json]
@@ -401,6 +404,41 @@ the written `.pix3anim` is the identity; the compiler's types are assignable to
 `pix3 validate` on a starter that instances the prefab; `character.headless.spec.ts` boots the
 prefab through the real loader and drives idle → attack → restart → die → variant switch. The
 format itself: the kit's `.claude/skills/pix3-scene-format/pix3anim.md`.
+
+## `pix3 image` — a picture from Gemini or OpenAI
+
+```text
+pix3 image status                                          # keys, models, prices
+pix3 image gen "gold coin icon" --out sprites/coin.png     # real alpha, ~$0.034
+pix3 image gen gems.prompt --ref sprites/coin.png --slice --names ruby,opal --out sprites/gems
+pix3 image gen "night sky over a harbour" --bg opaque --aspect 9:16 --size 2K
+```
+
+What the editor's Asset Generator is for a person, for an agent. It is optional: without a key it
+exits **3** with how to add one, and nothing else in Pix3 needs it. Plain `fetch`, no SDK, never part
+of `@pix3/runtime`.
+
+- **Keys**: `GEMINI_API_KEY` / `OPENAI_API_KEY`, then `~/.pix3/keys.json`, then
+  `.pix3/local/keys.json` — the files the editor writes. Never an argument, never printed; a service's
+  error that quotes the key is cleaned.
+- **Money**: the price is printed before the call (an estimate of the output from the table in
+  `src/image-gen/models.ts`, a snapshot of 2026-12-25), one picture by default, `-n` up to 4, no
+  retries (a call that timed out may be billed), a taken `--out` refused before the call. `--dry`
+  prints the prompt and the price and sends nothing.
+- **Models**: Nano Banana 3 (`nb3`, the default; OpenAI's `flare` when only that key is set) and the
+  OpenAI ones draw a real alpha channel, partial at edges and glows. `--bg transparent` on a model
+  without one is a usage error rather than a picture to key out.
+- **The result is a candidate**: `.pix3/images/<name>-<time>.png` with a `.json` (prompt, model,
+  reference names, size, tokens). `--out` also writes it into the project. An opaque Gemini picture
+  is a JPEG, so `--out sky.png` becomes `sky.jpg`, with a warning.
+- **References**: `--ref [name=]<file>`; each goes with its name, so the prompt can say "the outline
+  of hero.png".
+- **`--slice`** is `pix3 slice --blobs` on the result (`--out` is then the folder); when the cut fails
+  the sheet is kept, so it can be cut again without paying. `--hard-alpha T` snaps alpha for pixel art.
+
+`PIX3_PROXY_GEMINI_URL` / `PIX3_PROXY_OPENAI_URL` point it at a mock, as they do the editor's proxy.
+The model list is held equal to the editor's, and the key reader to the plugin's key store, by
+`src/image-gen/image-gen.spec.ts`.
 
 ## `pix3 slice` — a generated sheet cut into frames
 

@@ -29,7 +29,7 @@ const REFERENCE_PREAMBLE =
  * `generationConfig.imageConfig`. The API returns base64 image bytes inline (no hosted URL). The
  * call goes through the dev server's proxy, which adds `x-goog-api-key` (plan §B.1).
  *
- * @see https://ai.google.dev/gemini-api/docs/image-generation
+ * @see https://aistudio.google.com/docs/image-generation
  */
 export class GeminiImageProvider implements ImageGenProvider {
   readonly id = 'gemini' as const;
@@ -38,31 +38,42 @@ export class GeminiImageProvider implements ImageGenProvider {
   readonly apiKeyHelpUrl = 'https://aistudio.google.com/apikey';
 
   /**
-   * Gemini's image models, newest first. Prices are the **output price per generated image** from
-   * the official pricing page (snapshot 2026-08-18) — that is the figure that actually varies
-   * between these models; the per-model text/image *input* prices are $0.50/$0.25/$2.00/$0.30 per
-   * 1M tokens respectively, which a sprite-sized prompt never makes material.
+   * Gemini's image models, the default first. Prices are the **output price of a 1K image** from
+   * the official pricing page (snapshot 2026-12-25); larger sizes cost more, the input next to
+   * nothing. `pix3 image` in the CLI lists the same models with the price of every size
+   * (`packages/cli/src/image-gen/models.ts`); its spec fails when the two lists differ.
    *
-   * The 3.x ids are the GA names (no `-preview` suffix); a stored preview id no longer resolves and
-   * `AiImageSettingsService.getSelectedModelId` falls back to the first entry here, which is why
-   * Nano Banana 2 leads the list.
+   * A stored id that is no longer here falls back to the first entry
+   * (`AiImageSettingsService.getSelectedModelId`).
    *
-   * @see https://ai.google.dev/gemini-api/docs/pricing
+   * @see https://aistudio.google.com/docs/pricing
    */
   readonly models: readonly ProviderModel[] = [
     {
-      id: 'gemini-3.1-flash-image',
-      label: 'Nano Banana 2 (3.1 Flash)',
-      price: '$0.0672/img',
-      description: 'Versatile default — 512px to 4K, sharp, fast.',
+      id: 'gemini-nano-banana-3',
+      label: 'Nano Banana 3',
+      price: '$0.034/img',
+      description: 'Default — real transparency, 1K to 8K.',
       capabilities: {
         supportsReferenceImages: true,
-        // 10 object + 4 character-consistency + 3 style references; our UI does not distinguish
-        // the roles, so this is the flat total the API accepts.
         maxReferenceImages: 14,
         aspectRatios: ASPECTS,
-        // '512px' is the literal the API expects for the 0.5K tier (lowercase 'k' is rejected).
-        imageSizes: ['512px', '1K', '2K', '4K'],
+        imageSizes: ['1K', '2K', '4K', '8K'],
+        maxCount: 1,
+        supportsTransparency: true,
+        requiresProxy: false,
+      },
+    },
+    {
+      id: 'gemini-nano-banana-2.1',
+      label: 'Nano Banana 2.1',
+      price: '$0.034/img',
+      description: 'The previous generation, no transparency.',
+      capabilities: {
+        supportsReferenceImages: true,
+        maxReferenceImages: 14,
+        aspectRatios: ASPECTS,
+        imageSizes: ['1K', '2K', '4K'],
         maxCount: 1,
         supportsTransparency: false,
         requiresProxy: false,
@@ -71,8 +82,8 @@ export class GeminiImageProvider implements ImageGenProvider {
     {
       id: 'gemini-3.1-flash-lite-image',
       label: 'Nano Banana 2 Lite (3.1 Flash Lite)',
-      price: '$0.0336/img',
-      description: 'Cheapest lane — 1K only. Good for drafts and bulk passes.',
+      price: '$0.034/img',
+      description: 'Fastest — 1K only, weak with several references.',
       capabilities: {
         supportsReferenceImages: true,
         maxReferenceImages: 14,
@@ -87,27 +98,12 @@ export class GeminiImageProvider implements ImageGenProvider {
       id: 'gemini-3-pro-image',
       label: 'Nano Banana Pro (3 Pro)',
       price: '$0.134/img',
-      description: 'Highest fidelity and prompt adherence, slower and 2x the price.',
+      description: 'For complex scenes and text in the picture; slower, 4x the price.',
       capabilities: {
         supportsReferenceImages: true,
         maxReferenceImages: 11,
         aspectRatios: ASPECTS,
         imageSizes: ['1K', '2K', '4K'],
-        maxCount: 1,
-        supportsTransparency: false,
-        requiresProxy: false,
-      },
-    },
-    {
-      id: 'gemini-2.5-flash-image',
-      label: 'Nano Banana (2.5 Flash, legacy)',
-      price: '$0.039/img',
-      description: 'Superseded by Nano Banana 2 Lite, which is cheaper and newer.',
-      capabilities: {
-        supportsReferenceImages: true,
-        maxReferenceImages: 6,
-        aspectRatios: ASPECTS,
-        imageSizes: ['1K', '2K'],
         maxCount: 1,
         supportsTransparency: false,
         requiresProxy: false,
@@ -147,6 +143,10 @@ export class GeminiImageProvider implements ImageGenProvider {
     }
     if (params.imageSize && model.capabilities.imageSizes.includes(params.imageSize)) {
       imageConfig.imageSize = params.imageSize;
+    }
+    // Only a model with an alpha channel knows the field.
+    if (model.capabilities.supportsTransparency && (params.background ?? 'auto') !== 'auto') {
+      imageConfig.background = params.background === 'transparent' ? 'TRANSPARENT' : 'OPAQUE';
     }
 
     const body = {
@@ -236,6 +236,7 @@ interface GeminiPart {
 interface GeminiImageConfig {
   aspectRatio?: string;
   imageSize?: string;
+  background?: 'TRANSPARENT' | 'OPAQUE';
 }
 
 const isAbortError = (error: unknown): boolean =>
@@ -265,7 +266,8 @@ const extractImages = (payload: unknown): GeneratedImage[] => {
       node.forEach(walk);
       return;
     }
-    if (!isRecord(node)) {
+    // A thinking model sends its drafts too, marked `thought`.
+    if (!isRecord(node) || node.thought === true) {
       return;
     }
     const inline = (node.inline_data ?? node.inlineData) as GeminiInlineData | undefined;

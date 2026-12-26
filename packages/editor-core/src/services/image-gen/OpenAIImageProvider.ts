@@ -19,22 +19,24 @@ import {
 const API_VERSION = 'v1';
 
 const ASPECTS: readonly AspectRatio[] = ['Auto', '1:1', '3:4', '4:3', '16:9', '9:16'];
-const QUALITIES: readonly string[] = ['low', 'medium', 'high'];
+const QUALITIES: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /**
- * GPT Image supports only three pixel sizes plus `'auto'`. We derive the size from the requested
- * aspect ratio so the shared aspect-ratio UI drives it (there is no separate size knob).
+ * GPT Image takes a pixel size, both edges a multiple of 16. We derive it (about one megapixel)
+ * from the requested aspect ratio, so the shared aspect-ratio UI drives it.
  */
 const sizeForAspect = (aspect?: AspectRatio): string => {
   switch (aspect) {
     case '1:1':
       return '1024x1024';
     case '3:4':
-    case '9:16':
-      return '1024x1536';
+      return '864x1152';
     case '4:3':
+      return '1152x864';
+    case '9:16':
+      return '768x1360';
     case '16:9':
-      return '1536x1024';
+      return '1360x768';
     default:
       return 'auto';
   }
@@ -55,14 +57,18 @@ export class OpenAIImageProvider implements ImageGenProvider {
   readonly apiKeySecretId = 'ai-provider:openai:api-key';
   readonly apiKeyHelpUrl = 'https://platform.openai.com/api-keys';
 
+  /**
+   * Snapshot 2026-12-25 (everything before `gpt-image-2` is shut down). The same list as
+   * `packages/cli/src/image-gen/models.ts`, whose spec fails when the two differ.
+   */
   readonly models: readonly ProviderModel[] = [
     {
-      id: 'gpt-image-1.5',
-      label: 'GPT Image 1.5',
-      description: 'Flagship. Native transparent PNG, sharpest results.',
+      id: 'gpt-image-2.6-flare',
+      label: 'GPT Image 2.6 Flare',
+      description: 'Default — fast, real transparency.',
       capabilities: {
         supportsReferenceImages: true,
-        maxReferenceImages: 4,
+        maxReferenceImages: 16,
         aspectRatios: ASPECTS,
         imageSizes: [],
         qualities: QUALITIES,
@@ -72,12 +78,12 @@ export class OpenAIImageProvider implements ImageGenProvider {
       },
     },
     {
-      id: 'gpt-image-1-mini',
-      label: 'GPT Image 1 Mini',
-      description: 'Cheapest lane — good for quick tests.',
+      id: 'gpt-image-2.6-sunburst',
+      label: 'GPT Image 2.6 Sunburst',
+      description: 'For precise edits of a reference.',
       capabilities: {
         supportsReferenceImages: true,
-        maxReferenceImages: 4,
+        maxReferenceImages: 16,
         aspectRatios: ASPECTS,
         imageSizes: [],
         qualities: QUALITIES,
@@ -87,12 +93,12 @@ export class OpenAIImageProvider implements ImageGenProvider {
       },
     },
     {
-      id: 'gpt-image-1',
-      label: 'GPT Image 1 (legacy)',
-      description: 'Original model — deprecating late 2026. Prefer 1.5.',
+      id: 'gpt-image-2.5-flare',
+      label: 'GPT Image 2.5 Flare',
+      description: 'The previous generation, a third of the price at medium.',
       capabilities: {
         supportsReferenceImages: true,
-        maxReferenceImages: 4,
+        maxReferenceImages: 16,
         aspectRatios: ASPECTS,
         imageSizes: [],
         qualities: QUALITIES,

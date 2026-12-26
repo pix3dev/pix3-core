@@ -223,7 +223,7 @@ describe('the proxy', () => {
     await putKey(s, 'gemini', GEMINI_KEY);
     const body = JSON.stringify({ contents: [{ parts: [{ text: 'a red cube' }] }] });
     const response = await s.editor(
-      '/__pix3/api/proxy/gemini/v1beta/models/gemini-3.1-flash-image:generateContent',
+      '/__pix3/api/proxy/gemini/v1beta/models/gemini-nano-banana-3:generateContent',
       {
         method: 'POST',
         // Whatever the page sends as a key is not forwarded.
@@ -242,7 +242,7 @@ describe('the proxy', () => {
     expect(text).toContain('[key]');
     const [seen] = s.upstream.seen;
     expect(seen.method).toBe('POST');
-    expect(seen.url).toBe('/v1beta/models/gemini-3.1-flash-image:generateContent');
+    expect(seen.url).toBe('/v1beta/models/gemini-nano-banana-3:generateContent');
     expect(seen.headers['x-goog-api-key']).toBe(GEMINI_KEY);
     expect(seen.headers.authorization).toBeUndefined();
     expect(seen.headers.cookie).toBeUndefined();
@@ -257,7 +257,7 @@ describe('the proxy', () => {
     const s = await setup();
     await putKey(s, 'openai', OPENAI_KEY);
     const form = new FormData();
-    form.set('model', 'gpt-image-1.5');
+    form.set('model', 'gpt-image-2.6-flare');
     form.append('image[]', new Blob([new Uint8Array([0, 255, 128, 10, 13])]), 'ref.png');
     const response = await s.editor('/__pix3/api/proxy/openai/v1/images/edits', {
       method: 'POST',

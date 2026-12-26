@@ -167,6 +167,8 @@ const dispatch = async (
       return (await import('./grid/command.ts')).runGridCli(argv, io);
     case 'slice': // plain Node: PNG on node:zlib
       return (await import('./slice/command.ts')).runSliceCli(argv, io);
+    case 'image': // Gemini / OpenAI over plain fetch, with the person's key
+      return (await import('./image-gen/command.ts')).runImageCli(argv, io);
     case 'sound': // a local model on ONNX Runtime, both downloaded into ~/.pix3 on first use
       return (await import('./sound/command.ts')).runSoundCli(argv, io);
     case 'sfx': // offline synth, no dependencies

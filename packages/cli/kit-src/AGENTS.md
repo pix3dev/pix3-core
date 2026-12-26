@@ -171,8 +171,9 @@ Example — the layout `npm create pix3` sets up (`pix3 new`); other projects di
    nothing threw, not that it plays — so tell the human what to press and what they should see.
 5. **Art: placeholder → SVG → a generated image, never emoji.** Placeholder = `ColorRect2D`, or
    a near-white PNG in `sprites/` tinted with a `core:tint` effect. Better art = an SVG you
-   write into `sprites/` (`pix3-nodes` → "An SVG you write as a sprite") — or an image the
-   human generates. A label/text that is only emoji is refused — emoji are not art. For a set
+   write into `sprites/` (`pix3-nodes` → "An SVG you write as a sprite") — or a drawn picture:
+   `npx pix3 image gen "<prompt>" --out sprites/coin.png`, with real transparency, on the human's
+   API key and **money** (`pix3-scene-format/project-files.md` → "Pictures from an image model"). A label/text that is only emoji is refused — emoji are not art. For a set
    of related art (enemies, tiles, icons), get one piece right at game scale first and make
    the rest from it — same palette, view, outline and detail. A generated sheet of several
    pictures becomes one PNG per picture with `pix3 slice <sheet> --blobs` (`--anim` for a

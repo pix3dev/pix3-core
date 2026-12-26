@@ -1,8 +1,8 @@
 # Pix3 — Technical Specification
 
-Version: 2.10
+Version: 2.11
 
-Date: 2026-11-18
+Date: 2026-12-25
 
 > **Reading this doc economically (agents):** it is long — don't load the whole
 > file. `Grep` the heading _text_ below, then `Read` with `offset`/`limit`.
@@ -1083,7 +1083,9 @@ Godot-inspired localization (`TranslationServer`/`tr()` adapted to Pix3): per-lo
 
 ## 6.23 AI Image Generation
 
-The **Asset Generator** panel (`pix3-generate-panel`, Window → Asset Generator) makes raster art with Gemini or OpenAI; a result reaches the project only through the panel's **Save to project**. Keys are set in the panel or in Editor Settings → AI Images and stored by the plugin in `~/.pix3/keys.json` (0600; `.pix3/local/keys.json` when the home is not writable); the page sees only "set" and the last four characters, and every request goes through `/__pix3/api/proxy/{gemini,openai}`, which adds the key and forwards the generation endpoints only. Record: `.plans/done/editor-core-port.md` §11 ("Image-gen key proxy").
+The **Asset Generator** panel (`pix3-generate-panel`, Window → Asset Generator) makes raster art with Gemini or OpenAI; a result reaches the project only through the panel's **Save to project**. Keys are set in the panel or in Editor Settings → AI Images and stored by the plugin in `~/.pix3/keys.json` (0600; `.pix3/local/keys.json` when the home is not writable); the page sees only "set" and the last four characters, and every request goes through `/__pix3/api/proxy/{gemini,openai}`, which adds the key and forwards the generation endpoints only. Record: `.plans/done/editor-core-port.md` §11 ("Image-gen key proxy"). Models with an alpha channel (Nano Banana 3, the GPT Image models) offer a transparent background.
+
+A coding agent draws with **`pix3 image gen`** (`packages/cli/src/image-gen/`): the same models and the same key files (the environment wins), called directly, the price printed before each paid call, the result a candidate in `.pix3/images/` until `--out` puts it into the project. Without a key it exits 3 and nothing else changes. Usage: `packages/cli/README.md` → "`pix3 image`"; record: `.plans/image-gen-cli.md`.
 
 ## 6.24 Play and Debug Mode
 
@@ -1448,6 +1450,7 @@ Phases and gates are §G of `.plans/pix3-core.md`; what is built and what is not
 
 > Section numbers cited in older entries reflect the numbering at that release; the appended systems were renumbered to 6.15–6.22 to remove duplicate numbers. Refer to sections by heading text.
 
+- **2.11 (2026-12-25):** **`pix3 image`** (6.23): an agent draws with Gemini or OpenAI on the person's key, with real alpha, references and `--slice`. The Asset Generator's models renewed: Nano Banana 3 with a transparent background, GPT Image 2.6 / 2.5 in place of the ones OpenAI shut down.
 - **2.10 (2026-11-21):** **Replay files** (6.26): `pix3 play --record` / `pix3 smoke --record` write a `.pix3replay` (JSON Lines: header, scene, tick, checkpoint, end) of the inputs from outside the game; `pix3 smoke --replay` replays it in Node, `pix3 play --replay` on the dev page, comparing checkpoints. `scene.commands.dispatchExternal` marks a command as an input; `SceneRunner.stepFrames(count, dtSec)`, `setRunTap`, `injectRunInput`, `pendingLoads`; `RunOverrides.record` / `.replay`.
 - **2.9 (2026-11-18):** **The game runs only on its own page.** Plan `.plans/done/play-in-page.md` (S0–S6): every Play is a fresh load of the game's page (`/?debug&role=designer`), the agent drives a page of its own (`role=agent`) and reads the human's, the runtime tree and the test host (`pix3_game_run`) run on the page, each page in a renderer process of its own. S6 removed the in-editor play: the Game tab, the game window, the Runtime panel, the run modes (Game Tab / Game Window / Browser Tab / Profiler) and the `playHost` setting, the inspector's LIVE mode, View → Physics Wireframe / Direction Axes (they drew only in the in-editor game), the pre-launch texture atlas of the in-editor play, and everything that held the editor still while a game ran — a sync no longer answers `stale` with `playing`, external changes and script roots apply at once, the bot policies are no longer an editor script root (`policyOnly` gone). The Run menu is Play Game (F5), Play Scene (F6), Stop (F8); the status bar says **Game open**. The bridge has one tool table: `pix3_status.play` is `{pages}`, `pix3_play` has no `aspect` / `force`, `not_owner` / `already_playing` / `not_playing` are gone; `pix3 bridge screenshot` has no `--aspect`. "Run Modes and Debug Mode" is now "Play and Debug Mode". Follow-ups: the physics wireframe and direction axes came back as the debug overlay's Scene tab → **Colliders** / **Axes** (`__PIX3_PLAYER__.debug.physicsWireframe` / `directionAxes`); the runtime dropped what only the in-editor play used — `registerRuntimeLivePropertySink` / `getRuntimeLivePropertySink`, `SceneRunner.applyLivePropertyUpdate` and `SceneRunner.setEditorPeekMask`; a Play window that has not said hello in 5 s (was 10 s) is `popup_blocked`; the game test host has no `restartScene` (a negative control isolates only through the game's `reset(seed)`).
 - **2.8 (2026-11-15):** **`pix3 play --profile`.** A performance report of a headless run, dev page or built `dist/index.html`, in the human report and as `profile` in `--json`: frame interval, work, logic per tick / per frame, render, `FrameProfiler` activities, renderer counters and programs linked, heap, LoAF, device with the software-GPU caveat. The collector is the debug overlay's (`player/debug/profile.ts`, injected by the CLI like the bot host); `FrameIntervalHistogram` takes a bucket width and reports a mean; the player state carries `renderer`; `pix3 play` launches Chrome with `--enable-precise-memory-info`. §6.24, `packages/cli/README.md`, the kit's `pix3-verify` ("Profiling a game").

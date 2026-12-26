@@ -903,7 +903,7 @@ is authored as nodes (instances of a cell prefab) that the script fills in.
 3. Read the engine through `this.scene` / `this.input` / `this.node` — guard `this.scene` for previews.
 4. Reference it in a scene as `type: user:<Name>`.
 5. **Don't reimplement** juice/audio/animation/camera/cutscene — call the systems in §4.
-6. Verify by running it: `pix3 check`, then with the editor open `pix3_sync` → `pix3_play` → `pix3_errors` (the kit's `pix3-editor` skill), or without one `pix3 smoke <scene>`. For sprite art write an SVG or generate one in the editor's Asset Generator panel.
+6. Verify by running it: `pix3 check`, then with the editor open `pix3_sync` → `pix3_play` → `pix3_errors` (the kit's `pix3-editor` skill), or without one `pix3 smoke <scene>`. For sprite art write an SVG or draw one: `pix3 image gen` (paid, the person's key) or the editor's Asset Generator panel.
 
 ---
 

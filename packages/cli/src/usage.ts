@@ -68,6 +68,13 @@ Usage:
         [--out <file.wav>]         hit, explosion, powerup, click, whoosh, chime, win, lose,
                                    deny; or "big explosion")
         [--seed <n>] [--json]
+  pix3 image gen "<prompt>"        Draw a picture with Gemini or OpenAI and the person's own key
+        [--ref [name=]<file>]      (each costs money: the price is printed first): real alpha,
+        [--bg transparent|opaque|auto] references from the game; saved in .pix3/images/,
+        [--aspect W:H] [--size 1K|WxH] [--quality <q>] [--model <m>] [-n N]
+        [--out <f.png>] [--force]  --out: also into the project; --slice: a sheet cut into
+        [--slice [--names a,b]] [--hard-alpha T] [--dry] [--json]  frames; --dry sends nothing
+  pix3 image status [--json]       Which API keys are set, the models and their prices
   pix3 slice <sheet.png>           Cut a generated sheet into frame PNGs in reading order: by a
         --grid CxR | --blobs       grid, or by alpha shapes (parts within --join px are one frame,
         [--key auto|#rrggbb]       speckle and faint glow dropped); a flat background keyed out;
@@ -421,6 +428,39 @@ which a single-file build embeds as base64 — --rate 44100 when a sound needs t
   --rate      sample rate in Hz, 8000..48000 (default 22050)
   --json      print { path, res, durationMs, preset, seed, modifiers, bytes, peak, params }
 Reference it from a scene or script as res://<path inside the project>.
+`,
+  image: `Usage: pix3 image gen ("<prompt>" | <file.prompt>) [--ref [name=]<file>]… [--bg transparent|opaque|auto]
+                  [--aspect W:H] [--size 1K|2K|4K|8K|WxH] [--quality <tier>] [--model <m>] [-n N]
+                  [--out <file>] [--force] [--slice [--names a,b,…]] [--hard-alpha T] [--dry] [--json]
+       pix3 image status [--json]
+
+Draws a picture with Gemini or OpenAI, with the person's own API key. Every picture costs money
+(about $0.03 at 1K): the price is printed before the call. The prompt and the --ref files go to that
+service, nothing else does.
+  prompt       the text, or a .prompt / .txt / .md file with it
+  --ref        a reference picture (PNG, JPEG, WebP), repeatable; the prompt can call it by its file
+               name, or by name= ("the outline of hero.png")
+  --bg         transparent (the default where the model can): a real alpha channel, soft edges and
+               glows included; opaque; auto: the model decides
+  --aspect     W:H, like 16:9 (default 1:1, or as the model likes with a reference)
+  --size       1K (default), 2K, 4K, 8K, or exact WxH without --aspect; status lists what a model takes
+  --quality    OpenAI only: low, medium (default), high, xhigh, max
+  --model      an id or a short name from status; default: the first model with a key (nb3)
+  -n           how many variants, 1..4 (default 1), a paid call each
+  --out        also write the picture here; refuses an existing file without --force. An opaque
+               Gemini picture comes as JPEG: the extension follows
+  --slice      cut the picture into frames, as pix3 slice --blobs does; --out is then their folder,
+               --names their file names in reading order
+  --hard-alpha alpha >= T becomes 255, the rest 0 (T 1..255): pixel art
+  --dry        print the prompt and the price, send nothing (needs no key)
+  --json       print { model, price, images: [{ file, mime, width, height, alpha: { clear, partial },
+               seconds, out, res }], slices, warnings }
+Pictures are .pix3/images/<name>-<time>.png (not in git) with a .json beside each: prompt, model,
+references, size, tokens. Look at one before it goes into the game.
+Keys: GEMINI_API_KEY / OPENAI_API_KEY, else ~/.pix3/keys.json, else .pix3/local/keys.json: the
+files the editor's Asset Generator writes (Window menu, the key icon). A key is never printed.
+Exit: 0 = done, 1 = failed (refused by the service, network, an existing file), 2 = usage, 3 = no key:
+tell the person how to add one; never ask for it in the chat.
 `,
   slice: `Usage: pix3 slice <sheet.png> (--grid <cols>x<rows> | --blobs) [--key auto|#rrggbb]
                   [--join N] [--count N] [--names a,b,…] [--pad N] [--out <dir>]
