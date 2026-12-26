@@ -1,6 +1,6 @@
 {
   "name": "@pix3/vite-plugin",
-  "version": "2.0.0-alpha.18",
+  "version": "2.0.0-alpha.19",
   "description": "Pix3 editor, file API, sync barrier and build as a Vite plugin.",
   "type": "module",
   "repository": {
@@ -44,7 +44,7 @@
     "yaml": "^2.6.0"
   },
   "peerDependencies": {
-    "@pix3/runtime": "2.0.0-alpha.18",
+    "@pix3/runtime": "2.0.0-alpha.19",
     "three": "~0.183.0",
     "vite": "^7 || ^8"
   },
