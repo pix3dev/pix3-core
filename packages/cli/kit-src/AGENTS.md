@@ -179,6 +179,13 @@ Example — the layout `npm create pix3` sets up (`pix3 new`); other projects di
    pictures becomes one PNG per picture with `pix3 slice <sheet> --blobs` (`--anim` for a
    flipbook) — never by hand-measured crops. Note the source and licence of
    every image you import or generate beside it. List every placeholder you leave.
+   **Every sound is an entry in `design/sounds.json`, added in the change that first plays it** —
+   `id`, `use` (when the player hears it), an English `prompt`, `seconds`, `level` — also when the
+   file is only a stand-in (`pix3 sfx`, your own synthesis) or comes from elsewhere. The human
+   generates, compares and picks sounds in the sound lab, and the lab shows only what is listed.
+   Play it as `res://audio/<id>.wav`, so a pick replaces the stand-in with no code change; then
+   `npx pix3 sound gen --all` makes the takes (`pix3-scene-format/project-files.md` → "The game's
+   sounds").
 
 ## YAML essentials (`.pix3scene`) — details in `pix3-scene-format`
 

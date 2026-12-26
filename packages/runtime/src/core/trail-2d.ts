@@ -169,6 +169,7 @@ export class Trail2D extends Node2D {
       // The ribbon's winding flips whenever the target turns, so a single-sided
       // material would drop half the strip.
       side: DoubleSide,
+      forceSinglePass: true,
       blending: options.additive === false ? NormalBlending : AdditiveBlending,
     });
     this.registerOpacityMaterial(material, 1);

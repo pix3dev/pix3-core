@@ -279,9 +279,10 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
   Every request (these two, `AudioPlayer`, `core:PlaySound`) is journaled even when nothing is
   audible: `scene.audio.requested()` → `{ total, last: [{ sound, frame }] }`, and a run reports it
   as `sounds` (`pix3 play`, `pix3_game_run`).
-  Sound effects: a list in `design/sounds.json`, takes from a local model (`pix3 sound gen --all`),
-  the human picks by ear — recipe: `pix3-scene-format/project-files.md` → "The game's sounds".
-  A placeholder at once: `pix3 sfx coin`.
+  Every sound you add is an entry in `design/sounds.json` in the same change, a stand-in
+  (`pix3 sfx coin`) too; takes come from `pix3 sound gen --all`, the human picks by ear — recipe:
+  `pix3-scene-format/project-files.md` → "The game's sounds". `scene.audio.sfx()` has no file for
+  the lab to replace: a quick try, not a sound that stays.
   Sound cannot be proven audible from the bridge: the browser only starts Web Audio after
   a real user gesture, and a synthetic click from chrome-devtools-mcp is not one. Report a sound as
   "code path verified, audibility not" and ask the human to listen.

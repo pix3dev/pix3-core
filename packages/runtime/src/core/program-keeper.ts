@@ -1,8 +1,87 @@
-import { Mesh, type Camera, type Material, type Scene, type WebGLRenderer } from 'three';
+import {
+  Material,
+  type BufferGeometry,
+  type Camera,
+  type Scene,
+  type ShaderMaterial,
+  type WebGLRenderer,
+} from 'three';
+import { startCompile, type Drawable, type WarmProgram } from './shader-warmup';
 
 /** What three keeps per material (`renderer.properties`): the program it draws with now. */
 interface MaterialRenderProperties {
-  currentProgram?: { cacheKey?: string };
+  currentProgram?: WarmProgram;
+  /** Every program the material was compiled to, by cache key: two for a two-pass material. */
+  programs?: Map<string, WarmProgram>;
+  uniforms?: Record<string, { value?: unknown } | undefined>;
+}
+
+/** What of the object itself decides the program: three keys it by these besides the material. */
+function shapeOf(object: Drawable): string {
+  const o = object as Drawable & {
+    geometry?: BufferGeometry;
+    isInstancedMesh?: boolean;
+    instanceColor?: unknown;
+    isSkinnedMesh?: boolean;
+    isBatchedMesh?: boolean;
+  };
+  const color = o.geometry?.attributes?.color;
+  return [
+    o.receiveShadow,
+    !!o.isInstancedMesh && (o.instanceColor ? 'tinted' : 'instanced'),
+    !!o.isSkinnedMesh,
+    !!o.isBatchedMesh,
+    color?.itemSize,
+    !!o.geometry?.attributes?.tangent,
+    Object.entries(o.geometry?.morphAttributes ?? {}).map(
+      ([name, list]) => `${name}${list.length}`
+    ),
+  ].join();
+}
+
+/** What of a material that was never drawn decides its program and does not bump its `version`. */
+function variantOf(material: Material): string {
+  const m = material as Material & { vertexColors: boolean; fog?: boolean };
+  return [
+    material.customProgramCacheKey(),
+    Object.keys(material.defines ?? {}).sort(),
+    m.version,
+    m.transparent,
+    m.side,
+    m.blending,
+    m.vertexColors,
+    m.alphaTest > 0,
+    m.fog,
+    Object.entries(material)
+      .filter(([, value]) => (value as { isTexture?: boolean } | null)?.isTexture)
+      .map(([name]) => name),
+  ].join('|');
+}
+
+/**
+ * A copy of `material` that three compiles to the same program. The material itself is never
+ * compiled ahead: three would bind it to the uniforms it has now, for good.
+ */
+function standInFor(material: Material): Material {
+  const source = material as ShaderMaterial;
+  const { uniforms, userData } = source;
+  let standIn: ShaderMaterial;
+  try {
+    // `clone` would copy every uniform's value, textures too, and send `userData` through JSON.
+    if (uniforms) source.uniforms = {};
+    source.userData = {};
+    standIn = source.clone();
+  } finally {
+    if (uniforms) source.uniforms = uniforms;
+    source.userData = userData;
+  }
+  if (uniforms) standIn.uniforms = { ...uniforms };
+  // `Material.copy` copies none of these.
+  if (material.defines) standIn.defines = { ...material.defines };
+  const cacheKey = material.customProgramCacheKey();
+  standIn.customProgramCacheKey = () => cacheKey;
+  standIn.visible = true;
+  return standIn;
 }
 
 /**
@@ -17,72 +96,144 @@ interface MaterialRenderProperties {
  * it; later nodes of the same variant find it in three's program cache and link nothing.
  *
  * Variants are told apart by three's own program cache key (read back after the compile), so a
- * second material of a held variant costs a cache lookup and the stand-in is dropped. Each source
- * variant of a material is looked at once. The stand-in keeps no texture and no closure of its node. A variant
- * whose key depends on render-time state the compile does not reproduce (a material with clipping
- * planes, compiled outside its pass) may be held under another key: its own program is then not
- * held — no worse than without the keeper.
+ * second material of a held variant costs a cache lookup and its stand-in is dropped. A stand-in
+ * keeps no texture and no closure of its node.
  */
 export class ProgramKeeper {
-  private readonly held = new Map<string, Material>();
-  /** Per source material, the variants (cache key + defines) already looked at. */
-  private readonly seen = new WeakMap<Material, Set<string>>();
+  private readonly held = new Set<Material>();
+  /** The held programs by three's cache key. */
+  private readonly programs = new Map<string, WarmProgram>();
+  /** Per source material, the variants already looked at in this scene. */
+  private seen = new WeakMap<Material, Map<string, WarmProgram[]>>();
 
-  constructor(private readonly renderer: WebGLRenderer) {}
+  constructor(private readonly renderer: WebGLRenderer) {
+    renderer.domElement?.addEventListener('webglcontextrestored', this.forget);
+  }
 
-  /** Variants held (one program each, or two for a transparent double-sided material). */
+  /** Programs held. */
   get size(): number {
-    return this.held.size;
+    return this.programs.size;
+  }
+
+  /** Another scene runs, with its own lights and fog: every variant is looked at again. */
+  sceneChanged(): void {
+    this.seen = new WeakMap();
   }
 
   /**
-   * Compile `mesh`'s material against `scene` (lights, fog) now, unless this variant of it was
-   * looked at before, and hold its program. The first material of a variant pays the compile here (a deliberate
-   * prewarm: its node draws with the same program this frame); later ones cost a key lookup.
+   * Start linking the programs `drawables` are drawn with against `scene` (lights, fog) and hold
+   * them; a variant of a material looked at before costs a key lookup. `offscreen`: see
+   * {@link startCompile}. Returns the programs (none in a headless run).
+   *
+   * Passed over, to be linked by their first draw as ever: a material with clipping planes (three
+   * keys it by the planes of the pass), one that cannot be cloned or whose `onBeforeCompile` throws,
+   * and — unless `drawnToo` — one that was drawn already and has its own `onBeforeCompile`: a second
+   * call would hand its closure the stand-in's shader (`this.shader = shader`).
    */
-  hold(mesh: Mesh, camera: Camera, scene: Scene): void {
+  hold(
+    drawables: readonly Drawable[],
+    camera: Camera,
+    scene: Scene,
+    { offscreen = false, drawnToo = false } = {}
+  ): WarmProgram[] {
     // A headless run (`pix3 smoke` in Node) draws nothing: its renderer compiles no program to hold.
-    if (typeof (this.renderer as { compile?: unknown }).compile !== 'function') return;
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const material of materials) {
-      const variant = `${material.customProgramCacheKey()}|${Object.keys(material.defines ?? {})
-        .sort()
-        .join(',')}`;
-      let variants = this.seen.get(material);
-      if (!variants) this.seen.set(material, (variants = new Set()));
-      if (variants.has(variant)) continue;
-      variants.add(variant);
-      this.holdOne(mesh, material, camera, scene);
+    if (typeof (this.renderer as { compile?: unknown }).compile !== 'function') return [];
+    const found: WarmProgram[][] = [];
+    const fresh: Array<{
+      probe: Drawable;
+      standIn: Material;
+      failed: boolean;
+      into: WarmProgram[];
+    }> = [];
+    for (const drawable of drawables) {
+      const shape = `${shapeOf(drawable)}|${offscreen}`;
+      const materials = Array.isArray(drawable.material) ? drawable.material : [drawable.material];
+      for (const material of materials) {
+        if (!material || material.clippingPlanes?.length) continue;
+        const patched = material.onBeforeCompile !== Material.prototype.onBeforeCompile;
+        if (patched && !drawnToo && this.propertiesOf(material).currentProgram) continue;
+        try {
+          const variant = `${variantOf(material)}|${shape}`;
+          let variants = this.seen.get(material);
+          if (!variants) this.seen.set(material, (variants = new Map()));
+          const known = variants.get(variant);
+          if (known) {
+            found.push(known);
+            continue;
+          }
+          const into: WarmProgram[] = [];
+          variants.set(variant, into);
+          found.push(into);
+          const standIn = standInFor(material);
+          // The object itself with the stand-in for its material: an instanced mesh stays one.
+          const probe = Object.create(drawable, { material: { value: standIn } }) as Drawable;
+          const item = { probe, standIn, failed: false, into };
+          standIn.onBeforeCompile = (shader, renderer): void => {
+            try {
+              material.onBeforeCompile(shader, renderer);
+            } catch {
+              item.failed = true; // its own draw will report it
+            }
+          };
+          fresh.push(item);
+        } catch {
+          // Not a material that can be copied: its first draw links it.
+        }
+      }
     }
+    if (fresh.length > 0) {
+      startCompile(
+        this.renderer,
+        fresh.map(item => item.probe),
+        camera,
+        scene,
+        offscreen
+      );
+      for (const { standIn, failed, into } of fresh) {
+        if (failed) standIn.dispose();
+        else into.push(...this.keep(standIn));
+      }
+    }
+    return found.flat();
   }
 
   /** Release every held program (the renderer is going away). */
   dispose(): void {
-    for (const material of this.held.values()) material.dispose();
-    this.held.clear();
+    this.renderer.domElement?.removeEventListener('webglcontextrestored', this.forget);
+    for (const material of this.held) material.dispose();
+    this.forget();
   }
 
-  private holdOne(mesh: Mesh, material: Material, camera: Camera, scene: Scene): void {
-    const cacheKey = material.customProgramCacheKey();
-    const standIn = material.clone();
-    // `Material.copy` copies neither of these; both decide the program.
-    if (material.defines) standIn.defines = { ...material.defines };
-    standIn.onBeforeCompile = material.onBeforeCompile;
-    standIn.customProgramCacheKey = () => cacheKey;
-    standIn.visible = true;
-    const probe = new Mesh(mesh.geometry, standIn);
-    probe.receiveShadow = mesh.receiveShadow;
-    this.renderer.compile(probe, camera, scene);
+  /** After a lost context every program is gone, and three keeps new books. */
+  private readonly forget = (): void => {
+    this.held.clear();
+    this.programs.clear();
+    this.seen = new WeakMap();
+  };
 
-    const properties = this.renderer.properties.get(standIn) as MaterialRenderProperties;
-    const programKey = properties.currentProgram?.cacheKey;
-    if (!programKey || this.held.has(programKey)) {
-      standIn.dispose(); // the variant is held already: the program stays
-      return;
+  private propertiesOf(material: Material): MaterialRenderProperties {
+    return this.renderer.properties.get(material) as MaterialRenderProperties;
+  }
+
+  /** Hold what the compiled stand-in was linked to; drop it when all of that is held already. */
+  private keep(standIn: Material): WarmProgram[] {
+    const properties = this.propertiesOf(standIn);
+    const last = properties.currentProgram;
+    const own = properties.programs ?? new Map(last?.cacheKey ? [[last.cacheKey, last]] : []);
+    if ([...own.keys()].every(key => this.programs.has(key))) {
+      standIn.dispose();
+      return [...own.keys()].flatMap(key => this.programs.get(key) ?? []);
     }
-    // Never drawn again: drop what would pin the node (its composer closure, its texture).
+    // Never drawn again: drop what would pin the node (its composer closure, its textures).
     standIn.onBeforeCompile = () => {};
-    (standIn as { map?: unknown }).map = null;
-    this.held.set(programKey, standIn);
+    const values = standIn as unknown as Record<string, unknown>;
+    for (const [name, value] of Object.entries(values)) {
+      if ((value as { isTexture?: boolean } | null)?.isTexture) values[name] = null;
+    }
+    if (values.uniforms) values.uniforms = {};
+    properties.uniforms = undefined;
+    this.held.add(standIn);
+    for (const [key, program] of own) if (!this.programs.has(key)) this.programs.set(key, program);
+    return [...own.values()];
   }
 }

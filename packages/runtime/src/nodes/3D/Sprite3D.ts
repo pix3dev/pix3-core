@@ -69,6 +69,7 @@ export class Sprite3D extends Node3D {
       color: this.color,
       transparent: true,
       side: DoubleSide,
+      forceSinglePass: true, // a flat quad: a second pass draws nothing
       depthWrite: false,
     });
 

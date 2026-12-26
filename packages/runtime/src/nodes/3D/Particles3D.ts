@@ -400,7 +400,8 @@ export class Particles3D extends Node3D {
       renderIndex += 1;
     }
 
-    this.instancedMesh.instanceMatrix.needsUpdate = true;
+    // nothing alive: no upload, and no changed picture for the paint policy
+    if (renderIndex > 0) this.instancedMesh.instanceMatrix.needsUpdate = true;
   }
 
   override tick(dt: number): void {
@@ -922,6 +923,7 @@ export class Particles3D extends Node3D {
       depthWrite: false,
       blending: this._blending === 'normal' ? NormalBlending : AdditiveBlending,
       side: DoubleSide,
+      forceSinglePass: true, // flat ribbons
       vertexColors: true, // itemSize-4 color attribute → USE_COLOR_ALPHA (per-vertex alpha)
     });
     this.trailMesh = new Mesh(geometry, this.trailMaterial);

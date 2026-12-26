@@ -268,6 +268,9 @@ seconds because the model turns fractional ones into noise.
 }
 ```
 
+The kit tells agents to add an entry for every sound in the change that first plays it, stand-ins
+of `pix3 sfx` included: the lab shows only what is listed.
+
 `pix3 sound gen --all` makes takes for every sound without a pick, `pick <id> <take|seed>` records
 the one a person chose and writes `audio/<id>.wav` (`"file"` for another place), `build` writes the
 files again after a changed level. The list is in git, the takes are not:

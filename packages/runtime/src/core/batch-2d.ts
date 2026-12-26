@@ -12,7 +12,7 @@ import {
   Vector3,
   type Plane,
   type Scene,
-  type Texture,
+  Texture,
 } from 'three';
 import { LAYER_2D, LAYER_2D_OVERLAY } from '../constants';
 
@@ -215,6 +215,32 @@ class BatchDraw {
   }
 }
 
+function batchMaterial(map: Texture | null): MeshBasicMaterial {
+  return new MeshBasicMaterial({
+    transparent: true,
+    depthTest: false,
+    vertexColors: true,
+    // A mirrored sprite is a back face. One pass draws both: two would double every batch's draw
+    // call and put all mirrored members under the others, whatever their order.
+    side: DoubleSide,
+    forceSinglePass: true,
+    color: 0xffffff,
+    map,
+  });
+}
+
+/**
+ * What a textured batch is drawn with, for the runner's shader warm-up: the first batch may form
+ * seconds into the game. Never drawn; the caller disposes the material.
+ */
+export function batch2DProbe(): Mesh<BufferGeometry, MeshBasicMaterial> {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('color', new Float32BufferAttribute(new Float32Array(4), 4));
+  const probe = new Mesh(geometry, batchMaterial(new Texture()));
+  probe.layers.set(LAYER_2D);
+  return probe;
+}
+
 export class Batch2DSystem {
   private readonly group = new Group();
   private readonly pool: BatchDraw[] = [];
@@ -363,14 +389,7 @@ export class Batch2DSystem {
   private materialFor(run: RunPlan): MeshBasicMaterial {
     let material = this.materials.get(run.key);
     if (!material) {
-      material = new MeshBasicMaterial({
-        transparent: true,
-        depthTest: false,
-        vertexColors: true,
-        side: DoubleSide,
-        color: 0xffffff,
-        map: run.source ? this.batchMapFor(run.source) : null,
-      });
+      material = batchMaterial(run.source ? this.batchMapFor(run.source) : null);
       // The key carries the planes' identity, so a batch material clips exactly like its members.
       if (run.clippingPlanes) {
         material.clippingPlanes = run.clippingPlanes;

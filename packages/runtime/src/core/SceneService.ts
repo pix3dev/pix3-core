@@ -100,6 +100,8 @@ export interface SceneServiceDelegate {
    * without a GL context does nothing.
    */
   holdShaderPrograms?(node: NodeBase, materials: Iterable<import('three').Material>): void;
+  /** See {@link SceneService.prepareShaders}. Optional: a delegate without a GL context has nothing to link. */
+  prepareShaders?(objects: Iterable<import('three').Object3D>): Promise<void>;
   /**
    * Read a `.pix3scene` by res:// path, parse it, and swap the running scene to
    * it. Resolves once the new scene's loop is ticking. Must NOT register the
@@ -404,6 +406,31 @@ export class SceneService {
    */
   holdShaderPrograms(node: NodeBase, materials: Iterable<import('three').Material>): void {
     this.delegate?.holdShaderPrograms?.(node, materials);
+  }
+
+  /**
+   * Link ahead the shader programs `objects` (and everything under them) are drawn with, so their
+   * first appearance does not freeze a frame: 10-60 ms per new program on a desktop, more on a
+   * phone. What stands in the scene when it starts, hidden or not, the runner links by itself; hand
+   * over what the game builds later — the effect of the first hit, a boss's material:
+   *
+   * ```ts
+   * const probe = new Group();
+   * probe.add(new Mesh(shardGeometry, shardMaterial), new Mesh(auraGeometry, auraMaterial));
+   * void this.scene.prepareShaders(probe); // onStart: linked in the background
+   * ```
+   *
+   * The objects need not be in the scene (a loose one counts as 3D, one under a `Node2D` as 2D) and
+   * are not kept: they may be freed as soon as this returns, the programs stay for the run. Give
+   * them the materials as they will be drawn: a texture set later, `transparent`, `vertexColors`,
+   * an `InstancedMesh` each make another program. Resolves when all are ready; nothing has to wait
+   * for it. Does nothing without a renderer (Node, a headless run).
+   */
+  prepareShaders(
+    objects: import('three').Object3D | Iterable<import('three').Object3D>
+  ): Promise<void> {
+    const list = Symbol.iterator in objects ? objects : [objects];
+    return this.delegate?.prepareShaders?.(list) ?? Promise.resolve();
   }
 
   /**

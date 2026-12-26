@@ -1,6 +1,5 @@
 import {
   Camera,
-  Mesh,
   Scene,
   OrthographicCamera,
   Color,
@@ -12,6 +11,7 @@ import {
   type Object3D,
 } from 'three';
 import { ProgramKeeper } from './program-keeper';
+import { ProgramFinisher, drawablesOf, type Drawable, type WarmProgram } from './shader-warmup';
 import { SceneManager } from './SceneManager';
 import { RuntimeRenderer } from './RuntimeRenderer';
 import { InputService } from './InputService';
@@ -37,8 +37,8 @@ import { GeometryMesh } from '../nodes/3D/GeometryMesh';
 import { PostProcessingPipeline } from './PostProcessingPipeline';
 import { LAYER_3D, LAYER_2D, LAYER_2D_OVERLAY } from '../constants';
 import { assign2DRenderOrder, type RenderOrder2DSink } from './render-order-2d';
-import { assign2DLayers } from './assign-2d-layers';
-import { Batch2DSystem, type Batch2DStats, type OrderedMesh2D } from './batch-2d';
+import { assign2DLayers, hasVisibleOverlay2D } from './assign-2d-layers';
+import { batch2DProbe, Batch2DSystem, type Batch2DStats, type OrderedMesh2D } from './batch-2d';
 import { LocalizationService } from './localization/LocalizationService';
 import type { LocalizationConfig } from './localization/localization-types';
 import { setActiveLocalization, getActiveLocalization } from './localization/active-localization';
@@ -59,6 +59,7 @@ import { PhysicsDebugOverlay } from './physics-debug-overlay';
 import { DirectionAxesOverlay } from './direction-axes-overlay';
 import { worldToCanvasLogical, worldToCanvasThroughCamera } from './world-to-canvas';
 import { GameTime } from './GameTime';
+import { PaintGate, type PaintPolicy } from './PaintGate';
 import type { RunInput, RunTap } from './run-tap';
 import {
   DEFAULT_RUNTIME_TIME_CONFIG,
@@ -194,6 +195,31 @@ class WallClock {
   }
 }
 
+/** One drawable of a `prepareShaders` call and the pass it belongs to. */
+interface ShaderRequest {
+  drawable: Drawable;
+  pass: DrawPass;
+}
+
+/** Who draws an object: the 3D camera, the 2D one, or the overlay pass that no effect touches. */
+type DrawPass = '3d' | '2d' | 'overlay';
+
+function drawPassOf(object: Object3D): DrawPass {
+  let pass: DrawPass = '3d';
+  for (let o: Object3D | null = object; o; o = o.parent) {
+    if (o instanceof Node2D && o.isCanvasLayer) return 'overlay';
+    if (o instanceof Node2D) pass = '2d';
+  }
+  if (object.layers.isEnabled(LAYER_2D_OVERLAY)) return 'overlay';
+  return object.layers.isEnabled(LAYER_2D) ? '2d' : pass; // a batch of the 2D batcher has no node
+}
+
+/**
+ * When the running scene is looked over for new shaders after its start (ms): a texture that
+ * arrived, a node a script added hidden. A material whose picture loads late changes its program.
+ */
+const WARM_UP_AGAIN_MS = [300, 1000, 3000];
+
 export class SceneRunner implements PlatformHost {
   private readonly sceneManager: SceneManager;
   private readonly renderer: RuntimeRenderer;
@@ -223,6 +249,19 @@ export class SceneRunner implements PlatformHost {
   private timeConfig: ResolvedRuntimeTimeConfig = { ...DEFAULT_RUNTIME_TIME_CONFIG };
   /** Ticks executed since the last paint — drives `renderEveryNTicks`. */
   private ticksSinceRender = 0;
+  private paintPolicy: Required<PaintPolicy> = {
+    onChange: false,
+    maxFps: 0,
+    cadence: 'even',
+    heartbeatSec: 1,
+  };
+  private paintGate: PaintGate | null = null;
+  /** Real seconds since the last paint (the heartbeat). */
+  private unpaintedSec = 0;
+  private paintedFrames = 0;
+  /** `RuntimeRenderer.sizeRevision` of the last paint: another one means a cleared canvas. */
+  private paintedSizeRevision = 0;
+  private readonly forcePaint = (): void => this.paintGate?.force();
   /** True for the duration of {@link runOneTick} — reentrancy guard for `stepFrames`. */
   private inTick = false;
   /** {@link setRunTap}: a run recording or a replay, told of every tick and external input. */
@@ -248,6 +287,8 @@ export class SceneRunner implements PlatformHost {
   /** True this frame when the scene contains a CanvasLayer2D boundary — gates
    * the extra overlay render/raycast passes. */
   private overlay2DActive = false;
+  private readonly billboardQuaternion = new Quaternion();
+  private readonly billboardPosition = new Vector3();
   private viewportSize = { width: 0, height: 0 };
   /** Canvas CSS size maintained by a ResizeObserver so the render loop never
    * queries `clientWidth`/`clientHeight` per frame — those force a synchronous
@@ -288,6 +329,10 @@ export class SceneRunner implements PlatformHost {
    * is no WebGL renderer (a headless run), `undefined` before the first request.
    */
   private programKeeper: ProgramKeeper | null | undefined = undefined;
+  private readonly programFinisher = new ProgramFinisher();
+  private warmUpTimers: Array<ReturnType<typeof setTimeout>> = [];
+  /** `prepareShaders` calls made before the first frame (`onStart`): the camera is not known yet. */
+  private shaderRequests: Array<{ wanted: ShaderRequest[]; resolve: () => void }> | null = null;
   private batch2DEnabled = false;
 
   /** Play-mode localization: its own instance so a game `setLocale` never leaks
@@ -835,6 +880,8 @@ export class SceneRunner implements PlatformHost {
     this.runTap?.sceneStarted(this.startingScenePath);
     this.startingScenePath = null;
 
+    this.shaderRequests = [];
+
     // The session's autoloads, once: their `onStart` runs in the pre-roll tick below, before any
     // scene component's.
     this.autoloads.start(this.inputService, this.sceneService);
@@ -846,6 +893,7 @@ export class SceneRunner implements PlatformHost {
     // Entities the session already knew about — a snapshot can land while the scene is still
     // loading — are only bindable now that a graph exists to instantiate them into.
     this.sceneService.handleSceneStarted();
+    this.warmUpShaders();
 
     this.clock.start();
     if (!this.disposeLifecycle) {
@@ -951,6 +999,11 @@ export class SceneRunner implements PlatformHost {
     this.disposeLifecycle?.();
     this.disposeLifecycle = null;
     this.sceneService.app.clear();
+    this.warmUpTimers.forEach(clearTimeout);
+    this.warmUpTimers = [];
+    this.programFinisher.stop();
+    for (const request of this.shaderRequests ?? []) request.resolve();
+    this.shaderRequests = null;
     this.programKeeper?.dispose();
     this.programKeeper = undefined;
     platformHost.deactivate(this);
@@ -1017,6 +1070,8 @@ export class SceneRunner implements PlatformHost {
     this.elapsedTime = 0;
     this.frameNumber = 0;
     this.ticksSinceRender = 0;
+    this.paintedFrames = 0;
+    this.paintGate?.force();
     // A host pause ends with its scene; the page's own reasons (`background`, `ad`) outlive a
     // scene change, and the session's end (`stop`) drops them.
     this.pauseReasons.delete('host');
@@ -1397,6 +1452,32 @@ export class SceneRunner implements PlatformHost {
   }
 
   /**
+   * When a tick paints ({@link PaintPolicy}): skip an unchanged picture, cap the paint rate on a
+   * fast screen. Input, scripts, tweens and layout run on every tick either way.
+   */
+  setPaintPolicy(policy: PaintPolicy): void {
+    this.paintPolicy = { ...this.paintPolicy, ...policy };
+    const canvas = this.renderer.domElement;
+    document.removeEventListener('visibilitychange', this.forcePaint);
+    canvas.removeEventListener('webglcontextrestored', this.forcePaint);
+    this.paintGate = null;
+    if (!this.paintPolicy.onChange && !(this.paintPolicy.maxFps > 0)) return;
+    this.paintGate = new PaintGate(this.renderer.getWebGLRenderer());
+    document.addEventListener('visibilitychange', this.forcePaint);
+    canvas.addEventListener('webglcontextrestored', this.forcePaint);
+  }
+
+  /** Paint the next tick whatever {@link setPaintPolicy} thinks (the cap still holds). */
+  requestPaint(): void {
+    this.paintGate?.force();
+  }
+
+  /** Ticks run and pictures painted since the scene started. */
+  getPaintCounts(): { ticks: number; paints: number } {
+    return { ticks: this.frameNumber, paints: this.paintedFrames };
+  }
+
+  /**
    * Run `count` ticks synchronously. Only meaningful in `'manual'` mode — any
    * other mode returns 0 with a warning, because the rAF loop is already the
    * source of ticks and interleaving a manual batch with it would double-step.
@@ -1494,6 +1575,7 @@ export class SceneRunner implements PlatformHost {
         : 0;
     this.animationFrameId = null;
     if (!this.isRunning || this.isPaused) return;
+    if (typeof rafTimestampMs === 'number') this.paintGate?.frame(rafTimestampMs);
 
     const { mode, ticksPerFrame, fixedDeltaSec } = this.timeConfig;
     if (mode === 'manual') return; // nothing schedules us; defensive against a late frame
@@ -1585,7 +1667,7 @@ export class SceneRunner implements PlatformHost {
     this.updateGameLogicSafe(dt);
     this.sceneService.updateJuice();
     this.flushInstancedNodes();
-    const logicMs = performance.now() - logicStart;
+    let logicMs = performance.now() - logicStart;
 
     // Paint on the tick that closes a `renderEveryNTicks` group — in fixed mode
     // that resolves to the LAST tick of the batch, i.e. one render per animation
@@ -1595,8 +1677,30 @@ export class SceneRunner implements PlatformHost {
     if (this.ticksSinceRender >= this.timeConfig.renderEveryNTicks) {
       this.ticksSinceRender = 0;
       const renderStart = performance.now();
-      this.render();
-      renderMs = performance.now() - renderStart;
+      this.unpaintedSec += rawDt;
+      const gate = this.paintGate;
+      let painted = true;
+      if (!gate) {
+        this.render();
+      } else {
+        painted = this.capAllowsPaint(gate);
+        if (painted) {
+          this.prepareFrame();
+          painted = this.pictureChanged(gate);
+        }
+        if (painted) {
+          this.drawFrame();
+          gate.painted();
+        }
+      }
+      if (painted) {
+        this.unpaintedSec = 0;
+        this.paintedFrames += 1;
+        this.paintedSizeRevision = this.renderer.sizeRevision;
+      }
+      // A frame looked at and not painted was no paint: its cost counts as the tick's own.
+      if (painted) renderMs = performance.now() - renderStart;
+      else logicMs += performance.now() - renderStart;
     }
 
     // No sample at all when nobody is listening (a player build).
@@ -1820,7 +1924,45 @@ export class SceneRunner implements PlatformHost {
     this.viewportSize.width = -1;
   }
 
+  /** The paint policy's `maxFps`, asked before any work for the frame (layout, matrices). */
+  private capAllowsPaint(gate: PaintGate): boolean {
+    if (this.timeConfig.mode !== 'realtime') return true;
+    // A press answers on this very frame, a resize has cleared the canvas; a drag's moves keep
+    // the cap's rhythm.
+    const urgent =
+      this.renderer.sizeRevision !== this.paintedSizeRevision ||
+      this.inputService.keyEvents.length > 0 ||
+      this.inputService.pointerEvents.some(event => event.type !== 'move');
+    return gate.capAllows(this.paintPolicy.maxFps, this.paintPolicy.cadence, urgent);
+  }
+
+  /** The paint policy's `onChange`, asked after the frame's logic and layout. */
+  private pictureChanged(gate: PaintGate): boolean {
+    if (!this.paintPolicy.onChange) return true;
+    const { heartbeatSec } = this.paintPolicy;
+    if (
+      (heartbeatSec > 0 && this.unpaintedSec >= heartbeatSec) ||
+      this.postFx !== null ||
+      this.findActivePostProcessNode() !== null ||
+      isPhysicsDebugEnabled() ||
+      isDirectionAxesEnabled()
+    ) {
+      gate.force();
+    }
+    return gate.pictureChanged(
+      this.scene,
+      [this.activeCamera?.camera ?? null, this.orthographicCamera, this.overlayCamera],
+      this.renderer.sizeRevision
+    );
+  }
+
   private render(): void {
+    this.prepareFrame();
+    this.drawFrame();
+  }
+
+  /** What a frame needs before anyone can tell whether it changed: viewport, cameras, 2D layout. */
+  private prepareFrame(): void {
     const { width: cssWidth, height: cssHeight } = this.measureCanvas();
 
     // 0. Handle Resizing
@@ -1830,19 +1972,7 @@ export class SceneRunner implements PlatformHost {
     // 1. Update Cameras
 
     // 3D Camera
-    if (!this.activeCamera) {
-      const graph = this.runtimeGraph;
-      if (graph) {
-        this.activeCamera = this.findActiveCamera(graph.rootNodes);
-        if (this.activeCamera) {
-          // Ensure 3D camera only sees 3D layer
-          this.activeCamera.camera.layers.disableAll();
-          this.activeCamera.camera.layers.enable(LAYER_3D);
-        } else {
-          // console.warn('[SceneRunner] No active camera found in scene.');
-        }
-      }
-    }
+    this.resolveActiveCamera();
 
     if (this.activeCamera) {
       const aspect = cssWidth / cssHeight;
@@ -1909,6 +2039,35 @@ export class SceneRunner implements PlatformHost {
       this.runTap?.input({ kind: 'resize', width: cssWidth, height: cssHeight });
     }
 
+    // AO-mode cascade (scene tier): suppress baked aoMaps when the scene's
+    // PostProcess node resolves to a non-baked mode (realtime SSAO / off), so
+    // baked + SSAO never stack. Walks only when the decision flips.
+    this.applyAOModeSuppression();
+  }
+
+  private resolveActiveCamera(): void {
+    if (this.activeCamera || !this.runtimeGraph) return;
+    this.activeCamera = this.findActiveCamera(this.runtimeGraph.rootNodes);
+    // Ensure 3D camera only sees 3D layer
+    this.activeCamera?.camera.layers.disableAll();
+    this.activeCamera?.camera.layers.enable(LAYER_3D);
+  }
+
+  private drawFrame(): void {
+    // One world-matrix update for every pass of the frame: before the batcher, which stamps quad
+    // corners from `matrixWorld`, and instead of the one three would repeat in each `render`.
+    this.scene.updateMatrixWorld(true);
+    if (this.batch2DEnabled && this.batch2D) this.batch2D.update(this.ordered2DBuffer);
+    const autoUpdate = this.scene.matrixWorldAutoUpdate;
+    this.scene.matrixWorldAutoUpdate = false;
+    try {
+      this.drawPasses();
+    } finally {
+      this.scene.matrixWorldAutoUpdate = autoUpdate;
+    }
+  }
+
+  private drawPasses(): void {
     // 2. Render Passes
     //
     // Two paths share the same layer-separated scene: a plain two-pass path
@@ -1916,11 +2075,6 @@ export class SceneRunner implements PlatformHost {
     // an EffectComposer. The composer path only engages when an active
     // PostProcess node exists AND its module has finished loading; until then
     // we fall back to the plain path so the first frames never stall.
-    // AO-mode cascade (scene tier): suppress baked aoMaps when the scene's
-    // PostProcess node resolves to a non-baked mode (realtime SSAO / off), so
-    // baked + SSAO never stack. Walks only when the decision flips.
-    this.applyAOModeSuppression();
-
     const postNode = this.findActivePostProcessNode();
     const postConfig = postNode ? postNode.getConfig() : null;
     // The composer needs at least one band: a 3D camera, or 2D content routed
@@ -2017,7 +2171,7 @@ export class SceneRunner implements PlatformHost {
     // it sits above the post-processed frame; its layer mask kept it out of the
     // composer, so it is never bloomed/vignetted. Gated so overlay-free scenes
     // keep their original two passes.
-    if (this.overlay2DActive) {
+    if (this.overlay2DActive && hasVisibleOverlay2D(this.runtimeGraph?.rootNodes ?? [])) {
       this.renderOverlay2D();
     }
   }
@@ -2186,8 +2340,7 @@ export class SceneRunner implements PlatformHost {
     return null;
   }
 
-  /** See {@link SceneServiceDelegate.holdShaderPrograms}: the meshes under `node` drawing them. */
-  private holdShaderPrograms(node: NodeBase, materials: Iterable<Material>): void {
+  private getProgramKeeper(): ProgramKeeper | null {
     if (this.programKeeper === undefined) {
       try {
         this.programKeeper = new ProgramKeeper(this.renderer.getWebGLRenderer());
@@ -2195,18 +2348,102 @@ export class SceneRunner implements PlatformHost {
         this.programKeeper = null; // no GL context (headless): nothing to hold
       }
     }
-    const keeper = this.programKeeper;
-    if (!keeper) return;
+    return this.programKeeper;
+  }
+
+  /**
+   * Hold and start linking the programs of `drawables`, one `pass` at a time. With an active
+   * PostProcess both variants of a pass it covers: its module loads for a few frames, drawn plain.
+   */
+  private holdPass(
+    pass: DrawPass,
+    drawables: readonly Drawable[],
+    options: { drawnToo?: boolean } = {}
+  ): WarmProgram[] {
+    const keeper = this.getProgramKeeper();
+    if (!keeper || drawables.length === 0) return [];
+    const camera3D = pass === '3d' ? this.activeCamera?.camera : undefined;
+    const camera = camera3D ?? this.orthographicCamera;
+    const post = pass === 'overlay' ? null : this.findActivePostProcessNode()?.getConfig();
+    const programs = keeper.hold(drawables, camera, this.scene, options);
+    if (post && (camera3D || post.affect2D)) {
+      programs.push(...keeper.hold(drawables, camera, this.scene, { ...options, offscreen: true }));
+    }
+    return programs;
+  }
+
+  /** See {@link SceneServiceDelegate.holdShaderPrograms}: the meshes under `node` drawing them. */
+  private holdShaderPrograms(node: NodeBase, materials: Iterable<Material>): void {
     const wanted = new Set(materials);
-    const camera =
-      node instanceof Node2D || !this.activeCamera
-        ? this.orthographicCamera
-        : this.activeCamera.camera;
-    node.traverse(object => {
-      if (!(object instanceof Mesh)) return;
-      const own = Array.isArray(object.material) ? object.material : [object.material];
-      if (own.some(material => wanted.has(material))) keeper.hold(object, camera, this.scene);
-    });
+    const meshes = drawablesOf(node).filter(({ material }) =>
+      (Array.isArray(material) ? material : [material]).some(own => wanted.has(own))
+    );
+    this.holdPass(drawPassOf(node), meshes, { drawnToo: true });
+  }
+
+  /** See {@link SceneService.prepareShaders}. */
+  private prepareShaders(objects: Iterable<Object3D>): Promise<void> {
+    // Where each stands is read now: the caller may free the objects right after this.
+    const wanted = [...objects]
+      .flatMap(drawablesOf)
+      .map(drawable => ({ drawable, pass: drawPassOf(drawable) }));
+    const requests = this.shaderRequests;
+    if (!requests) return this.holdAndFinish(wanted);
+    // From `onStart`: the camera and the lights of the first frame are known once all have run.
+    return new Promise(resolve => requests.push({ wanted, resolve }));
+  }
+
+  /** Resolves when the programs of `wanted` are ready. Never rejects: a warm-up is only a favour. */
+  private holdAndFinish(wanted: readonly ShaderRequest[]): Promise<void> {
+    const programs: WarmProgram[] = [];
+    try {
+      for (const pass of ['3d', '2d', 'overlay'] as const) {
+        const own = wanted.filter(request => request.pass === pass).map(({ drawable }) => drawable);
+        programs.push(...this.holdPass(pass, own));
+      }
+    } catch (error) {
+      console.warn('[SceneRunner] shaders were not prepared; their first draw links them.', error);
+    }
+    return this.programFinisher.finish(programs);
+  }
+
+  /**
+   * Hand every shader of the scene to the driver before the first frame, hidden nodes included.
+   * Otherwise each links when it is first drawn, one after another, and the frame waits: at the
+   * start for the whole first picture, later at the first card, hit or effect.
+   */
+  private warmUpShaders(): void {
+    const requests = this.shaderRequests ?? [];
+    this.shaderRequests = null;
+    this.warmUpTimers.forEach(clearTimeout);
+    this.warmUpTimers = [];
+    if (!this.canCompile()) {
+      for (const request of requests) request.resolve();
+      return;
+    }
+    this.resolveActiveCamera();
+    this.getProgramKeeper()?.sceneChanged();
+    this.linkSceneShaders();
+    if (this.batch2DEnabled) void this.holdAndFinish([{ drawable: batch2DProbe(), pass: '2d' }]);
+    for (const { wanted, resolve } of requests) void this.holdAndFinish(wanted).then(resolve);
+    this.warmUpTimers = WARM_UP_AGAIN_MS.map(ms =>
+      setTimeout(() => this.isRunning && this.linkSceneShaders(), ms)
+    );
+  }
+
+  /** Start linking what the scene's new or changed materials are drawn with; waits for nothing. */
+  private linkSceneShaders(): void {
+    void this.holdAndFinish(
+      drawablesOf(this.scene).map(drawable => ({ drawable, pass: drawPassOf(drawable) }))
+    );
+  }
+
+  private canCompile(): boolean {
+    try {
+      return typeof this.renderer.getWebGLRenderer()?.compile === 'function';
+    } catch {
+      return false; // a headless run
+    }
   }
 
   private bindSceneServiceDelegate(): void {
@@ -2265,6 +2502,9 @@ export class SceneRunner implements PlatformHost {
       },
       holdShaderPrograms(node: NodeBase, materials: Iterable<Material>): void {
         runner.holdShaderPrograms(node, materials);
+      },
+      prepareShaders(objects: Iterable<Object3D>): Promise<void> {
+        return runner.prepareShaders(objects);
       },
       noteExternalCommand(name: string, args?: Record<string, unknown>): void {
         runner.runTap?.input({ kind: 'command', name, ...(args !== undefined ? { args } : {}) });
@@ -2504,18 +2744,28 @@ export class SceneRunner implements PlatformHost {
   }
 
   private updateBillboardSprites(nodes: NodeBase[], camera: Camera): void {
-    const cameraQuaternion = camera.getWorldQuaternion(new Quaternion());
-    const cameraPosition = camera.getWorldPosition(new Vector3());
+    camera.getWorldQuaternion(this.billboardQuaternion);
+    camera.getWorldPosition(this.billboardPosition);
+    this.turnBillboards(nodes, this.billboardQuaternion, this.billboardPosition);
+  }
+
+  private turnBillboards(
+    nodes: NodeBase[],
+    cameraQuaternion: Quaternion,
+    cameraPosition: Vector3
+  ): void {
     for (const node of nodes) {
       if (node instanceof Particles3D) {
         // Particles3D also needs the camera position (trails) and latches
         // world-space compensation each rendered frame.
         node.syncRenderState(cameraQuaternion, cameraPosition);
+        node.updateMatrixWorld(true); // the frame's own matrix update is behind us
       } else if (node instanceof Sprite3D || node instanceof AnimatedSprite3D) {
         node.applyBillboard(cameraQuaternion);
+        node.updateMatrixWorld(true);
       }
       if (node.children.length > 0) {
-        this.updateBillboardSprites(node.children, camera);
+        this.turnBillboards(node.children, cameraQuaternion, cameraPosition);
       }
     }
   }
@@ -2634,10 +2884,6 @@ export class SceneRunner implements PlatformHost {
       const ordered = this.ordered2DBuffer;
       // The batcher reads `length`, so truncate — a no-op unless the mesh count shrank.
       ordered.length = this.ordered2DCount;
-      // World matrices must be current before the batcher reads matrixWorld to
-      // stamp quad corners (the render pass would otherwise be the first update).
-      this.scene.updateMatrixWorld(true);
-      this.batch2D.update(ordered);
     } else {
       assign2DRenderOrder(this.runtimeGraph.rootNodes);
     }

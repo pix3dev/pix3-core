@@ -5,6 +5,7 @@ import {
   Color,
   Float32BufferAttribute,
   Mesh,
+  type Material,
   MeshBasicMaterial,
   NormalBlending,
   Uint16BufferAttribute,
@@ -251,6 +252,8 @@ interface BurstParticle {
  * the shake and the hit flash, which play through a hitstop) — the freeze holds the sparks mid-air.
  */
 export class ParticleBurst2D extends Node2D {
+  /** What it draws with, for `SceneService.holdShaderPrograms`. */
+  readonly burstMaterial: Material;
   private readonly particles: BurstParticle[] = [];
   private readonly geometry: BufferGeometry;
   private readonly positionAttribute: Float32BufferAttribute;
@@ -335,6 +338,7 @@ export class ParticleBurst2D extends Node2D {
     // 'normal' it overwrote the additive blending above, so `additive` did nothing.
     this.blendMode = options.additive === true ? 'additive' : 'normal';
     this.registerOpacityMaterial(material, 1);
+    this.burstMaterial = material;
 
     const mesh = new Mesh(this.geometry, material);
     // Particle positions are baked into the buffer, so the geometry's bounding

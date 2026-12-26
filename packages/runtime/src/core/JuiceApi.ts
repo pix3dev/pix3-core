@@ -109,6 +109,8 @@ export class JuiceApi {
    * whether a tick has already drawn it. A flash survives one {@link update} whatever the clock
    * says, so a long tick (a 15 fps frame is longer than the flash) still shows it once.
    */
+  /** Blend modes whose burst program the runner already holds. */
+  private readonly heldBursts = new Set<string>();
   private readonly hitFlashes = new Map<ShaderEffectStack, { endSec: number; shown: boolean }>();
 
   constructor(private readonly scene: SceneService) {}
@@ -307,6 +309,18 @@ export class JuiceApi {
       stack.clearOverride(HIT_FLASH);
     }
     this.hitFlashes.clear();
+    this.heldBursts.clear(); // the next session's runner holds nothing yet
+  }
+
+  /**
+   * Link the program of {@link burst} ahead of the first one (`SceneService.prepareShaders`): call it
+   * in `onStart` of a game that bursts. One program serves every burst, `additive` or not.
+   */
+  prepareBurst(): Promise<void> {
+    const burst = new ParticleBurst2D({ id: this.nextTransientId('burst'), name: 'JuiceBurst' });
+    const ready = this.scene.prepareShaders(burst);
+    burst.dispose();
+    return ready;
   }
 
   /**
@@ -349,6 +363,12 @@ export class JuiceApi {
     host.adoptChild(burst);
     const local = this.resolveHostLocalPoint(host, anchor, target);
     burst.position.set(local.x, local.y, 0);
+    // Its program would die with the last live burst and be linked again at the next one: one is
+    // held per blend mode.
+    if (!this.heldBursts.has(burst.blendMode)) {
+      this.heldBursts.add(burst.blendMode);
+      this.scene.holdShaderPrograms(burst, [burst.burstMaterial]);
+    }
     return burst;
   }
 

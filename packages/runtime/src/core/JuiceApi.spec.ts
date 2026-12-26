@@ -319,6 +319,20 @@ describe('juice.hitFlash', () => {
     expect(defines).toEqual([false, true]);
   });
 
+  it('asks once per blend mode to hold the burst program', () => {
+    const { service } = makeHarness();
+    const sprite = new Sprite2D({ id: 'target' });
+    const held: unknown[] = [];
+    const delegate = (service as unknown as { delegate: SceneServiceDelegate }).delegate;
+    delegate.holdShaderPrograms = (_node, materials) => held.push(...materials);
+    const first = service.juice.burst(sprite);
+    service.juice.burst(sprite);
+    expect(first).not.toBeNull();
+    expect(held).toEqual([first!.burstMaterial]);
+    service.juice.burst(sprite, { additive: true });
+    expect(held).toHaveLength(2);
+  });
+
   it('leaves the 2D batcher only while it flashes', () => {
     const { service, gameTime } = makeHarness();
     const sprite = new Sprite2D({ id: 'target' });

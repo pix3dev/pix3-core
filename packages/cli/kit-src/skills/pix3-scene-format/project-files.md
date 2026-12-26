@@ -243,6 +243,11 @@ not resolve (`E_AUTOLOAD`).
 
 ## The game's sounds (`design/sounds.json`)
 
+Every sound file the game plays has an entry here, written in the change that first plays it — a
+stand-in from `pix3 sfx`, your own synthesis and an imported recording too: the lab shows only what
+is listed. Add the entry even when you cannot generate now (no model, no license): the human can
+from the lab. Adding one to a list that exists: read the file, insert the entry, leave the rest.
+
 1. Write the list: one entry per event the player should hear.
    ```json
    { "version": 1, "sounds": [

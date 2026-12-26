@@ -18,6 +18,7 @@ export * from './core/SceneSaver';
 export { stringifySceneYaml } from './core/scene-yaml';
 export * from './core/SceneManager';
 export * from './core/SceneRunner';
+export type { PaintPolicy } from './core/PaintGate';
 export * from './core/runtime-time';
 export * from './core/RuntimeRenderer';
 export * from './core/PostProcessingPipeline';

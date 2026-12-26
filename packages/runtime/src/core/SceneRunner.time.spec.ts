@@ -468,6 +468,44 @@ describe('SceneRunner time mode invariants (§5.1 table)', () => {
     expect(samples[3]?.dt).toBeCloseTo(1 / 60, 6);
   });
 
+  it('setPaintPolicy: ticks logic every frame and draws only a changed picture', () => {
+    const { runner, internals, script } = createHarness();
+    const drawFrame = vi
+      .spyOn(internals as unknown as { drawFrame: () => void }, 'drawFrame')
+      .mockImplementation(() => {});
+    const gl = {
+      domElement: { width: 1, height: 1 },
+      toneMapping: 0,
+      toneMappingExposure: 1,
+      getClearAlpha: () => 1,
+      getClearColor: () => null,
+      info: { render: { frame: 0 } },
+      properties: { get: () => ({}) },
+    };
+    const renderer = (runner as unknown as { renderer: Record<string, unknown> }).renderer;
+    renderer.getWebGLRenderer = () => gl;
+    renderer.sizeRevision = 0;
+    runner.setTimeMode({ mode: 'manual', fixedDeltaSec: 1 / 60 });
+    runner.setPaintPolicy({ onChange: true, heartbeatSec: 0 });
+
+    runner.stepFrames(10);
+    expect(script.received).toHaveLength(10);
+    const settled = drawFrame.mock.calls.length;
+    expect(settled).toBeLessThanOrEqual(2); // the first picture, and the camera's own first matrices
+
+    runner.stepFrames(10);
+    expect(drawFrame).toHaveBeenCalledTimes(settled);
+    runner.requestPaint();
+    runner.stepFrames(5);
+    expect(drawFrame).toHaveBeenCalledTimes(settled + 1);
+
+    runner.setPaintPolicy({ heartbeatSec: 0.5 }); // forces one paint of its own
+    drawFrame.mockClear();
+    runner.stepFrames(120);
+    expect(drawFrame.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(drawFrame.mock.calls.length).toBeLessThanOrEqual(5);
+  });
+
   // Row 6 — "renderOnce() в manual"
   it('renderOnce paints without advancing logic in manual mode', () => {
     const { runner, internals, script, renderSpy } = createHarness();

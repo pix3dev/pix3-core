@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { Mesh } from 'three';
+import { Mesh, Object3D } from 'three';
 
 import { Node2D } from '../nodes/Node2D';
 import { Sprite2D } from '../nodes/2D/Sprite2D';
 import { Group2D } from '../nodes/2D/Group2D';
 import { CanvasLayer2D } from '../nodes/2D/CanvasLayer2D';
-import { assign2DLayers } from './assign-2d-layers';
+import { assign2DLayers, hasVisibleOverlay2D } from './assign-2d-layers';
 import { LAYER_2D, LAYER_2D_OVERLAY } from '../constants';
 
 const OVERLAY_MASK = 1 << LAYER_2D_OVERLAY;
@@ -71,5 +71,25 @@ describe('assign2DLayers', () => {
     expect(root.layers.mask).toBe(OVERLAY_MASK);
     expect(inner.layers.mask).toBe(OVERLAY_MASK);
     expect(sprite.layers.mask).toBe(OVERLAY_MASK);
+  });
+});
+
+describe('hasVisibleOverlay2D', () => {
+  it('sees a shown CanvasLayer2D, not a hidden one or one under a hidden parent', () => {
+    const root = new Node2D({ id: 'root', name: 'Root' });
+    const popup = new CanvasLayer2D({ id: 'popup', name: 'Popup' });
+    root.add(popup);
+    expect(hasVisibleOverlay2D([root])).toBe(true);
+    popup.visible = false;
+    expect(hasVisibleOverlay2D([root])).toBe(false);
+    popup.visible = true;
+    root.visible = false;
+    expect(hasVisibleOverlay2D([root])).toBe(false);
+    // under a plain group, which assign2DLayers walks through as well
+    root.visible = true;
+    const group = new Object3D();
+    root.add(group);
+    group.add(popup);
+    expect(hasVisibleOverlay2D([root])).toBe(true);
   });
 });

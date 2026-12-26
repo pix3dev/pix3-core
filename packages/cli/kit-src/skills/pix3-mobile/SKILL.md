@@ -1,9 +1,10 @@
 ---
 name: pix3-mobile
-description: How a Pix3 game lives on a phone — in a mobile browser or inside a native shell (Capacitor, WKWebView, Android WebView) — what the engine already does about background / foreground, the back button, safe-area insets, haptics and the save, and what the game and the shell still wire themselves: `scene.app`, `window.__pix3Back` / `window.__pix3SetInsets`, the haptics adapter (Capacitor Haptics), the storage adapter (Capacitor Preferences) with a cloud-save merge, the portal / ads adapter, the iOS audio trap, texture memory budgets and a shell checklist. Use when the game targets phones, when you wrap it in a native shell, or when a device bug reads as "blank / frozen / silent after returning", "the back button quits", "the HUD is under the notch".
+description: How a Pix3 game lives on a phone — in a mobile browser or inside a native shell (Capacitor, WKWebView, Android WebView) — what the engine already does about background / foreground, the back button, safe-area insets, haptics and the save, and what the game and the shell still wire themselves: `scene.app`, `window.__pix3Back` / `window.__pix3SetInsets`, the haptics adapter (Capacitor Haptics), the storage adapter (Capacitor Preferences) with a cloud-save merge, the portal / ads adapter, the iOS audio trap, texture memory budgets, one-frame freezes (shaders, rebuilt geometry) and a shell checklist. Use when the game targets phones, when you wrap it in a native shell, or when a device bug reads as "blank / frozen / silent after returning", "the back button quits", "the HUD is under the notch".
 ---
 
 <!-- Pix3 agent kit {{version}} -->
+
 # The game on a phone
 
 Every item here cost a real game a device bug report. Most of it the engine already does — your
@@ -55,6 +56,54 @@ Subscriptions die with their owner (the first argument) — no `onDetach` cleanu
 no handler left answers `false`, and the shell decides (minimise, a quit dialog). Test it headless:
 `bot.background(ms)` in a bot policy is the round trip; `pix3 play --safe-area 47,0,34,0
 --size 390x844@3` puts an iPhone notch over the HUD; `pix3 play --reduced-motion`.
+
+## Battery: do not repaint a still picture
+
+The runner paints on every animation frame unless told otherwise. A game whose screen often stands
+still (a puzzle, a card game, menus) turns the paint policy on in `src/main.ts`:
+
+```ts
+void startGame('#app').then(runner => runner.setPaintPolicy({ onChange: true, maxFps: 60 }));
+```
+
+`onChange` skips a draw that would repeat the picture on screen (the engine compares what the draw
+reads: nothing to report from scripts); `maxFps: 60` halves the work on a 120 Hz screen. Scripts,
+tweens and input still tick every frame, and a press paints at once. It only pays when the picture
+does stand still: one idle bob or a shader's `uTime` keeps it painting. Step ambient motion at
+30 fps, or let it rest when the player is thinking. Check with `runner.getPaintCounts()`
+(`window.__PIX3_PLAYER__.runner`): on a still screen about one paint a second is left.
+
+## Hitches: no heavy work in the frame that shows it
+
+A phone is several times slower than your desktop: 20 ms in one frame here is a visible freeze
+there, and it lands exactly on the hit, the reward, the growing board.
+
+- **Shaders.** The engine links what stands in the scene at its start, hidden nodes included. What
+  a script builds later (a shard, an aura, a fading copy) is linked when first drawn and freezes
+  that frame. Hand it over in `onStart`; the objects need not be in the scene:
+
+  ```ts
+  const probe = new Group();
+  probe.add(new Mesh(shardGeometry, shardMaterial), new Mesh(auraGeometry, auraMaterial));
+  void this.scene.prepareShaders(probe); // background; the probe may be freed right away
+  void this.scene.juice.prepareBurst(); // a game that calls juice.burst
+  ```
+
+  Pass each material as it will be drawn: `transparent`, `vertexColors`, `side`, a texture set or
+  not, an `InstancedMesh` are different programs. Share one material between objects and put what
+  differs in uniforms or vertex colours.
+
+- **Geometry.** Build it once, at the start. To change a part of a big mesh, move that part's own
+  vertices (`attribute.addUpdateRange(start, count)`, `needsUpdate = true`), never rebuild the mesh.
+- **Computed data** (baked light, noise, paths, level generation): compute it at build time and ship
+  the values in a generated file, with a small script that rewrites and checks it. `localStorage`
+  alone leaves the first launch slow.
+- **What cannot be avoided** (a pool, a cache) goes one step per frame after the first picture.
+- **Text that counts up** redraws its texture on every change: 15-20 steps a second are enough.
+
+Find them: `pix3 play dist --profile` and look at the longest frames, not the average; the browser's
+Performance panel on a cold load names the cause. A hitch that happens once per launch is a shader
+or a cache; one that repeats is a rebuild.
 
 ## The native shell (Capacitor)
 

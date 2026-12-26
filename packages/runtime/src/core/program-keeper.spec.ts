@@ -31,6 +31,13 @@ class FakeRenderer {
     },
   };
 
+  autoClear = true;
+  getRenderTarget(): null {
+    return null;
+  }
+  setRenderTarget(): void {}
+  render(): void {}
+
   compile(object: Object3D): void {
     object.traverse(child => this.use((child as Mesh).material as Material));
   }
@@ -76,7 +83,7 @@ function burnNetwork(gl: FakeRenderer, keeper: ProgramKeeper | null, size: numbe
   const sprites = Array.from({ length: size }, (_, i) => new Sprite2D({ id: `block-${i}` }));
   for (const sprite of sprites) {
     sprite.getShaderEffectStack().attach('core:flash', { transient: true });
-    keeper?.hold(meshOf(sprite), camera, scene);
+    keeper?.hold([meshOf(sprite)], camera, scene);
     gl.use(meshOf(sprite).material as Material);
   }
   for (const sprite of sprites) (meshOf(sprite).material as Material).dispose(); // queueFree
@@ -103,12 +110,12 @@ describe('ProgramKeeper', () => {
     material.map = new Texture();
     sprite.getShaderEffectStack().attach('core:flash', { transient: true });
 
-    keeper.hold(meshOf(sprite), new OrthographicCamera(), new Scene());
+    keeper.hold([meshOf(sprite)], new OrthographicCamera(), new Scene());
     const [key] = gl.users.keys();
     expect(key).toContain('core:flash');
     expect(key).toContain('PIX3_FX_FLASH');
 
-    const held = (keeper as unknown as { held: Map<string, MeshBasicMaterial> }).held;
+    const held = (keeper as unknown as { held: Set<MeshBasicMaterial> }).held;
     const standIn = [...held.values()][0];
     expect(standIn).not.toBe(material);
     expect(standIn.map).toBeNull();
@@ -126,7 +133,9 @@ describe('ProgramKeeper', () => {
     const keeper = new ProgramKeeper({} as unknown as WebGLRenderer);
     const sprite = new Sprite2D({ id: 'target' });
     sprite.getShaderEffectStack().attach('core:flash', { transient: true });
-    expect(() => keeper.hold(meshOf(sprite), new OrthographicCamera(), new Scene())).not.toThrow();
+    expect(() =>
+      keeper.hold([meshOf(sprite)], new OrthographicCamera(), new Scene())
+    ).not.toThrow();
     expect(keeper.size).toBe(0);
   });
 
@@ -139,15 +148,15 @@ describe('ProgramKeeper', () => {
     const b = new Sprite2D({ id: 'b' });
     for (const sprite of [a, b]) {
       sprite.getShaderEffectStack().attach('core:flash', { transient: true });
-      keeper.hold(meshOf(sprite), camera, scene);
-      keeper.hold(meshOf(sprite), camera, scene);
+      keeper.hold([meshOf(sprite)], camera, scene);
+      keeper.hold([meshOf(sprite)], camera, scene);
     }
     expect(keeper.size).toBe(1);
     expect([...gl.users.values()]).toEqual([1]);
 
     // The same material in another variant (an authored flash switched off) is looked at again.
     a.getShaderEffectStack().setEnabled('core:flash', false);
-    keeper.hold(meshOf(a), camera, scene);
+    keeper.hold([meshOf(a)], camera, scene);
     expect(keeper.size).toBe(2);
   });
 });

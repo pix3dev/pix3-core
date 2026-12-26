@@ -29,6 +29,8 @@ export class RuntimeRenderer {
   private renderer: WebGLRenderer;
   private canvas: HTMLCanvasElement;
   private resizeObserver: ResizeObserver | null = null;
+  /** Grows with every resize: `setSize` clears the canvas, whatever the new size. */
+  sizeRevision = 0;
 
   constructor(options: RuntimeRendererOptions = {}) {
     this.canvas = document.createElement('canvas');
@@ -89,6 +91,7 @@ export class RuntimeRenderer {
       const height = parent.clientHeight;
 
       this.renderer.setSize(width, height, false);
+      this.sizeRevision += 1;
 
       // Note: Camera aspect ratio update is responsibility of the SceneRunner or Camera system
     }

@@ -33,6 +33,18 @@ export function assign2DLayers(roots: readonly Object3D[]): boolean {
   return ctx.hasOverlay;
 }
 
+/** Whether a CanvasLayer2D is shown: a hidden one (a closed popup) is stamped, but has nothing to draw. */
+export function hasVisibleOverlay2D(roots: readonly Object3D[]): boolean {
+  return roots.some(root => root instanceof Node2D && showsOverlay(root));
+}
+
+/** Through plain groups too, as {@link stamp} goes. */
+function showsOverlay(obj: Object3D): boolean {
+  if (!obj.visible) return false;
+  if (obj instanceof Node2D && obj.isCanvasLayer) return true;
+  return obj.children.some(showsOverlay);
+}
+
 function stamp(obj: Object3D, inOverlay: boolean, ctx: { hasOverlay: boolean }): void {
   if (obj instanceof Node2D && obj.isCanvasLayer) {
     inOverlay = true; // nested CanvasLayer2D is idempotent — stays overlay.
