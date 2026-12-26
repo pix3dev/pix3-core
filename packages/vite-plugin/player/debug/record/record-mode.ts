@@ -90,6 +90,7 @@ const MAX_SECONDS = 180;
 const TAIL_SECONDS = 1;
 const SETTLE_MS = 400;
 const MAX_WAIT_SECONDS = 25;
+const WATCH_MS = 250;
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 const refuse = (reason: string, detail: string): Refusal => ({ ok: false, reason, detail });
@@ -137,6 +138,7 @@ export class RecordMode {
   private running: Running | null = null;
   private ending: Promise<SavedVideo | Refusal> | null = null;
   private last: SavedVideo | Refusal | null = null;
+  private disposed = false;
   /** What a take changed on the page, undone in reverse. */
   private readonly undo: (() => void)[] = [];
   /** The panel redraws on it. */
@@ -269,7 +271,7 @@ export class RecordMode {
       const source = listed.videos.find(video => video.file === take);
       const blob = source ? await this.fetchTake(take) : null;
       if (!source || !blob) return refuse('not_found', `No take "${take}": see list().`);
-      const name = `${take.replace(/\.mp4$/, '')}-${target === 'video' ? 'cut' : target}`;
+      const name = `${take.replace(/\.mp4$/, '').slice(0, 50)}-${target === 'video' ? 'cut' : target}`;
       const cut = { from, to };
       if (target === 'sheet') {
         return await this.upload(name, 'png', await sheetOf(blob, cut), { of: take });
@@ -281,7 +283,7 @@ export class RecordMode {
         ...made.cut,
         seconds: made.cut.to - made.cut.from,
         ...made.size,
-        fps,
+        fps: made.fps,
         audio: made.audio,
       });
     } catch (error) {
@@ -295,6 +297,7 @@ export class RecordMode {
   }
 
   dispose(): void {
+    this.disposed = true;
     if (this.state === 'recording') void this.stop({ discard: true });
   }
 
@@ -426,8 +429,10 @@ export class RecordMode {
       running.bot = pageBot() ?? null;
       this.undo.push(() => running.bot?.stop());
     }
-    // Switched off while the take was being set up.
+    // Either may have happened while the take was being set up.
+    if (this.disposed) throw new Error('The page is going away.');
     if (!this.mode) throw new Error('Record mode was switched off.');
+    this.watch(running);
     this.setState('recording');
     return {
       ok: true,
@@ -441,11 +446,23 @@ export class RecordMode {
     };
   }
 
+  /**
+   * What ends a take no frame ends: a broken encoder takes none, a paused game or a hidden page
+   * paints none, and the sound would go on for ever.
+   */
+  private watch({ take, settings }: Running): void {
+    const deadline = performance.now() + (settings.maxSeconds + TAIL_SECONDS) * 1000;
+    const timer = setInterval(() => {
+      if (take.error || performance.now() > deadline) void this.stop();
+    }, WATCH_MS);
+    this.undo.push(() => clearInterval(timer));
+  }
+
   private onFrame(seconds: number): void {
     const { running } = this;
     if (!running) return;
     if (running.bot?.finished) running.endsAt = Math.min(running.endsAt, seconds + TAIL_SECONDS);
-    if (seconds >= running.endsAt || running.take.error) void this.stop();
+    if (seconds >= running.endsAt) void this.stop();
   }
 
   private async save(running: Running): Promise<SavedVideo> {

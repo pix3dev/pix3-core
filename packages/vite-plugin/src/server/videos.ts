@@ -16,6 +16,8 @@ import { HttpError, isRecord } from './http.ts';
 
 const TYPES: Readonly<Record<string, string>> = { mp4: 'video/mp4', png: 'image/png' };
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+/** A saved file's name: a take's, perhaps numbered, and its type. */
+const FILE = /^[a-z0-9][a-z0-9._-]*$/i;
 const MAX_BYTES = 1024 * 1024 * 1024;
 
 export class VideoStore {
@@ -94,7 +96,7 @@ export class VideoStore {
     const type = file.slice(file.lastIndexOf('.') + 1);
     const path = join(this.dir, file);
     const info =
-      NAME.test(file) && Object.hasOwn(TYPES, type) ? await stat(path).catch(() => null) : null;
+      FILE.test(file) && Object.hasOwn(TYPES, type) ? await stat(path).catch(() => null) : null;
     if (!info?.isFile()) throw new HttpError(404, 'not_found', 'No such take.');
     res.writeHead(200, {
       'Content-Type': TYPES[type],

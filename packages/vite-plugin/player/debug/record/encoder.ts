@@ -112,7 +112,7 @@ export const cutTake = async (
   cut: Partial<Cut>,
   target: 'video' | 'preview',
   fps: number
-): Promise<{ blob: Blob; size: Size; cut: Cut; audio: boolean }> => {
+): Promise<{ blob: Blob; size: Size; fps: number; cut: Cut; audio: boolean }> => {
   const mb = await load();
   const { size, seconds } = await openTake(mb, take);
   const preview = target === 'preview';
@@ -124,6 +124,8 @@ export const cutTake = async (
   }
   const width = preview ? Math.min(PREVIEW.width, size.width) : size.width;
   const height = Math.round((size.height * width) / size.width / 2) * 2;
+
+  const cutFps = preview ? Math.min(fps, PREVIEW.fps) : fps;
 
   let audio = false;
   const convert = async (bitrate: number): Promise<Blob> => {
@@ -144,7 +146,7 @@ export const cutTake = async (
         fit: 'fill',
         quality: new mb.Quality({ bitrate }),
         forceTranscode: true,
-        ...(preview ? { frameRate: Math.min(fps, PREVIEW.fps) } : {}),
+        ...(preview ? { frameRate: cutFps } : {}),
       },
       audio: preview
         ? { discard: true }
@@ -156,10 +158,10 @@ export const cutTake = async (
     await conversion.execute();
     return mp4(sink.buffer);
   };
-  const wanted = preview ? previewBitrate(to - from) : videoBitrate({ width, height }, fps);
+  const wanted = preview ? previewBitrate(to - from) : videoBitrate({ width, height }, cutFps);
   let blob = await convert(wanted);
   if (preview && blob.size > PREVIEW.maxBytes) blob = await convert(Math.round(wanted * 0.6));
-  return { blob, size: { width, height }, cut: { from, to }, audio };
+  return { blob, size: { width, height }, fps: cutFps, cut: { from, to }, audio };
 };
 
 const SHEET_FRAMES = 8;

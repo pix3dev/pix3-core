@@ -52,8 +52,10 @@ export class PointerTrack {
   private readonly onEvent = (event: PointerEvent): void => {
     // Touches of the game only: the debug panel sits over it.
     if (event.type === 'pointerdown' && event.target !== this.canvas) return;
-    const known = this.fingers.get(event.pointerId);
     const arrow = this.kind === 'arrow';
+    // There is one cursor, whichever pointer moves it; a touch screen numbers every tap anew.
+    const id = arrow ? 0 : event.pointerId;
+    const known = this.fingers.get(id);
     if (event.type === 'pointermove' && !arrow && (!known || known.liftedAt !== null)) return;
     if (!known && event.type !== 'pointerdown' && event.target !== this.canvas) return;
     const rect = this.canvas.getBoundingClientRect();
@@ -67,7 +69,7 @@ export class PointerTrack {
       finger.pressed = false;
       finger.liftedAt = performance.now();
     }
-    this.fingers.set(event.pointerId, finger);
+    this.fingers.set(id, finger);
   };
 }
 

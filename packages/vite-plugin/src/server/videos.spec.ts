@@ -44,6 +44,10 @@ describe('Record mode takes (dev server)', () => {
     const got = await project.fetch(`${API}/file?file=a.mp4`);
     expect(got.headers.get('content-type')).toBe('video/mp4');
     expect(await got.text()).toBe('bytes');
+    const long = 'n'.repeat(64);
+    await save({ name: long });
+    const { body } = await save({ name: long });
+    expect((await project.fetch(`${API}/file?file=${String(body.file)}`)).status).toBe(200);
     for (const file of ['a.mp4.json', '../dev.json', '..%2Fdev.json', 'b.mp4', '']) {
       expect((await project.fetch(`${API}/file?file=${file}`)).status, file).toBe(404);
     }
