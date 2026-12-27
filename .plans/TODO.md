@@ -164,6 +164,11 @@ first:
   proof and no known failure. Judge every stamp the page reports by the file table, with
   `isEditorModule` asked after the re-import (a helper no longer imported keeps its old stamp), and
   reload the stale modules before asking again; then look at it in a real tab.
+- **The Windows CI run sometimes ends without a word** (seen in 4 of 40 runs since October: 9f81c95,
+  e482a60, ef008c9, cd4445b): code 1 in the middle of `npm test`, no failed test, no summary; ef008c9
+  passed on a rerun. The likely way (read): vitest leaves at once on an unhandled rejection of its own
+  process, and Windows drops what was written last. `vitest.config.ts` writes at once there now, so
+  the next one should name its cause: start from it.
 - **Record mode**: the contact sheet decodes in software, because a Windows laptop's hardware decoder
   gave a green frame; the cut (`export` with `from` / `to`, `preview`) still decodes in hardware. Step
   through a cut on such a machine first.
