@@ -131,6 +131,20 @@ describe('UIControl2D visibility gate', () => {
     expect(rig.button.invokeInteraction('click')).toBe(false);
   });
 
+  it.each([
+    ['clipping group', new Group2D({ id: 'window', width: 200, height: 100, clipChildren: true })],
+    ['list', new ScrollContainer2D({ id: 'window', width: 200, height: 100 })],
+  ])('a slider dragged by its interaction follows the point out of the %s', (_, window) => {
+    const slider = new Slider2D({ id: 'slider', width: 180, value: 50 });
+    slider.position.x = 40; // its last fifth is cut away
+    window.add(slider);
+    expect(slider.invokeInteraction('dragTo', { value: 100 })).toBe(true);
+    expect([slider.value, slider.isDragging]).toEqual([100, false]);
+    // There is its handle now: nothing to take hold of.
+    expect(slider.invokeInteraction('dragTo', { value: 0 })).toBe(false);
+    expect([slider.value, slider.isDragging]).toEqual([100, false]);
+  });
+
   it('a wall takes the press only where a clipping group shows it', () => {
     const root = new Group2D({ id: 'root', width: 200, height: 200 });
     const rig = createRig();

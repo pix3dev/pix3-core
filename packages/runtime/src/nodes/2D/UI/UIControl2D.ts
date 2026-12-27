@@ -810,7 +810,8 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     return (
       this.enabled &&
       this.isVisibleInTree() &&
-      !this.isCutAwayAt(point) &&
+      // A slider that is held follows the point out of the clip, as it does a finger.
+      ((this.isPressed && this.capturesPointer()) || !this.isCutAwayAt(point)) &&
       !this.isUnderScrollingList()
     );
   }

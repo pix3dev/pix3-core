@@ -762,7 +762,8 @@ optional themeable scrollbar. Use it for inventories, leaderboards, long setting
   grows the window to the content, and nothing is left to scroll), or on anchors, e.g. one content
   group pinned to the top. `scrollY` is added to that place every frame, so `position.y` of a row in
   a scrolled list says where the row shows; a row you put in, new or taken out before, is placed
-  as if the list were not scrolled.
+  as if the list were not scrolled. A dragged one dropped back with `list.attach(row)` stays where
+  it shows.
 - One child stays: a background stretched over the window's height (`verticalAlign: stretch`, no
   taller than the window). A header goes beside the list, not in it.
 - From a script, `list.scrollY = 240` jumps there (clamped to the content). To scroll as a finger

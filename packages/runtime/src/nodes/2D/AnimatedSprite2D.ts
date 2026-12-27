@@ -462,8 +462,12 @@ export class AnimatedSprite2D
     for (const frameIndex of result.framesAdvanced) {
       this.currentFrame = frameIndex; // setter clamps + refreshes presentation
       this.emitFrameEvents(frameIndex);
-      // A handler asked for another clip or animation: the rest of the tick was this one's.
-      if (this.activeClip !== clip || this.files.loading('animation')) return;
+      // A handler asked for another clip or animation: the rest of the tick was this one's, the
+      // end it came to included (one of the same clip name goes on from this frame).
+      if (this.activeClip !== clip || this.files.loading('animation')) {
+        if (result.finished) this.frameSequencePlayer.reset();
+        return;
+      }
     }
 
     if (result.finished) {

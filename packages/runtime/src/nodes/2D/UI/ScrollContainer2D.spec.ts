@@ -715,6 +715,37 @@ describe('ScrollContainer2D with rows placed by the layout', () => {
     expect(ys(rows)).toEqual(at);
   });
 
+  it('attach() keeps a node where it shows: a row dragged out and dropped back, or a new one', () => {
+    const screenRoot = new Group2D({ id: 'screen', width: 1000, height: 500 });
+    const overlay = new Group2D({ id: 'overlay', position: new Vector2(10, 20) });
+    const { list, rows } = flowList({ flow: { enabled: false } });
+    screenRoot.add(list, overlay);
+    rows.forEach((each, i) => (each.position.y = places[i]));
+    frame(screenRoot);
+    list.scrollY = 60;
+    frame(screenRoot);
+
+    const [first, second] = rows;
+    overlay.attach(second);
+    second.position.y += 7;
+    frame(screenRoot);
+    list.attach(second);
+    const card = new Group2D({ id: 'card', width: 200, height: 40, position: new Vector2(0, -50) });
+    overlay.add(card);
+    list.attach(card);
+    first.position.y += 5; // one of the list's own, moved and brought to the front
+    list.attach(first);
+    const at = [places[0] + 5, places[1] + 7, -30 - 60];
+    for (const scroll of [60, 60, 100, 0]) {
+      list.scrollY = scroll;
+      frame(screenRoot);
+      [first, second, card].forEach((each, i) =>
+        expect(each.position.y).toBeCloseTo(at[i] + scroll, 6)
+      );
+      expect(ys(rows.slice(2))).toEqual(places.slice(2).map(y => y + scroll));
+    }
+  });
+
   it('a row anchored right after it is put into a scrolled list stands among the others', () => {
     const list = new ScrollContainer2D({ id: 'list', width: 200, height: 100 });
     const top = { enabled: true, horizontalAlign: 'left', verticalAlign: 'top' } as const;

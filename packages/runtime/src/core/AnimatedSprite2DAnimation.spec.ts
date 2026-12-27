@@ -504,13 +504,17 @@ describe('AnimatedSprite2D in a running scene', () => {
   });
   const BOOM = oneShot('boom', 'boom');
   const HIT = oneShot('hit', 'hit', 5);
-  Object.assign(HIT.clips[0].frames[1], { events: [{ signal: 'struck', args: '' }] });
+  const LAST = oneShot('boom', 'last');
+  for (const { clips } of [HIT, LAST]) {
+    Object.assign(clips[0].frames[1], { events: [{ signal: 'struck', args: '' }] });
+  }
   const RESOURCES: Record<string, AnimationResource> = {
     'res://goblin.pix3anim': MULTI_CLIP_RESOURCE,
     'res://boom.pix3anim': BOOM,
     'res://puff.pix3anim': oneShot('boom', 'puff'),
     'res://long.pix3anim': oneShot('boom', 'long', 5),
     'res://hit.pix3anim': HIT,
+    'res://last.pix3anim': LAST,
     'res://hero.pix3anim': {
       ...BOOM,
       clips: ['spawn', 'idle'].flatMap(name => oneShot(name, `hero-${name}`).clips),
@@ -623,6 +627,35 @@ describe('AnimatedSprite2D in a running scene', () => {
       await picturesArrive();
       expect([shown(fx), fx.isPlaying]).toEqual(['boom-0.png', true]);
       expect(finished).not.toHaveBeenCalled();
+    }
+  );
+
+  // 0.31 s are the last frame and the end of the clip in one tick.
+  it.each([
+    [0.11, 'res://puff.pix3anim'],
+    [0.31, 'res://puff.pix3anim'],
+    [0.31, 'res://gone.pix3anim'],
+  ])(
+    'a last frame that asks for another animation (%d s, %s) does not stand still',
+    async (dt, next) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { root, picturesArrive } = runningScene();
+      const fx = new AnimatedSprite2D({
+        id: 'f',
+        animationResourcePath: 'res://last.pix3anim',
+        freeOnFinish: true,
+      });
+      root.adoptChild(fx);
+      await picturesArrive();
+      fx.connect('struck', {}, () => (fx.animationResourcePath = next));
+      fx.tick(dt);
+      await picturesArrive();
+      NodeBase.flushFreeQueue();
+      expect([fx.isPlaying, fx.isDisposed]).toEqual([true, false]);
+      fx.tick(0.11);
+      NodeBase.flushFreeQueue();
+      expect([fx.isPlaying, fx.isDisposed]).toEqual([false, true]);
+      warn.mockRestore();
     }
   );
 
