@@ -157,6 +157,13 @@ first:
   resolve from the project's root, Vite meets it late and bundles again in the middle of the load.
   Probably the same with pnpm, which hoists nothing. Name it through its owner, as
   `@pix3/vite-plugin > mediabunny` is (`editorOptimizeDeps`).
+- **`pix3_sync` after the watcher** (shown): the stamps of the page's modules are held against the
+  disk only for files the sync itself finds changed. About 0.3 s after a write the watcher has taken
+  it in, `changed` is empty, and a page that acknowledges the revision passes whatever it runs. One
+  that imports for real ran the new code after every wait tried (0 to 1.2 s), so this is a missing
+  proof and no known failure. Judge every stamp the page reports by the file table, with
+  `isEditorModule` asked after the re-import (a helper no longer imported keeps its old stamp), and
+  reload the stale modules before asking again; then look at it in a real tab.
 - **Record mode**: the contact sheet decodes in software, because a Windows laptop's hardware decoder
   gave a green frame; the cut (`export` with `from` / `to`, `preview`) still decodes in hardware. Step
   through a cut on such a machine first.

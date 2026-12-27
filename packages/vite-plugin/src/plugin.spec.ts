@@ -674,6 +674,10 @@ describe('sync barrier', () => {
       'scripts/Foo.ts': "import { helper } from '../lib/helper.ts';\nexport const foo = helper;\n",
       'lib/helper.ts': 'export const helper = 1;\n',
     });
+    // Only the sync looks at the disk here. A late watch event (macOS) lets the watcher's batch take
+    // the second write in first, and then the sync asks the tab for the revision alone.
+    await p.server.watcher.close();
+    await p.fetch('/'); // a batch that was waiting is done
     // Load the roots and the chain into the client graph, as the editor page would.
     await p.fetch('/@id/__x00__virtual:pix3/editor-scripts');
     await p.fetch('/scripts/Foo.ts');
