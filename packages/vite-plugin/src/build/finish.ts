@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 
 import type { BuildState } from './plan.ts';
 import { fileDigest, writeBuildRecord } from './record.ts';
@@ -10,7 +10,7 @@ import {
   writeBuildReport,
   type BuildReport,
 } from './report.ts';
-import { zipDirectory } from './zip.ts';
+import { filesUnder, zipDirectory } from './zip.ts';
 
 const kib = (bytes: number): string => (bytes / 1024).toFixed(1);
 
@@ -58,19 +58,36 @@ const librariesOf = (build: BuildState): BuildReport['libraries'] => {
   };
 };
 
+export interface FinishBuildOptions {
+  readonly root: string;
+  readonly outDir: string;
+  /** The folder Vite copied into `outDir` as it is (`public/`), or `''`. */
+  readonly publicDir: string;
+  /** Whether Vite emptied `outDir` before the build. */
+  readonly emptied: boolean;
+  readonly log: (line: string) => void;
+  readonly warn: (line: string) => void;
+}
+
+/**
+ * The files an html build leaves beside its page and report, relative to `outDir`: those of
+ * `public/` and any a plugin wrote; not a source map, nor a dot file (`.git` outlives the
+ * emptying). In a folder Vite did not empty, an earlier build's zip and chunks look like this
+ * one's, so there it is what came from `public/`.
+ */
+const filesBeside = (own: readonly string[], options: FinishBuildOptions): string[] => {
+  const folder = options.emptied ? options.outDir : options.publicDir;
+  if (!folder || !existsSync(folder)) return [];
+  return filesUnder(folder).filter(
+    path => !own.includes(path) && !/(?:^|\/)\.|\.js\.map$/.test(path)
+  );
+};
+
 /**
  * The last build hook: the artifact is final, so the zip is written here, then
  * `dist/<name>.report.json` and `.pix3/build.json`.
  */
-export const finishBuild = (
-  build: BuildState,
-  options: {
-    readonly root: string;
-    readonly outDir: string;
-    readonly log: (line: string) => void;
-    readonly warn: (line: string) => void;
-  }
-): void => {
+export const finishBuild = (build: BuildState, options: FinishBuildOptions): void => {
   const { root, outDir, log, warn } = options;
   const htmlPath = join(outDir, 'index.html');
   let artifact = htmlPath;
@@ -97,6 +114,8 @@ export const finishBuild = (
     );
   const strip = stripOutcome(build, stripped);
   const reportPath = buildReportPath(artifact, outDir);
+  const beside =
+    build.format === 'html' ? filesBeside([basename(artifact), basename(reportPath)], options) : [];
   const { compressed, assets, scan } = build;
   writeBuildReport(reportPath, {
     format: build.format,
@@ -137,6 +156,7 @@ export const finishBuild = (
   writeBuildRecord(root, {
     format: build.format,
     path: artifact,
+    ...(beside.length > 0 ? { beside } : {}),
     ...digest,
     at,
     entryScene: scan.entryScenePath,
@@ -152,6 +172,13 @@ export const finishBuild = (
         : '') +
       `); report ${relative(root, reportPath)}`
   );
+  if (beside.length > 0) {
+    const names = new Set(beside.map(path => path.replace(/\/.*/, '/')));
+    log(
+      `${relative(root, artifact)} is not alone, beside it: ${[...names].join(', ')}. ` +
+        `Upload the whole folder, or set pix3({ build: 'zip' })`
+    );
+  }
   // Repeated last, where the size line is read: a referenced file the build could not find is a
   // hole in the game (white quads, silence), and mid-log it scrolled past every agent.
   const missing = scan.warnings.filter(line => line.startsWith('Referenced resource not found'));

@@ -145,6 +145,245 @@ describe('scanProject (plan §B.6 item 1)', () => {
     expect(scan.warnings).toEqual([]);
   });
 
+  it('ships the directory a path built by a script starts in, however the script spells it', async () => {
+    const root = project({
+      'scenes/main.pix3scene':
+        'root:\n  - id: a\n    config:\n      folder: res://yaml/ # the cards\n' +
+        '      sets: [{ dir: res://flow/one/, count: 2 }, { dir: res://flow/two/tile- }]\n' +
+        '      tight: [{dir: res://flow/three/}, {picture: {url: res://sprites/used.png}}]\n',
+      'scripts/Pictures.ts': [
+        "/* The cards. */ const DIR = 'res://constant/';",
+        "const icon = (name: string) => 'res://plus/' + name + '.svg';",
+        "const cell = (kind: number) => 'res://head/cells/cell-' + kind + '.png';",
+        "const size = (big: boolean) => (big ? 'res://big/' : 'res://small/');",
+        'const template = (name: string) => `res://template/` + name;',
+        'const inside = (name: string) => `url(res://inside/${name}.png)`;',
+        "const dotted = (name: string) => 'res://v1.2/' + name;",
+        // The disk tells a directory from the head of a name, and a file from both.
+        "const directory = 'res://sprites/npc';",
+        "const file = 'res://data/blob';",
+        // More after the quote: neither the folder of that name nor the dot ends the path.
+        "const tile = (kind: number) => 'res://tiles/hex' + kind + '.png';",
+        "const sheet = 'res://sheets/v2.1' +\n  '.png';",
+        "const inFolder = (name: string) => 'res://folder/in' + '/' + name;",
+        "label.text = 'Card # 1 // 2'; card.texturePath = 'res://cards/c-' + 1;",
+        // Texts beside the pictures are notes, but for those the path itself asks for.
+        'const level = (n: number) => `res://levels/level-${n}.txt`;',
+        "const page = (id: string) =>\n  'res://story/' +\n  id +\n  '.md';",
+        "const mission = (n: number) => `res://missions/${String(n).padStart(2, '0')}.txt`;",
+        "const intro = (n: number) => 'res://intro/' + pad(String(n), 2) + '.txt';",
+        "const rule = (n: number) => 'res://rules/pages' + '/' + n + '.txt';",
+        // The full name of a file: what follows makes no other name of it.
+        "const fresh = 'res://fresh/a.png' + '?v=1';",
+      ].join('\n'),
+      'data/sets.json': '{"dir":"res://json/"}',
+      // One line, longer than the scan looks back.
+      'data/worlds.json': JSON.stringify([{ note: 'World # 1 '.repeat(60), dir: 'res://world/' }]),
+      'yaml/1.png': '1',
+      'flow/one/1.png': '1',
+      'flow/two/tile-1.png': '1',
+      'flow/three/1.png': '1',
+      'sprites/used.png': '1',
+      'constant/1.png': '1',
+      'plus/1.svg': '1',
+      'head/cells/cell-1.png': '1',
+      'head/cells/cell-': 'the start of a name all the same',
+      'head/other.png': 'not in the directory the path starts in',
+      'big/1.png': '1',
+      'small/1.png': '1',
+      'template/1.png': '1',
+      'inside/1.png': '1',
+      'v1.2/1.png': '1',
+      'sprites/npc/1.png': '1',
+      'sprites/unused.png': 'x',
+      'data/blob': 'b',
+      'json/1.png': '1',
+      'json/SOURCES.md': 'hand-made',
+      'json/.DS_Store': 'x',
+      'tiles/hex/plain.png': '1',
+      'tiles/hex1.png': '1',
+      'sheets/v2.1.png': '1',
+      'folder/in/1.png': '1',
+      'folder/out.png': 'not in the directory the path goes on in',
+      'cards/c-1.png': '1',
+      'world/1.png': '1',
+      'missions/01.txt': '#..#',
+      'intro/01.txt': 'Once',
+      'levels/level-1.txt': '#..#',
+      'levels/level-1.png': '1',
+      'levels/SOURCES.txt': 'hand-made',
+      'story/one.md': 'Once',
+      'rules/pages/1.txt': 'Once',
+      'rules/draft.png': 'not in the directory the path goes on in',
+      'fresh/a.png': '1',
+      'fresh/b.png': 'nobody names it',
+    });
+    const scan = await scanProject({ root, resRoot: '.', manifest: manifest() });
+    expect(scan.assetPaths).toEqual([
+      'big/1.png',
+      'cards/c-1.png',
+      'constant/1.png',
+      'data/blob',
+      'flow/one/1.png',
+      'flow/three/1.png',
+      'flow/two/tile-1.png',
+      'folder/in/1.png',
+      'fresh/a.png',
+      'head/cells/cell-',
+      'head/cells/cell-1.png',
+      'inside/1.png',
+      'intro/01.txt',
+      'json/1.png',
+      'levels/level-1.png',
+      'levels/level-1.txt',
+      'missions/01.txt',
+      'plus/1.svg',
+      'rules/pages/1.txt',
+      'scenes/main.pix3scene',
+      'sheets/v2.1.png',
+      'small/1.png',
+      'sprites/npc/1.png',
+      'sprites/used.png',
+      'story/one.md',
+      'template/1.png',
+      'tiles/hex/plain.png',
+      'tiles/hex1.png',
+      'v1.2/1.png',
+      'world/1.png',
+      'yaml/1.png',
+    ]);
+    expect(scan.warnings).toEqual([]);
+  });
+
+  it('reports a built path that starts in no directory, and never ships the root for one', async () => {
+    const root = project({
+      'scenes/main.pix3scene': 'root:\n  - id: a\n    config:\n      folder: res://nowhere\n',
+      'scripts/Lost.ts': [
+        "const slash = (name: string) => 'res://lost/' + name;",
+        'const interpolated = (at: number) => `res://gone/${names[at]}.png`;',
+        // Its directory holds a note only.
+        "const planned = (name: string) => 'res://planned/' + name;",
+        // This one holds texts, and stands in a directory that has pictures.
+        "const LEVELS = 'res://data/levels';",
+        // One level up is another directory, not the one the script names.
+        "const nested = (name: string) => 'res://sprites/none/' + name;",
+        "const inRoot = (kind: number) => 'res://cell-' + kind + '.png';",
+        'const inRootToo = (kind: number) => `res://tile-${kind}.png`;',
+      ].join('\n'),
+      'sprites/a.png': 'a',
+      'planned/SOURCES.md': 'to be drawn',
+      'data/levels/1.txt': '#..#',
+      'data/big.png': 'nobody names it',
+      'cell-1.png': '1',
+      'tile-1.png': '1',
+    });
+    const scan = await scanProject({ root, resRoot: '.', manifest: manifest() });
+    expect(scan.assetPaths).toEqual(['scenes/main.pix3scene']);
+    expect(scan.warnings).toEqual(
+      [
+        'cell-',
+        'data/levels (.md and .txt notes only, which do not ship)',
+        'gone/',
+        'lost/',
+        'nowhere',
+        'planned/ (.md and .txt notes only, which do not ship)',
+        'sprites/none/',
+        'tile-',
+      ].map(path => `Referenced resource not found: res://${path}`)
+    );
+  });
+
+  it('takes a comment, a placeholder and a prefix test for no reference', async () => {
+    const root = project({
+      'level-1.pix3scene': [
+        'root: []',
+        '# folder: res://sprites/',
+        '# old: res://old/',
+        'about: |',
+        '  The pictures were in res://old/',
+        'note: res://old/ went away',
+      ].join('\n'),
+      'scripts/Prose.ts': [
+        "// 'res://sprites/' + name, once 'res://old/' + name (see res://old/cell-).",
+        '/** Pictures of `res://sprites/`, or `res://old/`. */',
+        '/*',
+        " * const DIR = 'res://sprites/';",
+        " * const OLD = 'res://old/';",
+        ' */',
+        "const hints = ['res://…', 'res://...', 'res://path/to/pictures', 'res://<name>'];",
+        "const inside = ['res://sprites/…', 'res://sprites/...', 'res://sprites/<name>', 'res://sprites/*'];",
+        "const isOwn = (path: string) => path.startsWith('res://') && !path.startsWith('res://old/');",
+        "const own = (path: string) => path.replace('res://old/', '');",
+        "const named = (path: string) => path.replaceAll('res://sprites/', '').split('res://old/');",
+        "const at = (path: string) => path.indexOf('res://old/') + 'res://sprites/'.length;",
+        "const isDir = (path: string) => path === 'res://sprites/' || path !== 'res://old/';",
+        "const same = (path: string) => 'res://sprites/' === path || path?.startsWith?.('res://old/');",
+        "const cut = (path: string) => path.endsWith('res://old/') || path.lastIndexOf('res://sprites/');",
+        "switch (dir) { case 'res://sprites/': case 'res://old/': break; }",
+        "const url = (path: string) => ['res://' + path, `res://${path}`];",
+        String.raw`console.warn('res://old/ is empty', "{\"dir\":\"res://old/\"}");`,
+        "throw new Error('Put the pictures into res://sprites/ or res://old/');",
+        // Every scene ships, so this one in the root is no hole.
+        "const level = (n: number) => 'res://level-' + n + '.pix3scene';",
+      ].join('\n'),
+      // Russian as Python writes it: an open string of escapes, each of them read once. Read in
+      // every way there is, they take minutes.
+      'data/about.json': `{"about":"${String.raw`\u0430`.repeat(28)} res://sprites/ res://old/"}`,
+      // Nor is a long run of braces read again from each of them.
+      'data/braces.json': `{"about":"res://old/${'}'.repeat(200_000)}x"}`,
+      'sprites/a.png': 'a',
+    });
+    const scan = await scanProject({ root, resRoot: '.', manifest: manifest() });
+    expect(scan.assetPaths).toEqual(['level-1.pix3scene']);
+    expect(scan.warnings).toEqual([]);
+  });
+
+  it("reads no page in Vite's public folder, and still its data and its files", async () => {
+    const root = project({
+      'scenes/main.pix3scene': 'root: []\n',
+      'public/privacy.html':
+        '<p>No network, no storage.</p><img src="res://sprites/gone.png">' +
+        '<script type="module">import \'postprocessing\';</script>',
+      'public/privacy.css': '.network { color: red }',
+      // What a script fetches: the names of nodes and pictures in it are the game's.
+      'public/levels.json': '{"kind":"Slider2D","texture":"res://sprites/a.png"}',
+      'public/logo.png': 'l',
+      'sprites/a.png': 'a',
+      'scripts/Hud.ts': "export const LOGO = 'res://public/logo.png';\n",
+    });
+    const publicDir = join(root, 'public');
+    let scan = await scanProject({ root, resRoot: '.', publicDir, manifest: manifest() });
+    expect(scan.usesNetwork).toBe(false);
+    expect(scan.mentionedNames.has('storage')).toBe(false);
+    expect(scan.usesPostProcessing).toBe(false);
+    expect(scan.mentionedNames.has('Slider2D')).toBe(true);
+    expect(scan.textSourceCount).toBe(3);
+    expect(scan.assetPaths).toEqual(['public/logo.png', 'scenes/main.pix3scene', 'sprites/a.png']);
+    expect(scan.warnings).toEqual([]);
+
+    // `publicDir: false` (resolved to ''): a folder of that name is the project's like any other.
+    scan = await scanProject({ root, resRoot: '.', publicDir: '', manifest: manifest() });
+    expect(scan.usesNetwork).toBe(true);
+    expect(scan.textSourceCount).toBe(5);
+
+    // `res://` itself in there.
+    const assets = project({
+      'public/privacy.html': '<p>No network, no storage.</p>',
+      'public/assets/scenes/main.pix3scene': 'root: []\n',
+      'public/assets/levels.json': '{"kind":"Slider2D","texture":"res://a.png"}',
+      'public/assets/a.png': 'a',
+    });
+    scan = await scanProject({
+      root: assets,
+      resRoot: 'public/assets',
+      publicDir: join(assets, 'public'),
+      manifest: manifest(),
+    });
+    expect(scan.usesNetwork).toBe(false);
+    expect(scan.mentionedNames.has('Slider2D')).toBe(true);
+    expect(scan.assetPaths).toEqual(['a.png', 'scenes/main.pix3scene']);
+  });
+
   it('honours resRoot: scenes live under it, paths are res://-relative', async () => {
     const root = project({
       'src/assets/scenes/main.pix3scene':

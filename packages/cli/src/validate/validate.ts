@@ -1,5 +1,13 @@
 import { registerBuiltInScripts, ScriptRegistry } from '@pix3/runtime';
 
+import {
+  isArtNote,
+  namedResources,
+  namesFile,
+  NOT_A_SOURCE,
+  resMentions,
+  resTree,
+} from '../../../vite-plugin/src/build/res-paths.ts';
 import { compareDiagnostics, diagnostic, type Diagnostic } from './diagnostics.ts';
 import {
   checkSceneLevel1,
@@ -98,43 +106,39 @@ const REFERENCING_EXTENSIONS = [
 
 const ASSET_DIRECTORIES = ['sprites/', 'audio/'];
 
-/** A `res://` path as the build reads one (`vite-plugin` scan): up to a quote, space, `,` or `;`. */
-const SCRIPT_RESOURCE_PATTERN = /res:\/\/([^\s"'`\]),;]+)/g;
-
 /**
- * `res://` literals in project scripts that name no file. The build ships what a script names by
- * a literal path and nothing else, so a typo — or a list written as one string the scan cannot
- * split — leaves the asset out of `dist` while check and smoke stay green (a board of white
- * squares in the built game). An interpolated path (`res://sprites/${name}.svg`) is not checked:
- * the build ships its directory.
+ * `res://` literals in project scripts that name no file. The build ships the files a script
+ * names, so a typo — or a list written as one string the scan cannot split — leaves the asset out
+ * of `dist` while check and smoke stay green (a board of white squares in the built game). A path
+ * the script goes on building (`res://sprites/${name}.svg`, `'res://sprites/' + name`) is not
+ * checked: the build ships its directory.
  */
 const scriptMissingResources = (project: ProjectFiles): Diagnostic[] => {
   const out: Diagnostic[] = [];
+  const { directories } = resTree(project.files);
   for (const file of project.files) {
-    if (!/^(scripts|src)\/.*\.[cm]?[jt]s$/.test(file) || /\.(spec|test)\.|\.d\.ts$/.test(file))
-      continue;
+    if (!/^(scripts|src)\/.*\.[cm]?[jt]s$/.test(file) || NOT_A_SOURCE.test(file)) continue;
     let text: string;
     try {
       text = project.readText(file);
     } catch {
       continue;
     }
-    for (const match of text.matchAll(SCRIPT_RESOURCE_PATTERN)) {
-      const raw = match[1];
-      if (raw.includes('${') || !/\.[A-Za-z0-9]+$/.test(raw)) continue;
-      const target = toProjectPath(`res://${raw}`);
-      if (!target || project.has(target)) continue;
-      const line = text.slice(0, match.index).split('\n').length;
+    for (const mention of resMentions(text)) {
+      const { path, start } = mention;
+      const target = namesFile(mention) ? toProjectPath(`res://${path}`) : null;
+      if (!target || project.has(target) || directories.has(target)) continue;
+      const line = text.slice(0, start).split('\n').length;
       const caseMatch = project.files.find(f => f.toLowerCase() === target.toLowerCase());
       out.push(
         diagnostic({
           code: 'W_SCRIPT_MISSING_RESOURCE',
           file,
           line,
-          message: `res://${raw} does not exist — the build will not ship it.`,
+          message: `res://${path} does not exist — the build will not ship it.`,
           fix: caseMatch
             ? `the file is res://${caseMatch} (case differs)`
-            : 'fix the path; write each path as its own string literal (the build finds assets by literal res:// paths)',
+            : 'fix the path; write each path as its own string (the build ships the files the scripts name)',
         })
       );
     }
@@ -155,24 +159,24 @@ const unusedAssets = (
         return { file, text: '' };
       }
     });
-  // `res://sprites/gem-${kind}.svg` in a script: the build ships the whole static directory
-  // (`sprites/`, the vite-plugin's `staticDirectoryPrefix`), so its files are used, not unused.
-  const interpolatedDirs = new Set<string>();
-  for (const { text } of texts) {
-    for (const match of text.matchAll(/res:\/\/([^'"`\s]*?)\$\{/g)) {
-      const lastSlash = match[1].lastIndexOf('/');
-      if (lastSlash > 0) interpolatedDirs.add(match[1].slice(0, lastSlash + 1));
+  // `res://sprites/gem-${kind}.svg`, `'res://sprites/gem-' + kind`, `'res://sprites'` in a script:
+  // the build ships the whole directory, so its files are used.
+  const tree = resTree(project.files);
+  const usedDirs = new Set<string>();
+  for (const { file, text } of texts) {
+    if (NOT_A_SOURCE.test(file)) continue;
+    for (const path of namedResources(text, tree).paths) {
+      if (tree.directories.has(path)) usedDirs.add(`${path}/`);
     }
   }
   const out: Diagnostic[] = [];
   for (const asset of project.files) {
     if (!ASSET_DIRECTORIES.some(dir => asset.startsWith(dir))) continue;
-    if ([...interpolatedDirs].some(dir => asset.startsWith(dir))) continue;
+    if ([...usedDirs].some(dir => asset.startsWith(dir))) continue;
     const base = asset.slice(asset.lastIndexOf('/') + 1);
     if (base.startsWith('.') || REFERENCING_EXTENSIONS.some(ext => asset.endsWith(ext))) continue;
-    // Source and licence notes beside the art (AGENTS.md: "note the source and licence beside
-    // it") are documentation, not unused assets; the build does not ship them either.
-    if (/\.(md|txt)$/i.test(base) || /^(LICEN[CS]E|NOTICE|COPYING)/i.test(base)) continue;
+    // Documentation, not an unused asset; the build does not ship it either.
+    if (isArtNote(asset)) continue;
     if (sceneReferences.has(asset)) continue;
     const dir = asset.slice(0, asset.lastIndexOf('/') + 1);
     const referenced = texts.some(

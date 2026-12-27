@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 import { unzipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
-import { build as viteBuild, type InlineConfig } from 'vite';
+import { build as viteBuild, createLogger, type InlineConfig, type Plugin } from 'vite';
 
 import { pix3, type Pix3Options } from '../index.ts';
 import {
@@ -344,6 +344,94 @@ describe('build: html (single file)', () => {
     },
     BUILD_TIMEOUT_MS
   );
+
+  it(
+    'ships a second page as it is: from public/, or emitted by a plugin of the project (Lakes)',
+    async () => {
+      const rules =
+        '<!doctype html><html><head><script>document.title = "Rules"</script></head><body>No network needed.</body></html>';
+      const root = project({ ...FIXTURE_FILES, 'public/credits.html': rules });
+      const emitsRules: Plugin = {
+        name: 'rules',
+        generateBundle() {
+          // Bytes, as `readFileSync()` gives them: the inliner takes text only.
+          this.emitFile({ type: 'asset', fileName: 'rules.html', source: Buffer.from(rules) });
+        },
+      };
+      const dist = await runBuild(root, {}, { plugins: [pix3({ compress: true }), emitsRules] });
+      expect(readFileSync(join(dist, 'rules.html'), 'utf8')).toBe(rules);
+      expect(readFileSync(join(dist, 'credits.html'), 'utf8')).toBe(rules);
+      expect(html(dist)).toContain("new DecompressionStream('gzip')");
+      // Its words are not the game's: no multiplayer for the page's "network".
+      expect(report(root).libraries.network).toBe('no-op');
+    },
+    BUILD_TIMEOUT_MS
+  );
+
+  it(
+    'names the files beside the page in the log and the record',
+    async () => {
+      const page = '<!doctype html><title>Privacy</title>No network, no analytics.';
+      const root = project({
+        ...FIXTURE_FILES,
+        'public/privacy.html': page,
+        'public/pictures/board.png': DOT_PNG,
+        // A pages branch checked out in `dist/`: Vite empties the folder around it.
+        'dist/.git/HEAD': 'ref: refs/heads/pages',
+      });
+      const lines: string[] = [];
+      const customLogger = { ...createLogger('silent'), info: (line: string) => lines.push(line) };
+      const copiesRules: Plugin = {
+        name: 'rules',
+        writeBundle({ dir }) {
+          writeFileSync(join(dir as string, 'rules.html'), page);
+        },
+      };
+      await runBuild(
+        root,
+        {},
+        { plugins: [pix3(), copiesRules], customLogger, build: { sourcemap: true } }
+      );
+      expect(readBuildRecord(root)?.beside).toEqual([
+        'pictures/board.png',
+        'privacy.html',
+        'rules.html',
+      ]);
+      expect(lines.join('\n')).toContain(
+        "index.html is not alone, beside it: pictures/, privacy.html, rules.html. Upload the whole folder, or set pix3({ build: 'zip' })"
+      );
+
+      // The zip holds them all; what it leaves in a folder Vite does not empty is not the page's.
+      await runBuild(root, { build: 'zip' });
+      expect(readBuildRecord(root)?.beside).toBeUndefined();
+      const kept = { build: { emptyOutDir: false } };
+      await runBuild(root, {}, kept);
+      expect(readBuildRecord(root)?.beside).toEqual(['pictures/board.png', 'privacy.html']);
+
+      // Without a public folder `public/` is a folder of the project like any other.
+      await runBuild(root, {}, { ...kept, publicDir: false });
+      expect(readBuildRecord(root)?.beside).toBeUndefined();
+      expect(report(root).libraries.network).toMatch(/^bundled/);
+    },
+    BUILD_TIMEOUT_MS
+  );
+
+  it(
+    'refuses a second input with the way out, and takes one input under any spelling',
+    async () => {
+      const root = project({ ...FIXTURE_FILES, 'rules.html': '<!doctype html>Rules' });
+      const buildOf = (input: string | string[] | Record<string, string>): Promise<string> =>
+        runBuild(root, {}, { build: { rollupOptions: { input } } });
+      await expect(buildOf({ main: 'index.html', rules: 'rules.html' })).rejects.toThrow(
+        /2 inputs \(index\.html, rules\.html\): put the other page into public\/.* pix3\(\{ build: 'zip' \}\)/
+      );
+      for (const input of ['index.html', ['index.html'], { main: 'index.html' }]) {
+        const files = readdirSync(await buildOf(input)).sort();
+        expect(files).toEqual(['index.html', 'index.report.json']);
+      }
+    },
+    BUILD_TIMEOUT_MS
+  );
 });
 
 describe('build: a dependency that imports @pix3/runtime (N11, plan §B.6 item 2)', () => {
@@ -568,7 +656,7 @@ describe('build: zip', () => {
   it(
     'archives the plain build with the assets beside index.html, nothing inlined',
     async () => {
-      const root = project();
+      const root = project({ ...FIXTURE_FILES, 'public/rules.html': '<!doctype html>Rules' });
       const dist = await runBuild(root, { build: 'zip' });
       const record = readBuildRecord(root);
       expect(record?.format).toBe('zip');
@@ -577,6 +665,7 @@ describe('build: zip', () => {
       const entries = unzipSync(new Uint8Array(readFileSync(record?.path as string)));
       const names = Object.keys(entries).sort();
       expect(names).toContain('index.html');
+      expect(names).toContain('rules.html');
       expect(names).toContain('scenes/main.pix3scene');
       expect(names).toContain('sprites/dot.png');
       expect(names.some(name => name.endsWith('.js'))).toBe(true);

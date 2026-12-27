@@ -52,7 +52,7 @@ import { buildStrippedModuleSource } from './build/strippable-runtime-modules.ts
 import { findPackageDir, installedVersion, pluginVersion } from './dev-info.ts';
 import { startEditorServer, type EditorServer } from './dev-server.ts';
 import { EDITOR_HOST_ID, editorHostSource, SPINE_LOADER_ID } from './editor-page.ts';
-import { fileOf } from './module-paths.ts';
+import { fileOf, isUnder } from './module-paths.ts';
 import { scriptHotUpdate } from './sync/hot-update.ts';
 import {
   BOT_POLICIES_ID,
@@ -234,6 +234,7 @@ export function pix3(options: Pix3Options = {}): Plugin[] {
         root: root(),
         format: settings.build,
         resRoot: settings.resRoot,
+        publicDir: config.publicDir,
         entryScene: settings.entryScene,
         strip: settings.strip,
         compress: settings.compress,
@@ -255,7 +256,16 @@ export function pix3(options: Pix3Options = {}): Plugin[] {
     async closeBundle() {
       await editor?.files.close();
       editor = null;
-      if (build && isBuild()) finishBuild(build, { root: root(), outDir: outDir(), log, warn });
+      if (!build || !config || !isBuild()) return;
+      finishBuild(build, {
+        root: root(),
+        outDir: outDir(),
+        publicDir: config.build.copyPublicDir ? config.publicDir : '',
+        // Vite's own rule: a folder outside the project is emptied only when the config says so.
+        emptied: config.build.emptyOutDir ?? isUnder(outDir(), root()),
+        log,
+        warn,
+      });
     },
 
     async configureServer(devServer) {

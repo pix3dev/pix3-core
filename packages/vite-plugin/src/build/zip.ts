@@ -1,7 +1,15 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join } from 'node:path';
 
 import { zipSync } from 'fflate';
+
+/** Every file under `dir`, relative to it and `/`-separated. */
+export const filesUnder = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    if (entry.isFile()) return [entry.name];
+    if (!entry.isDirectory()) return [];
+    return filesUnder(join(dir, entry.name)).map(path => `${entry.name}/${path}`);
+  });
 
 /**
  * `build: 'zip'` (plan §B.6): nothing is inlined — the build's `index.html`, chunks and the
@@ -10,18 +18,9 @@ import { zipSync } from 'fflate';
  */
 export const zipDirectory = (outDir: string, zipName: string): string => {
   const files: Record<string, Uint8Array> = {};
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const absolute = join(dir, entry.name);
-      if (entry.isDirectory()) walk(absolute);
-      else if (entry.isFile()) {
-        const rel = relative(outDir, absolute).split(sep).join('/');
-        if (rel === zipName) continue;
-        files[rel] = new Uint8Array(readFileSync(absolute));
-      }
-    }
-  };
-  walk(outDir);
+  for (const path of filesUnder(outDir)) {
+    if (path !== zipName) files[path] = new Uint8Array(readFileSync(join(outDir, path)));
+  }
   const zipPath = join(outDir, zipName);
   writeFileSync(zipPath, zipSync(files, { level: 6 }));
   return zipPath;

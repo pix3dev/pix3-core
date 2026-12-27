@@ -68,6 +68,8 @@ export interface PlanBuildOptions {
   readonly root: string;
   readonly format: 'html' | 'zip';
   readonly resRoot: string;
+  /** `config.publicDir`: what Vite copies as it is, never the game's code; `''` for none. */
+  readonly publicDir: string;
   readonly entryScene: string | null;
   readonly strip: StripOption | undefined;
   readonly compress: boolean;
@@ -120,6 +122,7 @@ export const planBuild = async (options: PlanBuildOptions): Promise<BuildState> 
   const scan = await scanProject({
     root,
     resRoot: options.resRoot,
+    publicDir: options.publicDir,
     manifest,
     entryScene: options.entryScene,
     dependencies: dependencyScan,

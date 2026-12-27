@@ -3,19 +3,22 @@ import { join } from 'node:path';
 
 import { isNonShippableDirectoryName } from '../files/scan.ts';
 import { RESERVED_ROOT_DIR } from '../files/paths.ts';
+import { isUnder } from '../module-paths.ts';
 import type { LocalizationSettings, ProjectManifestInfo } from './project-manifest.ts';
 import { normalizeResRoot, resToAbsolute, stripRes, wireToRes } from './project-manifest.ts';
+import { isArtNote, namedResources, NOT_A_SOURCE, resTree } from './res-paths.ts';
 
 /**
  * The build's scan of the project (plan §B.6 item 1): every text source outside `node_modules`,
- * `dist`, `.pix3`, … is read once, and from that one pass come
+ * `dist`, `.pix3`, … (not a page in Vite's `public/`) is read once, and from that one pass come
  *
  * - `mentionedNames` — every identifier-like token (plus `core:Follow`-shaped ids), the superset
  *   the strip asks "does anything mention this module?" (a false positive costs kilobytes, a
  *   false negative would ship a broken game — `.plans/done/playable-export-size.md` §2 Р4);
  * - the asset set: every scene and prefab, everything they and the scripts name by `res://`,
- *   directories those references expand to, Spine atlas pages, the declared locale tables and
- *   their sprites, the project's fonts (no pre-packed atlas: nothing in 2.x writes one);
+ *   directories those references expand to (a path the script goes on building: the one it starts
+ *   in), Spine atlas pages, the declared locale tables and their sprites, the project's fonts (no
+ *   pre-packed atlas: nothing in 2.x writes one);
  * - whether Spine, `postprocessing` or the multiplayer stack are used at all.
  *
  * Node port of 1.x `ProjectBuildService.collectAssetPaths` / `scanMentionedNames`, widened to
@@ -28,6 +31,8 @@ export interface ScanOptions {
   readonly root: string;
   /** Where `res://` points, relative to the root (`'.'` by default). */
   readonly resRoot: string;
+  /** Vite's resolved `publicDir`: absolute, or empty when the project has none. */
+  readonly publicDir?: string;
   readonly manifest: ProjectManifestInfo;
   /** `pix3({ entryScene })`: a `res://`-relative scene path. */
   readonly entryScene?: string | null;
@@ -105,11 +110,10 @@ const CODE_EXTENSIONS: ReadonlySet<string> = new Set([
   'svelte',
   'astro',
 ]);
-/** Tests and declarations: their mentions would only keep modules the game never runs. */
-const NOT_A_SOURCE = /\.(?:spec|test)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$|^package-lock\.json$/;
+/** In Vite's public folder, a page beside the game: its plain "network" would keep that module. */
+const PAGE = /\.(?:html|css)$/i;
 const SCENE_LIKE = /\.(pix3scene|prefab)$/i;
 const SCANNABLE_RESOURCE = /\.(pix3scene|prefab|pix3anim)$/i;
-const RESOURCE_PATH_PATTERN = /res:\/\/([^\s"'`\]),;]+)/g;
 const MENTIONED_NAME_PATTERN = /[A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z_][A-Za-z0-9_]*)*/g;
 const IMPORT_SPECIFIER_PATTERN =
   /\b(?:from|import)\s*\(?\s*['"`]([^'"`\s]+)['"`]|\brequire\s*\(\s*['"`]([^'"`\s]+)['"`]/g;
@@ -154,8 +158,6 @@ export const isPrefabPath = (path: string): boolean =>
 /** A scene the player can boot into or `changeScene` to: a `.pix3scene` that is not a prefab. */
 export const isPlayableScenePath = (path: string): boolean =>
   path.toLowerCase().endsWith('.pix3scene') && !isPrefabPath(path);
-
-const hasFileExtension = (path: string): boolean => /\.[a-zA-Z0-9]+$/.test(path);
 
 const extensionOf = (name: string): string => {
   const dot = name.lastIndexOf('.');
@@ -220,22 +222,6 @@ const isTextSource = (wirePath: string): boolean => {
   return TEXT_SOURCE_EXTENSIONS.has(extensionOf(name)) && !NOT_A_SOURCE.test(name);
 };
 
-/**
- * A note kept beside the art (`sprites/SOURCES.md`, a licence) — AGENTS.md asks for one. A
- * directory a script reaches by an interpolated path ships its images, not its paperwork.
- */
-const isArtNote = (resPath: string): boolean =>
-  /\.(md|txt)$/i.test(resPath) || /(^|\/)(LICEN[CS]E|NOTICE|COPYING)[^/]*$/i.test(resPath);
-
-/** The static directory prefix of an interpolated `res://` path, or null (port of 1.x). */
-const staticDirectoryPrefix = (resourcePath: string): string | null => {
-  const staticPrefix = resourcePath.split('${')[0] ?? '';
-  const lastSlash = staticPrefix.lastIndexOf('/');
-  if (lastSlash <= 0) return null;
-  const directory = staticPrefix.slice(0, lastSlash);
-  return directory.length > 0 ? directory : null;
-};
-
 export const scanProject = async (options: ScanOptions): Promise<ProjectScan> => {
   const { root, manifest } = options;
   const resRoot = normalizeResRoot(options.resRoot);
@@ -246,11 +232,12 @@ export const scanProject = async (options: ScanOptions): Promise<ProjectScan> =>
   const resAbsolute = (resPath: string): string => resToAbsolute(root, resRoot, resPath);
 
   const wirePaths = await listProjectFiles(root);
-  const resFiles = new Set<string>();
-  for (const wirePath of wirePaths) {
-    const resPath = wireToRes(wirePath, resRoot);
-    if (resPath !== null) resFiles.add(resPath);
-  }
+  const tree = resTree(
+    wirePaths.map(path => wireToRes(path, resRoot)).filter(path => path !== null)
+  );
+  const resFiles = tree.files;
+  // Every scene and prefab ships: a game may load any of them at run time.
+  const allSceneLike = [...resFiles].filter(path => SCENE_LIKE.test(path)).sort();
 
   // One pass over every text source: mentions and `res://` references.
   const assets = new Set<string>();
@@ -261,7 +248,7 @@ export const scanProject = async (options: ScanOptions): Promise<ProjectScan> =>
   const addResource = (raw: string): void => {
     const resourcePath = stripRes(raw.trim());
     if (!resourcePath) return;
-    if (!hasFileExtension(resourcePath)) {
+    if (tree.directories.has(resourcePath)) {
       if (!queuedDirectories.has(resourcePath)) {
         queuedDirectories.add(resourcePath);
         directoryQueue.push(resourcePath);
@@ -276,23 +263,22 @@ export const scanProject = async (options: ScanOptions): Promise<ProjectScan> =>
   };
   const collectFromText = (contents: string): void => {
     collectMentionedNames(contents, mentionedNames);
-    for (const match of contents.matchAll(RESOURCE_PATH_PATTERN)) {
-      const resourcePath = (match[1] ?? '').trim();
-      if (resourcePath.includes('${') || resourcePath.includes('`')) {
-        const prefix = staticDirectoryPrefix(resourcePath);
-        if (prefix) addResource(prefix);
-      } else {
-        addResource(resourcePath);
-      }
+    const { paths, nowhere } = namedResources(contents, tree);
+    paths.forEach(addResource);
+    for (const path of nowhere) {
+      // Reported below, with the missing files. A scene in the root (`'res://level-' + n`) ships.
+      if (!allSceneLike.some(scene => scene.startsWith(path))) assets.add(path);
     }
   };
 
+  const publicDir = options.publicDir || null;
   let textSourceCount = 0;
   for (const wirePath of wirePaths) {
-    if (!isTextSource(wirePath)) continue;
+    const file = join(root, ...wirePath.split('/'));
+    if (!isTextSource(wirePath) || (PAGE.test(wirePath) && isUnder(file, publicDir))) continue;
     let contents: string;
     try {
-      contents = await readFile(join(root, ...wirePath.split('/')), 'utf8');
+      contents = await readFile(file, 'utf8');
     } catch {
       warnings.push(`Could not read ${wirePath}; its references were not scanned.`);
       continue;
@@ -306,8 +292,6 @@ export const scanProject = async (options: ScanOptions): Promise<ProjectScan> =>
     if (resPath !== null && SCANNABLE_RESOURCE.test(resPath)) scanned.add(resPath);
   }
 
-  // Every scene and prefab ships: a game may load any of them at run time.
-  const allSceneLike = [...resFiles].filter(path => SCENE_LIKE.test(path)).sort();
   for (const scenePath of allSceneLike) addResource(scenePath);
 
   // Transitive: a resource reached only through a reference (a `.pix3anim` outside the text
@@ -392,7 +376,12 @@ export const scanProject = async (options: ScanOptions): Promise<ProjectScan> =>
     } catch {
       // fall through
     }
-    warnings.push(`Referenced resource not found: res://${resPath}`);
+    const inside = resPath.replace(/\/?$/, '/');
+    const holdsNotes = [...resFiles].some(file => file.startsWith(inside));
+    warnings.push(
+      `Referenced resource not found: res://${resPath}` +
+        (holdsNotes ? ' (.md and .txt notes only, which do not ship)' : '')
+    );
   }
 
   const dependencies = options.dependencies;

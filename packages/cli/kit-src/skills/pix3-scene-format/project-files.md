@@ -314,3 +314,18 @@ file), `pix3({ compress: true })` (gzip inside the page, about two thirds smalle
 `pix3({ entryScene: 'scenes/level-1.pix3scene' })` (boot another scene than
 `defaultExportScenePath`), `pix3({ strip: { keep: [...] } })` (when the build says a library
 needs runtime classes it cannot see).
+
+**What ships.** Every scene and prefab, the project's fonts and locales, and what a scene or a
+script names by a `res://` path. The build reads the text, so a script must write the directory
+out: `'res://sprites/coin.png'` ships the file; `` `res://sprites/${name}.png` ``,
+`'res://sprites/' + name` and `'res://sprites/cell-' + kind` ship all of `sprites/` but its `.md`
+and `.txt` notes (text levels ship by a path that ends so: `` `res://levels/${n}.txt` ``). A path put
+together any other way is not seen, and its picture is there in dev and missing from the build:
+name the directory once as a literal, `const DIR = 'res://sprites/'`. The last lines of the build
+name what it did not find.
+
+**Another page beside the game** (rules, credits, a privacy policy): put it into `public/` with
+its pictures. The dev server serves `public/rules.html`, the build copies it beside `index.html`
+as it is, and the zip holds it. Link it by a relative address, `rules.html`, never `/rules.html`:
+a host may serve the game from a subfolder. With `build: 'html'` the game is then a folder, not
+one file: upload all of `dist/`, or set `pix3({ build: 'zip' })` where the host takes a zip.

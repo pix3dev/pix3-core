@@ -20,6 +20,7 @@ import {
   type ScriptRegistry,
 } from '@pix3/runtime';
 
+import { resTree, startsPaths } from '../../../vite-plugin/src/build/res-paths.ts';
 import { diagnostic, type Diagnostic, type DiagnosticInput } from './diagnostics.ts';
 import { toProjectPath, type ProjectFiles } from './project.ts';
 import type { LabelKeyUse, SpriteKeyUse } from './resource-files.ts';
@@ -648,7 +649,13 @@ class SceneChecker {
     this.checkReference(reference, nodeId, isRecord(value) ? [...at, 'url'] : at);
   }
 
-  private checkReference(reference: string, nodeId: string | undefined, at: DocPath): void {
+  /** @param mayStartPaths a script's setting: it may name what the script builds its paths from. */
+  private checkReference(
+    reference: string,
+    nodeId: string | undefined,
+    at: DocPath,
+    mayStartPaths = false
+  ): void {
     const target = toProjectPath(reference);
     if (!target) return;
     this.references.add(target);
@@ -656,13 +663,18 @@ class SceneChecker {
       if (isSvgPath(target)) this.checkSvg(target, reference, nodeId, at);
       return;
     }
-    const caseMatch = this.env.project.files.find(
-      file => file.toLowerCase() === target.toLowerCase()
-    );
+    const { files } = this.env.project;
+    if (mayStartPaths && startsPaths(resTree(files), target)) return;
+    const caseMatch = files.find(file => file.toLowerCase() === target.toLowerCase());
+    const problem = !files.some(file => file.startsWith(`${target}/`))
+      ? 'does not exist in the project'
+      : mayStartPaths
+        ? 'holds .txt and .md files only: the build takes them for notes and leaves them out'
+        : 'is a directory, not a file';
     this.report({
       code: 'E_MISSING_RESOURCE',
       nodeId,
-      message: `${reference} does not exist in the project.`,
+      message: `${reference} ${problem}.`,
       fix: caseMatch ? `the file is res://${caseMatch} (case differs)` : undefined,
       at,
     });
@@ -711,9 +723,14 @@ class SceneChecker {
   }
 
   /** Every string below `value`: `res://` existence and the emoji-as-art guard. */
-  private checkStrings(value: unknown, at: DocPath, nodeId: string | undefined): void {
+  private checkStrings(
+    value: unknown,
+    at: DocPath,
+    nodeId: string | undefined,
+    mayStartPaths = false
+  ): void {
     if (typeof value === 'string') {
-      if (RES_PREFIX.test(value)) this.checkReference(value, nodeId, at);
+      if (RES_PREFIX.test(value)) this.checkReference(value, nodeId, at, mayStartPaths);
       const key = [...at]
         .reverse()
         .find((segment): segment is string => typeof segment === 'string');
@@ -724,10 +741,12 @@ class SceneChecker {
       return;
     }
     if (Array.isArray(value)) {
-      value.forEach((item, index) => this.checkStrings(item, [...at, index], nodeId));
+      value.forEach((item, index) =>
+        this.checkStrings(item, [...at, index], nodeId, mayStartPaths)
+      );
     } else if (isRecord(value)) {
       for (const [key, child] of Object.entries(value))
-        this.checkStrings(child, [...at, key], nodeId);
+        this.checkStrings(child, [...at, key], nodeId, mayStartPaths);
     }
   }
 
@@ -809,7 +828,7 @@ class SceneChecker {
       });
     }
     const configBag = isRecord(config) ? config : {};
-    this.checkStrings(configBag, [...at, 'config'], nodeId);
+    this.checkStrings(configBag, [...at, 'config'], nodeId, type.startsWith('user:'));
 
     if (type.startsWith('core:')) {
       const info = this.env.registry.getComponentType(type);

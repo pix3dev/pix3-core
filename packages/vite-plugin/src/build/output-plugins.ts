@@ -61,6 +61,32 @@ export const singleFilePlugins = (options: {
   readonly compress: boolean;
   readonly getBuild: () => BuildState | null;
 }): Plugin[] => {
+  const onePage: Plugin = {
+    name: 'pix3:one-page',
+    apply: 'build',
+    enforce: 'post',
+    // Here, before the bundler refuses a second input in words about its own options.
+    options({ input }) {
+      const inputs = typeof input === 'string' ? [input] : Object.values(input ?? {});
+      if (inputs.length < 2) return;
+      this.error(
+        `build: 'html' makes one file of one page, and the config has ${inputs.length} inputs ` +
+          `(${inputs.join(', ')}): put the other page into public/, which ships beside the game ` +
+          `as it is, or set pix3({ build: 'zip' })`
+      );
+    },
+    // The inliner, listed next, takes every page for a string: one that a plugin emitted as bytes
+    // (`readFileSync()` with no encoding) stopped the build there with a TypeError.
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        for (const file of Object.values(bundle)) {
+          if (file.type !== 'asset' || !/\.html?$/.test(file.fileName)) continue;
+          if (typeof file.source !== 'string') file.source = Buffer.from(file.source).toString();
+        }
+      },
+    },
+  };
   const singleFile: Plugin = {
     ...(viteSingleFile({
       useRecommendedBuildConfig: false,
@@ -82,23 +108,22 @@ export const singleFilePlugins = (options: {
     generateBundle: {
       order: 'post',
       handler(_options, bundle) {
-        for (const output of Object.values(bundle)) {
-          if (output.type !== 'asset' || !output.fileName.endsWith('.html')) continue;
-          const html =
-            typeof output.source === 'string'
-              ? output.source
-              : Buffer.from(output.source).toString('utf8');
-          const classic = toClassicScriptHtml(html);
-          const build = options.compress ? options.getBuild() : null;
-          if (!build) {
-            output.source = classic;
-            continue;
-          }
-          build.compressed = toCompressedHtml(classic);
-          output.source = build.compressed.html;
+        // The game's page alone: another one (rules, credits) that a plugin of the project's emits
+        // is that plugin's, scripts and all.
+        const page = bundle['index.html'];
+        if (page?.type !== 'asset') return;
+        const html =
+          typeof page.source === 'string' ? page.source : Buffer.from(page.source).toString('utf8');
+        const classic = toClassicScriptHtml(html);
+        const build = options.compress ? options.getBuild() : null;
+        if (!build) {
+          page.source = classic;
+          return;
         }
+        build.compressed = toCompressedHtml(classic);
+        page.source = build.compressed.html;
       },
     },
   };
-  return [singleFile, classicScript];
+  return [onePage, singleFile, classicScript];
 };

@@ -612,16 +612,40 @@ describe('level 1: references and prefabs', () => {
           '    components:',
           '      - type: core:PlaySound',
           '        config: { audioTrack: res://audio/missing.ogg }',
+          // The directory a script builds its paths in; no sound, and no picture for a sprite.
+          '      - type: core:PlaySound',
+          '        config: { audioTrack: res://sprites/cards }',
+          '      - type: user:Cards',
+          '        config: { folder: res://sprites/cards/, typo: res://sprites/card, levels: res://levels }',
+          // Or the start of the names there; not with the extension forgotten, nor in the root.
+          '      - type: user:Cards',
+          '        config: { prefix: res://sprites/cards/c-, bare: res://sprites/cards/a, root: res://c- }',
+          '  - id: u',
+          '    type: Sprite2D',
+          '    properties:',
+          '      texture: res://sprites/cards',
         ].join('\n') + '\n'
       ),
+      'sprites/cards/a.png': PNG,
+      'sprites/cards/c-1.png': PNG,
+      'c-1.png': PNG,
+      'levels/1.txt': '#..#',
     });
     const missing = find(report, 'E_MISSING_RESOURCE');
     expect(missing.map(d => d.path)).toEqual([
       'root[0].properties.texture.url',
       'root[1].properties.texture',
       'root[1].components[0].config.audioTrack',
+      'root[1].components[1].config.audioTrack',
+      'root[1].components[2].config.levels',
+      'root[1].components[2].config.typo',
+      'root[1].components[3].config.bare',
+      'root[1].components[3].config.root',
+      'root[2].properties.texture',
     ]);
     expect(missing[1].fix).toBe('the file is res://sprites/Coin.png (case differs)');
+    expect(missing[3].message).toContain('is a directory, not a file');
+    expect(missing[4].message).toContain('the build takes them for notes');
   });
 
   it('E_MISSING_PREFAB', async () => {
@@ -749,17 +773,48 @@ describe('level 1: references and prefabs', () => {
     ]);
   });
 
-  it('W_UNUSED_ASSET: an interpolated res:// path uses its whole static directory (as the build ships it)', async () => {
+  it.each([
+    '`res://sprites/gems/gem-${kind}.png`',
+    "'res://sprites/gems/gem-' + kind + '.png'",
+    '"res://sprites/gems/" + kind + ".png"',
+    "'res://sprites/gems/gem.v2' + kind + '.png'",
+    "['res://sprites/gems', kind].join('/')",
+  ])('W_UNUSED_ASSET: %s uses its whole directory (as the build ships it)', async path => {
     const report = await run({
       'sprites/gems/gem-red.png': PNG,
       'sprites/gems/gem-blue.png': PNG,
       'sprites/other.png': PNG,
       'sprites/SOURCES.md': '# Sources\nhand-made\n',
       'sprites/gems/LICENSE.txt': 'CC0\n',
-      'scripts/Board.ts':
-        'export const gem = (kind: string) => `res://sprites/gems/gem-${kind}.png`;\n',
+      'scripts/Board.ts': [
+        `export const gem = (kind: string) => ${path};`,
+        "export const typo = 'res://sprites/gone.png';",
+        "export const dotted = 'res://sprites/v1.2';",
+      ].join('\n'),
+      'sprites/v1.2/a.png': PNG,
     });
     expect(find(report, 'W_UNUSED_ASSET').map(d => d.file)).toEqual(['sprites/other.png']);
+    expect(find(report, 'W_SCRIPT_MISSING_RESOURCE').map(d => d.line)).toEqual([2]);
+  });
+
+  it('W_UNUSED_ASSET: a data file uses a directory too; a comment, a test, a prefix check do not', async () => {
+    const report = await run({
+      'sprites/cards/a.png': PNG,
+      'sprites/tiles/tile-1.png': PNG,
+      'sprites/old/a.png': PNG,
+      'sprites/tested/a.png': PNG,
+      'data/sets.yaml': 'folder: res://sprites/cards/\nprefix: res://sprites/tiles/tile-\n',
+      'scripts/Board.ts': [
+        '// The pictures of `res://sprites/old/` are gone.',
+        "export const wasOld = (path: string) => path.startsWith('res://sprites/old/');",
+      ].join('\n'),
+      'scripts/Board.spec.ts':
+        "export const picture = (n: string) => 'res://sprites/tested/' + n;\n",
+    });
+    expect(find(report, 'W_UNUSED_ASSET').map(d => d.file)).toEqual([
+      'sprites/old/a.png',
+      'sprites/tested/a.png',
+    ]);
   });
 });
 
@@ -846,6 +901,40 @@ describe('level 2: hydration with compiled user scripts', () => {
       ),
     });
     expect(codesOf(report)).not.toContain('E_SCRIPT_COMPILE');
+    expect(report.level2).toMatchObject({ state: 'ran', filesHydrated: 1 });
+  });
+
+  it("hydrates a script that loads a picture with three's own loader, in a field or a setting", async () => {
+    const report = await run({
+      'scripts/Sky.ts': `import { Script } from '@pix3/runtime';
+import { TextureLoader } from 'three';
+
+export class Sky extends Script {
+  stars = new TextureLoader().load('./stars.png');
+  clouds = '';
+  static getPropertySchema() {
+    return {
+      nodeType: 'Sky',
+      properties: [
+        {
+          name: 'clouds',
+          type: 'string' as const,
+          getValue: (c: unknown) => (c as Sky).clouds,
+          setValue: (c: unknown, v: unknown) => {
+            (c as Sky).clouds = String(v);
+            new TextureLoader().load(String(v));
+          },
+        },
+      ],
+    };
+  }
+}
+`,
+      'scenes/a.pix3scene': scene(
+        '  - id: a\n    type: Node2D\n    components:\n      - type: user:Sky\n        config: { clouds: ./clouds.png }\n'
+      ),
+    });
+    expect([report.errorCount, codesOf(report)]).toEqual([0, []]);
     expect(report.level2).toMatchObject({ state: 'ran', filesHydrated: 1 });
   });
 

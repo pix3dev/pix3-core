@@ -13,6 +13,11 @@ export interface BuildRecord {
   readonly format: 'html' | 'zip';
   /** Absolute path of the artifact (`dist/index.html` or `dist/<name>.zip`). */
   readonly path: string;
+  /**
+   * An html build's other files (a page of `public/`, its pictures), relative to the folder of
+   * `path`: the game is that folder then. Absent when there is none, and in an older record.
+   */
+  readonly beside?: readonly string[];
   readonly bytes: number;
   readonly sha256: string;
   readonly at: string;
