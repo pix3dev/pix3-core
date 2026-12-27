@@ -13,15 +13,19 @@ export const NOT_A_SOURCE = /\.(?:spec|test)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$|^packa
 
 const hasFileExtension = (path: string): boolean => /\.[a-zA-Z0-9]+$/.test(path);
 
+/** What a game loads, whatever it is called: `popups/notice.png` is no licence. */
+const GAME_FILE =
+  /\.(?:png|jpe?g|webp|gif|avif|svg|bmp|ktx2|basis|mp3|og[ga]|opus|wav|m4a|aac|flac|mp4|webm|mov|glb|gltf|bin|[ot]tf|woff2?|json|csv|xml|ya?ml|atlas|skel|fnt|pix3\w+|prefab)$/i;
+
 /**
- * A note kept beside the art (`sprites/SOURCES.md`, a licence, not `notice.png`) — AGENTS.md asks
- * for one — or a file with no extension (`.DS_Store`). A directory a script reaches by a path it
- * builds ships its images, not its paperwork.
+ * A note kept beside the art (`sprites/SOURCES.md`, a licence) — AGENTS.md asks for one — or a
+ * file with no extension (`.DS_Store`). A directory a script reaches by a path it builds ships its
+ * images, not its paperwork.
  */
 export const isArtNote = (resPath: string): boolean =>
   !hasFileExtension(resPath) ||
   /\.(md|txt)$/i.test(resPath) ||
-  /(^|\/)(LICEN[CS]E|NOTICE|COPYING)[^/]*\.(html?|pdf|rtf)$/i.test(resPath);
+  (/(^|\/)(LICEN[CS]E|NOTICE|COPYING)[^/]*$/i.test(resPath) && !GAME_FILE.test(resPath));
 
 export interface ResTree {
   readonly files: ReadonlySet<string>;
@@ -30,21 +34,24 @@ export interface ResTree {
    * that `res://sprites/npc` is one and `res://sprites/cell-` the head of a longer path.
    */
   readonly directories: ReadonlySet<string>;
+  /** Every directory with a note in it: one that is not among {@link directories} has no more. */
+  readonly noteDirectories: ReadonlySet<string>;
 }
 
 /** The project's files under `res://`, without the scheme. */
 export const resTree = (paths: Iterable<string>): ResTree => {
   const files = new Set(paths);
   const directories = new Set<string>();
+  const noteDirectories = new Set<string>();
   for (const path of files) {
-    if (isArtNote(path)) continue;
+    const above = isArtNote(path) ? noteDirectories : directories;
     let slash = path.lastIndexOf('/');
     while (slash > 0) {
-      directories.add(path.slice(0, slash));
+      above.add(path.slice(0, slash));
       slash = path.lastIndexOf('/', slash - 1);
     }
   }
-  return { files, directories };
+  return { files, directories, noteDirectories };
 };
 
 /**
@@ -52,9 +59,13 @@ export const resTree = (paths: Iterable<string>): ResTree => {
  * the names in one (`res://sprites/cell-`, and with `man-red/body.png` there `res://sprites/man-`).
  * `sprites/card` beside `sprites/cards/` or `sprites/card.png` is neither, but a slip.
  */
-export const startsPaths = ({ files, directories }: ResTree, path: string): boolean => {
-  if (directories.has(path.replace(/\/$/, ''))) return true;
-  if (!path.includes('/') || hasFileExtension(path)) return false;
+export const startsPaths = (
+  { files, directories, noteDirectories }: ResTree,
+  path: string
+): boolean => {
+  const directory = path.replace(/\/$/, '');
+  if (directories.has(directory)) return true;
+  if (noteDirectories.has(directory) || !path.includes('/') || hasFileExtension(path)) return false;
   const rests = [...files]
     .filter(file => file.startsWith(path) && !isArtNote(file))
     .map(file => file.slice(path.length));
@@ -164,7 +175,7 @@ export const namedResources = (text: string, tree: ResTree): NamedResources => {
     const goesInside = !isBuilt && GOES_INSIDE.test(text.slice(mention.end, mention.end + 80));
     const literal = goesInside ? path.replace(/\/?$/, '/') : mention.literal;
     // A directory of notes alone is no start of a name in the one above it.
-    const holdsNotes = whole && [...tree.files].some(file => file.startsWith(`${literal}/`));
+    const holdsNotes = whole && tree.noteDirectories.has(literal);
     // Never the root, which is the whole project.
     const directory = holdsNotes
       ? literal

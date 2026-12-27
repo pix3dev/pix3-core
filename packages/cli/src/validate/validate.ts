@@ -7,6 +7,7 @@ import {
   NOT_A_SOURCE,
   resMentions,
   resTree,
+  type ResTree,
 } from '../../../vite-plugin/src/build/res-paths.ts';
 import { compareDiagnostics, diagnostic, type Diagnostic } from './diagnostics.ts';
 import {
@@ -113,9 +114,8 @@ const ASSET_DIRECTORIES = ['sprites/', 'audio/'];
  * the script goes on building (`res://sprites/${name}.svg`, `'res://sprites/' + name`) is not
  * checked: the build ships its directory.
  */
-const scriptMissingResources = (project: ProjectFiles): Diagnostic[] => {
+const scriptMissingResources = (project: ProjectFiles, { directories }: ResTree): Diagnostic[] => {
   const out: Diagnostic[] = [];
-  const { directories } = resTree(project.files);
   for (const file of project.files) {
     if (!/^(scripts|src)\/.*\.[cm]?[jt]s$/.test(file) || NOT_A_SOURCE.test(file)) continue;
     let text: string;
@@ -148,6 +148,7 @@ const scriptMissingResources = (project: ProjectFiles): Diagnostic[] => {
 
 const unusedAssets = (
   project: ProjectFiles,
+  tree: ResTree,
   sceneReferences: ReadonlySet<string>
 ): Diagnostic[] => {
   const texts = project.files
@@ -161,7 +162,6 @@ const unusedAssets = (
     });
   // `res://sprites/gem-${kind}.svg`, `'res://sprites/gem-' + kind`, `'res://sprites'` in a script:
   // the build ships the whole directory, so its files are used.
-  const tree = resTree(project.files);
   const usedDirs = new Set<string>();
   for (const { file, text } of texts) {
     if (NOT_A_SOURCE.test(file)) continue;
@@ -214,8 +214,10 @@ export const validateProject = async (options: ValidateOptions): Promise<Validat
   } finally {
     console.log = log;
   }
+  const tree = resTree(project.files);
   const env: Level1Environment = {
     project,
+    tree,
     registry,
     userScripts: scanUserScripts(project),
     prefabs: new PrefabCache(project),
@@ -244,8 +246,8 @@ export const validateProject = async (options: ValidateOptions): Promise<Validat
   if (wholeProject) {
     const references = new Set<string>();
     for (const result of results.values()) for (const ref of result.references) references.add(ref);
-    diagnostics.push(...unusedAssets(project, references));
-    diagnostics.push(...scriptMissingResources(project));
+    diagnostics.push(...unusedAssets(project, tree, references));
+    diagnostics.push(...scriptMissingResources(project, tree));
   }
 
   // What the scenes reach through other files: the frames of a `.pix3anim` (every one in the

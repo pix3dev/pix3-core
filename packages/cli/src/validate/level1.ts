@@ -20,7 +20,8 @@ import {
   type ScriptRegistry,
 } from '@pix3/runtime';
 
-import { resTree, startsPaths } from '../../../vite-plugin/src/build/res-paths.ts';
+import { startsPaths, type ResTree } from '../../../vite-plugin/src/build/res-paths.ts';
+import { isExcludedPath } from '../../../vite-plugin/src/files/scan.ts';
 import { diagnostic, type Diagnostic, type DiagnosticInput } from './diagnostics.ts';
 import { toProjectPath, type ProjectFiles } from './project.ts';
 import type { LabelKeyUse, SpriteKeyUse } from './resource-files.ts';
@@ -48,6 +49,8 @@ import {
 
 export interface Level1Environment {
   readonly project: ProjectFiles;
+  /** Its files as the build looks them up. */
+  readonly tree: ResTree;
   /** `core:` components (`registerBuiltInScripts`). */
   readonly registry: ScriptRegistry;
   readonly userScripts: UserScriptIndex;
@@ -665,13 +668,16 @@ class SceneChecker {
     }
     const { files } = this.env.project;
     const start = reference.trim().endsWith('/') ? `${target}/` : target;
-    if (mayStartPaths && startsPaths(resTree(files), start)) return;
+    const neverShips = isExcludedPath(`${target}/`);
+    if (mayStartPaths && !neverShips && startsPaths(this.env.tree, start)) return;
     const caseMatch = files.find(file => file.toLowerCase() === target.toLowerCase());
     const problem = !files.some(file => file.startsWith(`${target}/`))
       ? 'does not exist in the project'
-      : mayStartPaths
-        ? 'holds .txt and .md files only: the build takes them for notes and leaves them out'
-        : 'is a directory, not a file';
+      : !mayStartPaths
+        ? 'is a directory, not a file'
+        : neverShips
+          ? 'names a directory the build never ships (build, out, coverage, a hidden one): rename it'
+          : 'holds .txt and .md files only: the build takes them for notes and leaves them out';
     this.report({
       code: 'E_MISSING_RESOURCE',
       nodeId,

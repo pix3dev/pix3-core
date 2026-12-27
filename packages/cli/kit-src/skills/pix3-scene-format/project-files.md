@@ -319,8 +319,9 @@ needs runtime classes it cannot see).
 script names by a `res://` path. The build reads the text, so a script must write the directory
 out: `'res://sprites/coin.png'` ships the file; `` `res://sprites/${name}.png` ``,
 `'res://sprites/' + name` and `'res://sprites/cell-' + kind` ship all of `sprites/` but its `.md`
-and `.txt` notes (text levels ship by a path that ends so: `` `res://levels/${n}.txt` ``). A path put
-together any other way is not seen, and its picture is there in dev and missing from the build:
+and `.txt` notes (text levels ship by a path that ends so: `` `res://levels/${n}.txt` ``). A
+directory called `build`, `out`, `dist` or `coverage` does not ship: give it another name. A path
+put together any other way is not seen, and its picture is there in dev and missing from the build:
 name the directory once as a literal, `const DIR = 'res://sprites/'`. The last lines of the build
 name what it did not find.
 

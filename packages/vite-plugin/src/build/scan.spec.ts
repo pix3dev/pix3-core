@@ -230,6 +230,7 @@ describe('scanProject (plan §B.6 item 1)', () => {
       'worlds/world2/tile-1.png': '1',
       'popups/notice.png': '1',
       'popups/LICENSE.html': 'CC0',
+      'popups/LICENSE-CC-BY-4.0': 'by',
       'fresh/a.png': '1',
       'fresh/b.png': 'nobody names it',
     });
@@ -289,10 +290,13 @@ describe('scanProject (plan §B.6 item 1)', () => {
         // One level up is another directory, not the one the script names.
         "const nested = (name: string) => 'res://sprites/none/' + name;",
         "const apart = (name: string) => 'res://sprites/away' + '/' + name + '.png';",
+        // Named like build output, which no build takes in.
+        "const house = (name: string) => 'res://sprites/build/' + name;",
         "const inRoot = (kind: number) => 'res://cell-' + kind + '.png';",
         'const inRootToo = (kind: number) => `res://tile-${kind}.png`;',
       ].join('\n'),
       'sprites/a.png': 'a',
+      'sprites/build/house.png': 'h',
       'planned/SOURCES.md': 'to be drawn',
       'data/levels/1.txt': '#..#',
       'data/big.png': 'nobody names it',
@@ -310,6 +314,7 @@ describe('scanProject (plan §B.6 item 1)', () => {
         'nowhere',
         'planned/ (.md and .txt notes only, which do not ship)',
         'sprites/away/',
+        'sprites/build/ (no directory of that name ships: rename it)',
         'sprites/none/',
         'tile-',
       ].map(path => `Referenced resource not found: res://${path}`)

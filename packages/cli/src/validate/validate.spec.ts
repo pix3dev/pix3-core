@@ -623,6 +623,9 @@ describe('level 1: references and prefabs', () => {
           // Of directories as well; what ends in a slash is one, not the start of `coin-gold.png`.
           '      - type: user:Cards',
           '        config: { men: res://men/man-, levels: res://men/level, moved: res://men/coin/ }',
+          // A directory of notes is no start of `world1/`, and `build/` never ships.
+          '      - type: user:Cards',
+          '        config: { notes: res://men/world, output: res://men/build/ }',
           '  - id: u',
           '    type: Sprite2D',
           '    properties:',
@@ -635,6 +638,9 @@ describe('level 1: references and prefabs', () => {
       'men/man-red/body.png': PNG,
       'men/level1/back.png': PNG,
       'men/coin-gold.png': PNG,
+      'men/world/SOURCES.md': 'to be drawn',
+      'men/world1/back.png': PNG,
+      'men/build/house.png': PNG,
       'c-1.png': PNG,
       'levels/1.txt': '#..#',
     });
@@ -649,11 +655,15 @@ describe('level 1: references and prefabs', () => {
       'root[1].components[3].config.bare',
       'root[1].components[3].config.root',
       'root[1].components[4].config.moved',
+      'root[1].components[5].config.notes',
+      'root[1].components[5].config.output',
       'root[2].properties.texture',
     ]);
     expect(missing[1].fix).toBe('the file is res://sprites/Coin.png (case differs)');
     expect(missing[3].message).toContain('is a directory, not a file');
     expect(missing[4].message).toContain('the build takes them for notes');
+    expect(missing[9].message).toContain('the build takes them for notes');
+    expect(missing[10].message).toContain('a directory the build never ships');
   });
 
   it('E_MISSING_PREFAB', async () => {
@@ -793,6 +803,7 @@ describe('level 1: references and prefabs', () => {
       'sprites/gems/gem-blue.png': PNG,
       'sprites/other.png': PNG,
       'sprites/SOURCES.md': '# Sources\nhand-made\n',
+      'sprites/LICENSE-CC-BY-4.0': 'by\n',
       'sprites/gems/LICENSE.txt': 'CC0\n',
       'scripts/Board.ts': [
         `export const gem = (kind: string) => ${path};`,

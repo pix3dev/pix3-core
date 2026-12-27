@@ -368,21 +368,25 @@ export const scanProject = async (options: ScanOptions): Promise<ProjectScan> =>
       assetPaths.push(resPath);
       continue;
     }
+    let isDirectory = false;
     try {
-      if ((await stat(resAbsolute(resPath))).isFile()) {
+      const found = await stat(resAbsolute(resPath));
+      if (found.isFile()) {
         assetPaths.push(resPath);
         continue;
       }
+      isDirectory = found.isDirectory();
     } catch {
       // fall through
     }
-    const inside = resPath.replace(/\/?$/, '/');
-    if ([...assets].some(path => path.startsWith(inside) && resFiles.has(path))) continue;
-    const holdsNotes = [...resFiles].some(file => file.startsWith(inside));
-    warnings.push(
-      `Referenced resource not found: res://${resPath}` +
-        (holdsNotes ? ' (.md and .txt notes only, which do not ship)' : '')
-    );
+    const directory = resPath.replace(/\/$/, '');
+    if ([...assets].some(path => path.startsWith(`${directory}/`) && resFiles.has(path))) continue;
+    const why = tree.noteDirectories.has(directory)
+      ? ' (.md and .txt notes only, which do not ship)'
+      : isDirectory && directory.split('/').some(isNonShippableDirectoryName)
+        ? ' (no directory of that name ships: rename it)'
+        : '';
+    warnings.push(`Referenced resource not found: res://${resPath}${why}`);
   }
 
   const dependencies = options.dependencies;
