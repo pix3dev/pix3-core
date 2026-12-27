@@ -201,8 +201,9 @@ describe('editor page and discovery', () => {
     const before = Number((await json(await p.fetch('/__pix3/api/hello'))).seq);
     const file = join(p.root, 'scenes/main.pix3scene');
     writeFileSync(file, `${SCENE}    name: changed\n`);
-    // The watch event a full reload follows; the batch's quiet time has not begun to run out.
-    p.server.watcher.emit('change', file);
+    // The watch event a full reload follows, on the channel the file index listens to: the disk's
+    // own may come much later (macOS). The batch's quiet time has not begun to run out.
+    p.server.watcher.emit('all', 'change', file);
     const stamped = Number(
       /<meta name="pix3-rev" content="(\d+)"/.exec(await (await p.fetch('/')).text())?.[1]
     );
