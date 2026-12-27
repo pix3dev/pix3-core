@@ -180,8 +180,20 @@ declare global {
 
 With a shell that calls `__pix3Back`, set `app: { backButton: false }` in `pix3project.yaml`: the
 page then arms no history entry of its own, and the back press has one path. Ads, rewarded video
-and level events go through `setPlatformAdapter` — the 30-line adapter in `pix3-scripts` → "Ads
-and level events"; AdMob or a portal SDK is mapped there the same way.
+and level events go through `setPlatformAdapter` — the 30-line adapter in `pix3-scripts` → "Ads,
+level events, web pages"; AdMob or a portal SDK is mapped there the same way. One more method of that
+adapter sends `platform.openPage` to the in-app browser (`@capacitor/browser`) for other sites:
+
+```ts
+openPage: url => {
+  const own = new URL(url).host === location.host;
+  if (!own) void Browser.open({ url });
+  return !own; // false: a page of the game's own, which the engine opens
+},
+```
+
+A page of your own takes the game's place in the WebView: it needs a link that calls `history.back()`
+(an iPhone has no back button).
 
 ## A cloud save: merge two snapshots
 

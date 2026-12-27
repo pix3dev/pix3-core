@@ -320,6 +320,11 @@ export class SceneService {
     void this.gameStorage?.close();
   }
 
+  /** The runner, before the game leaves the page: the same, awaited, and the store stays open. */
+  async flushStorage(): Promise<void> {
+    await this.gameStorage?.flush();
+  }
+
   /**
    * The game's random numbers (`next`, `int`, `range`, `pick`, `shuffle`, `fork`), seeded per run:
    * `pix3 play --seed`, `pix3 smoke --seed` and the editor's run overrides replay the same

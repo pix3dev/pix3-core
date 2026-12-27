@@ -9,6 +9,8 @@ import {
   type AdShow,
   type PlatformAdapter,
 } from './platform';
+import { platformHost, type PlatformHost } from './platform-host';
+import { playable, setPlayableAdapter } from './PlayableSdk';
 
 const SCENE = "version: '1.0.0'\nroot:\n  - id: r\n    type: Group2D\n";
 
@@ -236,5 +238,181 @@ describe('platform ads in a run', () => {
     await platform.showRewarded('b', { onReward });
     expect(onReward).toHaveBeenCalledTimes(2);
     expect((await platform.showInterstitial('c')).outcome).toBe('closed');
+  });
+});
+
+describe('platform.openPage', () => {
+  /** The page's own ways out, watched: what `window.open` answers is the browser's part. */
+  const browser = (open: () => Window | null) => ({
+    open: vi.spyOn(window, 'open').mockImplementation(open),
+    assign: vi.spyOn(window.location, 'assign').mockImplementation(() => {}),
+  });
+  /** A running game that a person plays. */
+  const played = (over: Partial<PlatformHost> = {}): PlatformHost => ({
+    driven: false,
+    pressing: false,
+    saveNow: () => Promise.resolve(),
+    setPauseReason: () => {},
+    takeAdRunOutcome: () => null,
+    noteAdOutcome: () => {},
+    ...over,
+  });
+  const beside = (page: string) => new URL(page, document.baseURI).href;
+  const elsewhere = 'https://studio.example/games';
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (platformHost.current) platformHost.deactivate(platformHost.current);
+  });
+
+  it('opens a tab that cannot reach back into the game', async () => {
+    const tab = { opener: window } as unknown as Window;
+    const { open, assign } = browser(() => tab);
+    expect(await platform.openPage('rules.html')).toBe('opened');
+    expect(open).toHaveBeenCalledWith(beside('rules.html'), '_blank');
+    expect(tab.opener).toBeNull();
+    expect(await platform.openPage(elsewhere)).toBe('opened');
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['answers null (a sandboxed frame, a popup blocker)', () => null],
+    [
+      'throws (Firefox in a sandboxed frame)',
+      () => {
+        throw new Error('NS_ERROR_DOM_INVALID_ACCESS_ERR');
+      },
+    ],
+  ])('where the browser %s the game gives way to its own page only', async (_, open) => {
+    const { assign } = browser(open);
+    expect(await platform.openPage(elsewhere)).toBe('blocked');
+    expect(assign).not.toHaveBeenCalled();
+    expect(await platform.openPage('rules.html#scoring')).toBe('replaced');
+    expect(assign).toHaveBeenCalledExactlyOnceWith(beside('rules.html#scoring'));
+  });
+
+  it("asks the adapter first; false or a throw leaves it to the engine's own tab", async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { open } = browser(() => ({}) as Window);
+    const asked: string[] = [];
+    setPlatformAdapter({ openPage: url => void asked.push(url) });
+    expect(await platform.openPage('rules.html')).toBe('opened');
+    expect(asked).toEqual([beside('rules.html')]);
+    expect(open).not.toHaveBeenCalled();
+
+    setPlatformAdapter({ openPage: () => false });
+    expect(await platform.openPage('rules.html')).toBe('opened');
+    expect(open).toHaveBeenCalledTimes(1);
+    setPlatformAdapter({
+      openPage: () => {
+        throw new Error('sdk down');
+      },
+    });
+    expect(await platform.openPage('rules.html')).toBe('opened');
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the finger to lift: a touch's `pressed` comes before a tab may open", async () => {
+    const { open } = browser(() => ({}) as Window);
+    const userActivation = { isActive: false };
+    vi.stubGlobal('navigator', { userActivation });
+    platformHost.activate(played({ pressing: true }));
+    const opening = platform.openPage('rules.html');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(open).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event('pointerup'));
+    userActivation.isActive = true;
+    expect(await opening).toBe('opened');
+    expect(open).toHaveBeenCalledTimes(1);
+
+    // A `click`, or a mouse still down: at once.
+    platformHost.activate(played({ pressing: true }));
+    expect(await platform.openPage('rules.html')).toBe('opened');
+  });
+
+  it('opens nothing for a touch the browser took away, and leaves no listener', async () => {
+    const { open, assign } = browser(() => null);
+    vi.stubGlobal('navigator', { userActivation: { isActive: false } });
+    platformHost.activate(played({ pressing: true }));
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    const opening = platform.openPage('rules.html');
+    window.dispatchEvent(new Event('pointercancel'));
+    expect(await opening).toBe('blocked');
+    expect(open).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(added.mock.calls).toHaveLength(2);
+    expect(removed.mock.calls).toEqual(added.mock.calls);
+  });
+
+  it('gives way once the save is written, or a second later', async () => {
+    const { assign } = browser(() => null);
+    let written = () => {};
+    platformHost.activate(played({ saveNow: () => new Promise(resolve => (written = resolve)) }));
+    const leaving = platform.openPage('rules.html');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(assign).not.toHaveBeenCalled();
+    written();
+    expect(await leaving).toBe('replaced');
+
+    vi.useFakeTimers();
+    const stuck = platform.openPage('rules.html');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await stuck).toBe('replaced');
+    expect(assign).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens nothing that is not a page', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { open, assign } = browser(() => null);
+    for (const address of ['javascript:alert(1)', 'mailto:a@b.example', 'https://', '', ' ']) {
+      expect(await platform.openPage(address)).toBe('blocked');
+    }
+    expect(error).toHaveBeenCalledTimes(5);
+    expect(open).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('keeps a run that a tool drives in the game', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const { open, assign } = browser(() => null);
+    const asked = vi.fn();
+    setPlatformAdapter({ openPage: asked });
+    await startGame(); // stepped time: a test, not a person
+    expect(await platform.openPage('rules.html')).toBe('opened');
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('rules.html'));
+    expect([open, assign, asked].some(way => way.mock.calls.length > 0)).toBe(false);
+  });
+});
+
+describe('playable.openStore in a plain browser build', () => {
+  it('opens the store in a tab, and says when the browser opened none', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const open = vi.spyOn(window, 'open').mockReturnValueOnce({} as Window);
+    open.mockReturnValue(null);
+    playable.openStore('https://store.example/app');
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    expect(warn).not.toHaveBeenCalled();
+    playable.openStore('https://store.example/app');
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+    expect(String(warn.mock.calls[0][0])).toContain('https://store.example/app');
+  });
+
+  it('opens none, and warns of nothing, in a run that a tool drives', async () => {
+    await startGame();
+    const said = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const network = { openStore: vi.fn() };
+    for (const adapter of [null, network]) {
+      setPlayableAdapter(adapter);
+      playable.openStore('https://store.example/app');
+    }
+    setPlayableAdapter(null);
+    expect(said).toHaveBeenCalledTimes(2);
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('https://store.example/app'));
+    for (const way of [open, warn, network.openStore]) expect(way).not.toHaveBeenCalled();
   });
 });

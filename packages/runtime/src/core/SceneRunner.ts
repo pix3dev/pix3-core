@@ -518,6 +518,23 @@ export class SceneRunner implements PlatformHost {
     this.runTap?.input({ kind: 'ad', outcome });
   }
 
+  /** @internal `platform`: see {@link PlatformHost.driven}. */
+  get driven(): boolean {
+    return (
+      this.runOverrides !== null || this.runTap !== null || this.timeConfig.mode !== 'realtime'
+    );
+  }
+
+  /** @internal `platform`: see {@link PlatformHost.pressing}. */
+  get pressing(): boolean {
+    return this.inputService.isPointerDown;
+  }
+
+  /** @internal `platform`: see {@link PlatformHost.saveNow}. */
+  saveNow(): Promise<void> {
+    return this.sceneService.flushStorage();
+  }
+
   /** The run's {@link setRunOverrides}, or null. */
   getRunOverrides(): RunOverrides | null {
     return this.runOverrides;

@@ -179,7 +179,10 @@ export class AppApi implements SignalLinkHost {
   private armHistoryGuard(): void {
     if (!this.historyGuard || this.guardArmed || typeof window === 'undefined') return;
     try {
-      history.pushState(GUARD_STATE, '');
+      // A reload, or the way back from another page, starts on the guard's own entry: a second one
+      // would take a back press more to leave, every time.
+      const entry = history.state as Partial<typeof GUARD_STATE> | null;
+      if (!entry?.pix3Back) history.pushState(GUARD_STATE, '');
     } catch {
       return;
     }

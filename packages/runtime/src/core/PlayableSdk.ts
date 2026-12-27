@@ -8,6 +8,8 @@
  * adapters (DAPI, AppLovin, etc.) can hook in later via `setPlayableAdapter`
  * without touching game code.
  */
+import { openTab, tabMayOpen } from './open-tab';
+import { platformHost } from './platform-host';
 
 export interface PlayableAdapter {
   openStore?(url: string): void;
@@ -42,6 +44,15 @@ let gameEnded = false;
 const gameEndListeners = new Set<GameEndListener>();
 const resizeListeners = new Set<ResizeListener>();
 let resizeHooksInstalled = false;
+
+/** The store in a tab of its own: a plain browser build, where no ad network opens it. */
+async function openStoreTab(url: string): Promise<void> {
+  if (!(await tabMayOpen()) || openTab(url)) return;
+  console.warn(
+    `[PlayableSdk] openStore: the browser opened no tab for ${url}. It allows one from a press ` +
+      '(a `click` signal), and none in a frame that may open no tabs.'
+  );
+}
 
 function readViewport(): PlayableViewport {
   const width = typeof window !== 'undefined' ? window.innerWidth : 0;
@@ -100,40 +111,26 @@ export const playable = {
    * Open the app-store page (the CTA action). Resolution order: explicit URL
    * argument → configured default URL. Delivery: installed adapter →
    * `dapi.openStoreUrl` (ironSource/Unity; uses the network-configured URL) →
-   * `mraid.open` when present → `window.open`.
+   * `mraid.open` when present → `window.open`. A run that a tool drives (a bot,
+   * a replay, `pix3 smoke`) stays in the game and logs the URL.
    */
   openStore(url?: string): void {
     const targetUrl = (url ?? '').trim() || defaultStoreUrl;
-
-    if (adapter?.openStore) {
-      if (!targetUrl) {
-        console.warn('[PlayableSdk] openStore called without a store URL.');
-        return;
-      }
-      adapter.openStore(targetUrl);
-      return;
-    }
-
-    const dapi = (globalThis as { dapi?: DapiLike }).dapi;
-    if (dapi?.openStoreUrl) {
-      // DAPI ignores the URL argument — the network config decides the target.
-      dapi.openStoreUrl();
-      return;
-    }
-
-    if (!targetUrl) {
+    const { dapi, mraid } = globalThis as { dapi?: DapiLike; mraid?: MraidLike };
+    // DAPI ignores the URL argument — the network config decides the target.
+    const configured = !adapter?.openStore && dapi?.openStoreUrl;
+    if (!targetUrl && !configured) {
       console.warn('[PlayableSdk] openStore called without a store URL.');
-      return;
-    }
-
-    const mraid = (globalThis as { mraid?: MraidLike }).mraid;
-    if (mraid?.open) {
+    } else if (platformHost.current?.driven) {
+      console.info(`[PlayableSdk] openStore: ${targetUrl} (not opened: a tool drives this run)`);
+    } else if (adapter?.openStore) {
+      adapter.openStore(targetUrl);
+    } else if (dapi?.openStoreUrl) {
+      dapi.openStoreUrl();
+    } else if (mraid?.open) {
       mraid.open(targetUrl);
-      return;
-    }
-
-    if (typeof window !== 'undefined') {
-      window.open(targetUrl, '_blank', 'noopener');
+    } else if (typeof window !== 'undefined') {
+      void openStoreTab(targetUrl);
     }
   },
 

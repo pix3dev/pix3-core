@@ -102,6 +102,7 @@ describe('scene.app (AppApi)', () => {
   });
 
   it('the history guard: off by default, armed lazily, an unhandled back is ordinary navigation', () => {
+    history.replaceState(null, '');
     const pushState = vi.spyOn(history, 'pushState');
     const back = vi.spyOn(history, 'back').mockImplementation(() => {});
     const app = new AppApi();
@@ -132,6 +133,21 @@ describe('scene.app (AppApi)', () => {
 
     pop();
     nobody();
+    app.setHistoryGuard(false);
+  });
+
+  it('the history guard: a page loaded on its entry (a reload, the way back) stands on that one', () => {
+    history.replaceState({ pix3Back: true }, '');
+    const pushState = vi.spyOn(history, 'pushState');
+    const app = new AppApi();
+    app.setHistoryGuard(true);
+    app.pushBack({}, () => true);
+    expect(pushState).not.toHaveBeenCalled();
+
+    // Armed all the same: a back press reaches the game, and the entry is put back.
+    history.replaceState(null, '');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(pushState).toHaveBeenCalledTimes(1);
     app.setHistoryGuard(false);
   });
 });

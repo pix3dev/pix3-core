@@ -1,6 +1,7 @@
 /**
  * `platform` — what a portal or a native shell gives a game: rewarded and interstitial ads, level
- * events. Not the playable-ad shim (`playable`): inside a playable ad there is no rewarded video.
+ * events, a web page to open. Not the playable-ad shim (`playable`): inside a playable ad there is
+ * no rewarded video.
  *
  * The engine, not the adapter, keeps the show contract, so a sloppy SDK cannot break a game:
  *
@@ -19,6 +20,7 @@
  * the game installed. With neither, the dev server shows a placeholder; a build answers
  * `'unavailable'`.
  */
+import { openTab, tabMayOpen } from './open-tab';
 import { platformHost, type AdRunOutcome, type PlatformHost } from './platform-host';
 
 export type AdOutcome = 'closed' | 'skipped' | 'unavailable';
@@ -60,10 +62,21 @@ export interface PlatformAdapter {
   showInterstitial?(show: AdShow): void | Promise<void>;
   levelStart?(id: string): void;
   levelComplete?(id: string, result?: unknown): void;
+  /**
+   * Open a page the portal's or the shell's own way (an SDK's external link, Capacitor's
+   * `Browser.open`); `url` is absolute. `false`: it cannot, and the engine opens a tab itself.
+   */
+  openPage?(url: string): boolean | void;
 }
+
+/** What {@link platform.openPage} came to: a tab, the game's own frame, or nothing. */
+export type OpenPageResult = 'opened' | 'replaced' | 'blocked';
 
 /** No close this long after the call (or the last `started`) settles the show `'unavailable'`. */
 export const AD_CLOSE_TIMEOUT_MS = 60_000;
+
+/** A store that has not written the save by then does not keep the player from the page. */
+const SAVE_BEFORE_LEAVING_MS = 1_000;
 
 let adapter: PlatformAdapter | null = null;
 let fallbackAdapter: PlatformAdapter | null = null;
@@ -199,6 +212,27 @@ const startShow = (kind: AdKind, placement: string, onReward?: () => void): Prom
   return current.result;
 };
 
+/** A web address, or a page of the game's own whatever its shell serves it as (`capacitor:`). */
+const pageUrl = (address: string): URL | null => {
+  try {
+    if (!address.trim()) return null; // a setting left empty: it would be the game itself
+    const url = new URL(address, document.baseURI);
+    return ['http:', 'https:', location.protocol].includes(url.protocol) ? url : null;
+  } catch {
+    return null;
+  }
+};
+
+const adapterOpens = (url: string): boolean => {
+  if (!adapter?.openPage) return false;
+  try {
+    return adapter.openPage(url) !== false;
+  } catch (error) {
+    console.error('[platform] openPage threw', error);
+    return false;
+  }
+};
+
 export const platform = {
   /**
    * Show a rewarded ad. `onReward` grants the reward (at most once, maybe before the close); the
@@ -216,6 +250,40 @@ export const platform = {
   /** True while a show is on screen (a second call now would be `'unavailable'`). */
   get showing(): boolean {
     return active !== null;
+  },
+
+  /**
+   * Open a web page — the rules, a privacy text, the studio's site — from a press. A relative
+   * address is a page beside the game's `index.html`.
+   *
+   * - `'opened'`: in a tab of its own, or the adapter's way;
+   * - `'replaced'`: no tab may open here (a portal's sandboxed frame, a popup blocker), so a page of
+   *   the game's own takes the game's place, once the save is written. That page returns with
+   *   `history.back()`, which starts the game anew;
+   * - `'blocked'`: nothing opened — another site's page where no tab may open (it could refuse the
+   *   frame and leave neither), a touch the browser took away, or no web address at all.
+   *
+   * A run that a tool drives (a bot, a replay, `pix3 smoke`) stays in the game: it answers
+   * `'opened'` and logs the address.
+   */
+  async openPage(address: string): Promise<OpenPageResult> {
+    const host = platformHost.current;
+    if (host?.driven) {
+      console.info(`[platform] openPage: ${address} (not opened: a tool drives this run)`);
+      return 'opened';
+    }
+    const url = typeof document === 'undefined' ? null : pageUrl(address);
+    if (!url) {
+      console.error(`[platform] openPage: "${address}" is no web page.`);
+      return 'blocked';
+    }
+    if (!(await tabMayOpen())) return 'blocked';
+    if (adapterOpens(url.href) || openTab(url.href)) return 'opened';
+    if (url.protocol !== location.protocol || url.host !== location.host) return 'blocked';
+    const patience = new Promise(resolve => setTimeout(resolve, SAVE_BEFORE_LEAVING_MS));
+    await Promise.race([host?.saveNow(), patience]);
+    location.assign(url.href);
+    return 'replaced';
   },
 
   /** Tell the portal a level started (passed to the adapter as is). */

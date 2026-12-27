@@ -163,11 +163,11 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
   (`gameRoot.connect('score', this, this.onScore)`). Window listeners, store subscriptions and
   timers are still yours to clean up in `onDetach` ("Hosting an existing game", below). Keep the
   handler in a field (no `.bind(this)`) so an early manual `disconnect` gets the same function.
-- UI controls (`Button2D`, `Slider2D`, `Checkbox2D`, `Joystick2D`, …) emit `pressed` (touch
+- UI controls (`Button2D`, `Slider2D`, `Checkbox2D`, `InventorySlot2D`) emit `pressed` (touch
   went down inside), `released`, `click` (down and up inside — a completed tap),
   `pointerdown`, `pointerup`; `Checkbox2D` also `toggled`; `Label2D` emits
   `typewriter-complete`. Wire game buttons to `pressed` (instant); `click` can be
-  cancelled by sliding off — use it for menus and anything costly (purchases):
+  cancelled by sliding off — use it for menus, web pages and anything costly (purchases):
   `button.connect('click', this, this.onBuy)`.
 - What a button does or what an icon means goes in a hover tooltip, not on the screen:
   `core:Tooltip` (`config: { text: 'Probe: explore a zone' }` in the scene, or
@@ -351,7 +351,7 @@ the app goes to the background. `defineEvents(['level_start', 'level_complete'])
 typo'd name warn. Check what a run tracked: `pix3 smoke --json` / `pix3 play --json` → `analytics`
 (names, props, frames) — no sink needed.
 
-## Ads and level events (`platform`)
+## Ads, level events, web pages (`platform`)
 
 `import { platform } from '@pix3/runtime'` — a module, not `this.scene`. A rewarded ad:
 
@@ -368,6 +368,11 @@ and resumes it before the promise resolves; a scene change during the show ends 
 or mute around a show yourself. Without an adapter the dev page shows a placeholder sheet and a
 build answers `'unavailable'`. Test every branch: `pix3 play --ads reward` / `skip` /
 `unavailable`, or a list by show order (`--ads reward,unavailable`); `pix3 smoke --ads …` the same.
+
+**A web page** (the rules, a privacy text): `await platform.openPage('rules.html')` on a control's `click`,
+never `window.open` — `public/rules.html` beside the game, or a full `https://` address. `'opened'`: a tab.
+`'replaced'`: no tab may open here (a portal's frame), so your page took the game's place, the save written:
+give it a link that calls `history.back()`, shown when `history.length > 1`. `'blocked'`: tell the player.
 
 **A portal adapter in 30 lines** — one file of the game (`src/portal.ts`), imported by
 `src/main.ts` before `startGame`. The SDK names below are a made-up portal; map yours:

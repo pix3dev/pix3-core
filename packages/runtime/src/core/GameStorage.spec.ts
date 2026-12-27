@@ -259,4 +259,18 @@ describe('scene.storage in a run', () => {
     expect(JSON.parse(game.scene.storage.export())).toEqual({ version: 1, data: { best: 42 } });
     await game.disposeAsync();
   });
+
+  it('is written at once for a page that takes the place of the game (`platform.openPage`)', async () => {
+    localStorage.clear();
+    const game = await createHeadlessGame({
+      files: { 'scenes/main.pix3scene': "version: '1.0.0'\nroot:\n  - id: r\n    type: Group2D\n" },
+    });
+    game.runner.setStorage({ namespace: 'test-ns' });
+    await game.start('scenes/main.pix3scene');
+    game.scene.storage.set('best', 7);
+    expect(localStorage.getItem(KEY)).toBeNull();
+    await game.runner.saveNow();
+    expect(localStorage.getItem(KEY)).toBe('{"version":0,"data":{"best":7}}');
+    await game.disposeAsync();
+  });
 });

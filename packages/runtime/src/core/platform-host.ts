@@ -9,6 +9,12 @@ export type AdRunOutcome = 'reward' | 'skip' | 'unavailable';
 
 /** What `platform` needs of the runner. */
 export interface PlatformHost {
+  /** A tool plays this run (a test's settings, a recording or a replay, stepped time): no person. */
+  readonly driven: boolean;
+  /** A finger or a mouse button is down on the game. */
+  readonly pressing: boolean;
+  /** Write the game's save now; settles once it is written, or refused. */
+  saveNow(): Promise<void>;
   setPauseReason(reason: 'ad', paused: boolean): void;
   /** The next show's outcome from `RunOverrides.ads`, or null when the run does not set it. */
   takeAdRunOutcome(): AdRunOutcome | null;
