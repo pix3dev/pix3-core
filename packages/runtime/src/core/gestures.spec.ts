@@ -84,6 +84,10 @@ describe('GestureTracker', () => {
     // 75 units = 25 CSS px: a swipe.
     g.update([at3('down', 0)], null, 100);
     expect(g.update([at3('move', 75)], null, 116)).toMatchObject([{ type: 'swipe' }]);
+    // The game turns its picture finer under a finger that rests: x 100 is 300 now.
+    g.reset();
+    g.update([{ ...ev('down', 100, 0), unitsPerCssPx: 1 }], null, 200);
+    expect(g.update([at3('up', 300)], null, 216)).toMatchObject([{ type: 'tap', at: { x: 300 } }]);
   });
 
   it('a press a UI control holds is not a board tap or swipe (core-tests/game14)', () => {

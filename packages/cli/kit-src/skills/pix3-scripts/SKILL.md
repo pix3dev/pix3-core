@@ -105,7 +105,8 @@ export class Combo extends Script {
 (`dt` = scaled seconds; frozen during hitstop) → `onDetach()`. Parent components start
 before children's: a rules script on the root that drives a child's script (`board.newBoard()`)
 does it in **`onReady()`** — called once at the end of the first frame, after every component
-that started that frame ran `onStart` (its own first `onUpdate` has already run).
+that started that frame ran `onStart` (its own first `onUpdate` has already run). Removed and
+added again, a component starts again.
 
 ## Members of a Script
 
@@ -137,8 +138,8 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
 - 2D node props as fields: `width`, `height`, `opacity`, `zIndex`, `blendMode`. Assigning
   `width`/`height` resizes the drawn mesh on `Sprite2D`, `ColorRect2D`, `Button2D`, `Label2D`,
   `Group2D` … (the same setter the inspector uses). One trap that looks like "it did not resize":
-  a `Sprite2D` created without `width`/`height` takes the texture's natural size when the texture
-  loads — set both, or set them after the load.
+  a `Sprite2D` created without `width`/`height` takes the natural size of its first texture when that
+  loads, and draws a later one in the same box — set both, or set them after the load.
   `Label2D.setText(text)`; `Bar2D.maxValue`, `Bar2D.setValue(v)`; `Slider2D.value`,
   `Checkbox2D.checked`. Check types with `instanceof Label2D` (import the class).
 - **Assigning a display property redraws immediately** — no `setText` / `updateLabel` call
@@ -148,10 +149,10 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
   `label = text` plus clearing a bound `labelKey` (localization) and restarting the typewriter.
 - Create at runtime with the YAML property names, then parent it:
   `const r = new ColorRect2D({ id: 'flash', width: 100, height: 100, color: '#ffffff' }); parent.adoptChild(r);`
-  (also `Sprite2D({ id, texturePath: 'res://sprites/gem.svg', width, height })` — the texture
-  loads on `adoptChild`; `Label2D({ id, label, labelFontSize, labelColor })`, `Group2D`). A node
-  built without a `name` is named by its `id` — give each a readable one (`gem-3-5`), it is what
-  the editor's runtime tree and `pix3_scene` show.
+  (also `Sprite2D({ id, texturePath: 'res://sprites/gem.svg', width, height })`, `Group2D`,
+  `Label2D({ id, label, labelFontSize, labelColor })`). A file a node names loads by itself: on
+  `adoptChild`, and when you assign another in play — `sprite.texturePath = 'res://…'` (another model: another node).
+  Without a `name` a node is named by its `id`: give a readable one (`gem-3-5`), the runtime tree shows it.
 - A board whose pieces must not draw outside it (new gems falling in from above): put them
   under a `Group2D` with `clipChildren: true` sized to the board.
 
@@ -180,7 +181,7 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
 ## `this.scene`
 
 - Lookup: `findNode(q)`, `findNodeById`, `findNodeByName`, `findNodeByPath`,
-  `getRootNodes()`, `getViewportInfo()`, `isPortrait()`.
+  `getRootNodes()`, `getViewportInfo()` (the screen in CSS px), `isPortrait()`.
 - Pointer in 2D world space: `scene.screenToWorld2D(event)` for a `pointerEvents` entry (works
   for a tap that went down and up in one frame; `null` only when no scene is running);
   `scene.getPointer2DWorldPosition()` → `Vector2 | null` for the primary finger now.
@@ -188,14 +189,13 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
   (`parent` = node | query; prefab = a scene file with one root). Despawn: `n.queueFree()`.
   **What the designer sees:** a board a script spawns is empty in the editor's viewport outside
   Play. Split a board in two: the **backing cells** (the tiles that never move) are authored in
-  the scene — `instance:` of a cell prefab, 64 lines a `pix3 tree` reads at a glance — so the
-  designer sees and moves the grid. Do not type them: `npx pix3 grid scenes/main.pix3scene
-  --parent cells --prefab res://scenes/prefabs/cell.pix3scene --rows 8 --cols 8 --checker
-  '{"texture":{"type":"texture","url":"res://sprites/cell-b.svg"}}'` writes `cell-0-0` … `cell-7-7`
-  (step = the prefab's size, or `--step`; row 0 on top; `--replace` rewrites them after a change); the **pieces** (gems that are matched, fall and refill) are
-  spawned by the script into a separate `Group2D` above the cells (`clipChildren: true`), never
-  into the cell nodes. The script reads the cells' positions (or the same `cell × size` formula)
-  to place a piece, and taps land on the cell rect under it.
+  the scene as instances of a cell prefab, so the designer sees and moves the grid. Do not type
+  them: `npx pix3 grid scenes/main.pix3scene --parent cells --prefab res://scenes/prefabs/cell.pix3scene
+  --rows 8 --cols 8 --checker '{"texture":{"type":"texture","url":"res://sprites/cell-b.svg"}}'` writes
+  `cell-0-0` … `cell-7-7` (step = the prefab's size, or `--step`; row 0 on top; `--replace` rewrites
+  them after a change); the **pieces** (gems that are matched, fall and refill) are spawned by the
+  script into a separate `Group2D` above the cells (`clipChildren: true`), never into the cell nodes. It
+  places a piece by the cells' positions (or the same `cell × size` formula); taps land on the cell rect.
 - Scene change: `await scene.changeScene('res://scenes/menu.pix3scene', { transition: 'fade' | 'none', durationSec: 0.3, onLoaded })`
   (`durationSec` is each of fade-out and fade-in). State that must survive it is an autoload:
   `scene.getAutoload(GameState)` (recipe: `pix3-scene-format/project-files.md` → "An autoload").
@@ -237,7 +237,7 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
     `AnimatedSprite2D` / `Button2D` / `GeometryMesh` turns flat colour, alpha kept (authored
     `core:flash` restored after). Nothing to warm up: the first flash of a kind of node compiles its
     shader once per session, in that call; later hits, on any node of that kind, compile nothing.
-  - `popIn(target, { from: 0, duration: 0.4, ease: 'backOut' })` — `from` = start fraction of the node's resting scale (its scale when the pop first runs; an axis at 0 there rests at 1, so a node kept at `scale: [0, 0]` until its pop appears at full size). `easing` is accepted too.
+  - `popIn(target, { from: 0, duration: 0.4, ease: 'backOut' })` — `from` = start fraction of the node's resting scale: its scale when the pop starts, so set a new size first, then pop (an axis at 0 rests at its last resting scale, 1 the first time: a node kept at `scale: [0, 0]` until its pop appears at full size). `easing` is accepted too.
   - `flash({ color: '#ffffff', intensity: 1, durationSec: 0.2 })` — full-screen, no target; runs on
     the game's unscaled time (plays through a hitstop, stops with a pause).
   - `burst(anchor, { count: 14, speed: 260, spread: 2π, direction: π/2, lifeSec: 0.5, color | colors, sizePx: 10, gravityY: -600, fadeOut: true, additive: false, zIndex })` (angles in radians; `additive: true` is the neon look for a dark background — over bright sprites it burns to white; the sparks come from `scene.random`, so a seeded run repeats them).
@@ -252,7 +252,8 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
   at the origin (the starter's `design-area` moves into the safe area on a phone with a notch).
   Bursts and float text draw above everything in their layer (`zIndex` 1000 by default — pass a
   lower one to put an effect under something); a trail keeps 0, under the thing it follows. A
-  `scenes/ui/` overlay with a `CanvasLayer2D` root is a layer of its own, drawn above them.
+  `scenes/ui/` overlay with a `CanvasLayer2D` root is a layer of its own, drawn above them; in a
+  3D game, which has no 2D root, a bare point goes to the last overlay on screen.
   - `trail(node, { lifeSec: 0.35, widthPx: 14, color | colors, additive: true, zIndex, maxPoints: 48 })` → `trail.stop()`.
 
   `target` = node | query | `'camera'` | `'camera2d'`; `anchor` = node | query | `{ x, y }` — pass
@@ -283,9 +284,8 @@ that started that frame ran `onStart` (its own first `onUpdate` has already run)
   (`pix3 sfx coin`) too; takes come from `pix3 sound gen --all`, the human picks by ear — recipe:
   `pix3-scene-format/project-files.md` → "The game's sounds". `scene.audio.sfx()` has no file for
   the lab to replace: a quick try, not a sound that stays.
-  Sound cannot be proven audible from the bridge: the browser only starts Web Audio after
-  a real user gesture, and a synthetic click from chrome-devtools-mcp is not one. Report a sound as
-  "code path verified, audibility not" and ask the human to listen.
+  A tool's click is no user gesture, so the bridge cannot prove a sound audible: report "code path
+  verified, audibility not" and ask the human to listen.
 - Overlap queries without physics response: `scene.collision2d.overlapPoint(x, y, group?)`,
   `overlapCircle(x, y, r, group?)`, `overlapRect(cx, cy, w, h, group?)`, `raycast(…)` over
   nodes carrying `core:Hitbox2D` (tappers, collectors, dodgers).
@@ -415,7 +415,7 @@ keeps the first that counts (a reward after the close is ignored, no close in 60
 ## `this.input`
 
 - Per frame: `input.pointerEvents` → `{ type: 'down' | 'move' | 'up' | 'cancel', pointerId, x, y, pointerType, button }[]`
-  (`cancel` is not a tap; `x, y` in canvas units — `scene.screenToWorld2D(event)` for world;
+  (`cancel` is not a tap; `x, y` in canvas units, `input.unitsPerCssPx` to a CSS px — `scene.screenToWorld2D(event)` for world;
   `pointerType` `'mouse' | 'touch' | 'pen'`, `button` the one that started the press: 0 left/finger,
   2 right — for mouse-only bindings such as right-drag to pan; `buttons` the held mask now, 1 left
   2 right 4 middle: a right press during a left drag is only a `move` whose mask gained 2);
@@ -493,12 +493,6 @@ keeps the first that counts (a reward after the close is ignored, no close in 60
   handler is attached and `enabled`.
 - Ending a run belongs to the one script that owns the rules: call it; do not show the result
   overlay from a second place.
-- A root script's `onStart` calling a child script's method finds the child not started yet
-  (its lookups still `null`) — parents start first. Use `onReady()`.
-
-## Known gaps
-
-- `lit`'s `property` / `state` decorators are re-exported by `@pix3/runtime` but their types
-  are not bundled into `.pix3/types/` (they type-check as `any`); scripts do not need them.
-- Scripts reach engine internals only through `@pix3/runtime`'s public exports; anything the
+- A parent's `onStart` that calls a child's script finds it not started yet: use `onReady()`.
+- Scripts reach the engine only through `@pix3/runtime`'s public exports; anything the
   declarations do not show is not part of the contract.

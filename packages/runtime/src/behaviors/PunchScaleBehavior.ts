@@ -1,7 +1,6 @@
-import { Vector3 } from 'three';
-import { Script } from '../core/ScriptComponent';
 import { Node3D } from '../nodes/Node3D';
 import type { PropertySchema } from '../fw/property-schema';
+import { ScaleEffect } from './ScaleEffect';
 
 /** Which axes a punch scales: all alike, or one with the others compensating (squash & stretch). */
 export type PunchScaleAxis = 'all' | 'x' | 'y';
@@ -36,14 +35,13 @@ export interface PunchScaleOptions {
  * (trigger on a signal / play on start) or via `scene.juice.punchScale(node)`.
  *
  * The resting scale is captured on trigger (not construction), so it plays
- * correctly regardless of the node's authored scale and never drifts. Scale is about the node's
- * origin: a character whose origin is at its feet squashes onto the ground. A collider on the
- * same node deforms with it; put the picture on a child node to squash only the picture.
+ * correctly regardless of the node's authored scale and never drifts; a punch that starts while a
+ * pop or a punch still plays takes over with that effect's resting scale. Scale is about the
+ * node's origin: a character whose origin is at its feet squashes onto the ground. A collider on
+ * the same node deforms with it; put the picture on a child node to squash only the picture.
  */
-export class PunchScaleBehavior extends Script {
-  private active = false;
+export class PunchScaleBehavior extends ScaleEffect {
   private elapsed = 0;
-  private readonly baseScale = new Vector3(1, 1, 1);
   /**
    * The options of the {@link play} call playing now — for that punch only; what it omits is
    * read from the config every frame (so an inspector edit still lands). `null` for a
@@ -168,8 +166,6 @@ export class PunchScaleBehavior extends Script {
 
   override onDetach(): void {
     this.unbindTrigger();
-    this.restore();
-    this.active = false;
     super.onDetach();
   }
 
@@ -192,13 +188,8 @@ export class PunchScaleBehavior extends Script {
       return;
     }
     this.playing = options;
-    // Capture the resting scale only when idle so a re-trigger mid-punch does
-    // not latch onto an already-scaled value.
-    if (!this.active) {
-      this.baseScale.copy(this.node.scale);
-    }
+    this.baseScale.copy(this.takeScale(this.node));
     this.elapsed = 0;
-    this.active = true;
   }
 
   onUpdate(dt: number): void {
@@ -236,12 +227,6 @@ export class PunchScaleBehavior extends Script {
       this.baseScale.y * (axis === 'y' ? f : other),
       this.baseScale.z * (is3D ? other : 1)
     );
-  }
-
-  private restore(): void {
-    if (this.node && this.active) {
-      this.node.scale.copy(this.baseScale);
-    }
   }
 
   private bindTrigger(): void {

@@ -227,21 +227,6 @@ describe('Button2D script assignments (reactive schema properties)', () => {
     expect(material.color.getHex()).toBe(hexOf('#abcdef'));
   });
 
-  it('drops the stale loaded state texture when a script assigns a new ref', () => {
-    const { button } = createButton();
-    const material = getButtonMaterial(button);
-    const normalTexture = new Texture();
-    button.setStateTexture('normal', normalTexture);
-    expect(material.map).toBe(normalTexture);
-
-    // The old Texture no longer matches the ref; it must leave the screen immediately rather
-    // than keep rendering until the next scene load.
-    button.textureNormal = { type: 'texture', url: 'res://ui/other.png' };
-
-    expect(button.textureNormal?.url).toBe('res://ui/other.png');
-    expect(material.map).toBeNull();
-  });
-
   it('keeps a cleared state texture ref readable as null', () => {
     // Guards the field/getValue split: the schema getValue substitutes `{url: ''}` for the
     // Inspector, but the field must stay null after a clear or SceneSaver (which checks the

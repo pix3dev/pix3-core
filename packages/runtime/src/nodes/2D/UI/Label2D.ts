@@ -226,6 +226,7 @@ export class Label2D extends UIControl2D {
 
   override updateLabel(): void {
     const text = this.getDisplayText();
+    this.drawnText = text;
     if (text.length === 0) {
       this.renderState = null;
       this.typewriterActive = false;
@@ -415,7 +416,10 @@ export class Label2D extends UIControl2D {
           getValue: n => (n as Label2D).width,
           setValue: (n, v) => {
             const label = n as Label2D;
-            label.width = Math.max(0, Number(v) || 0);
+            const width = Math.max(0, Number(v) || 0);
+            // The same box again, from a script that writes it every frame, repaints nothing.
+            if (width === label.width) return;
+            label.width = width;
             label.updateLabel();
           },
         },
@@ -433,7 +437,9 @@ export class Label2D extends UIControl2D {
           getValue: n => (n as Label2D).height,
           setValue: (n, v) => {
             const label = n as Label2D;
-            label.height = Math.max(0, Number(v) || 0);
+            const height = Math.max(0, Number(v) || 0);
+            if (height === label.height) return;
+            label.height = height;
             label.updateLabel();
           },
         },
@@ -471,7 +477,8 @@ export class Label2D extends UIControl2D {
           setValue: (n, v) => {
             const label = n as Label2D;
             label.typewriterSpeed = Math.max(0, Number(v) || 0);
-            label.restartTypewriter();
+            if (label.typewriterSpeed > 0) label.restartTypewriter();
+            else label.skipTypewriter(); // switched off in the middle: the whole text shows
           },
         },
         {

@@ -1,4 +1,4 @@
-import { Vector2 } from 'three';
+import { Vector2, Vector3, type Object3D } from 'three';
 
 import { Node2D, type Node2DProps } from '../Node2D';
 import type { PropertySchema } from '../../fw/property-schema';
@@ -10,6 +10,9 @@ export interface Group2DProps extends Omit<Node2DProps, 'type'> {
   /** Clip the children's drawing to this group's rect (see {@link Group2D.clipChildren}). */
   clipChildren?: boolean;
 }
+
+const worldPos = new Vector3();
+const worldScale = new Vector3();
 
 export class Group2D extends Node2D {
   private _width: number;
@@ -31,7 +34,7 @@ export class Group2D extends Node2D {
    * axis-aligned): a match-3 board whose new gems fall in from above, an inventory strip, a ticker.
    * Applied in play mode each frame, so spawned children clip too; the editor viewport shows the
    * children unclipped. A nested clipping group or `ScrollContainer2D` wins over this one on its
-   * own subtree.
+   * own subtree. A control takes no press where it is cut away.
    */
   get clipChildren(): boolean {
     return this._clipChildren;
@@ -44,12 +47,37 @@ export class Group2D extends Node2D {
     }
   }
 
+  /** Whether a world point is inside the `width`×`height` rect the children are clipped to. */
+  isPointInViewportBounds(worldPoint: Vector2): boolean {
+    this.getWorldPosition(worldPos);
+    this.getWorldScale(worldScale);
+    return (
+      Math.abs(worldPoint.x - worldPos.x) <= (this._width * Math.abs(worldScale.x)) / 2 &&
+      Math.abs(worldPoint.y - worldPos.y) <= (this._height * Math.abs(worldScale.y)) / 2
+    );
+  }
+
+  override showsChildrenAt(worldPoint: Vector2): boolean | null {
+    return this.childrenToClip() ? this.isPointInViewportBounds(worldPoint) : null;
+  }
+
+  /** Whether this node's own clip is on `child` now: an outer clip leaves it alone then. */
+  clipsChild(_child: object): boolean {
+    return this.childClip?.active === true;
+  }
+
+  /** What is cut to this node's rect: the children under `clipChildren`, or null for nothing. */
+  protected childrenToClip(): readonly Object3D[] | null {
+    return this._clipChildren ? this.children : null;
+  }
+
   override tick(dt: number): void {
     super.tick(dt);
     // After the children's ticks: spawned this frame or moved, they are clipped before the render.
-    if (this._clipChildren) {
+    const clipped = this.childrenToClip();
+    if (clipped) {
       this.childClip ??= new ChildClip2D();
-      this.childClip.apply(this, this._width, this._height, this.children);
+      this.childClip.apply(this, this._width, this._height, clipped);
     }
   }
 

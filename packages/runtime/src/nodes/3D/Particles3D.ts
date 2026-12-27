@@ -20,6 +20,7 @@ import {
   Vector3,
 } from 'three';
 
+import { NodeFiles, picture } from '../../core/node-files';
 import { coerceTextureResource, type TextureResourceRef } from '../../core/TextureResource';
 import type { NodeBase } from '../NodeBase';
 import type { PropertySchema } from '../../fw/property-schema';
@@ -130,6 +131,7 @@ export class Particles3D extends Node3D {
   private readonly renderRoot: Mesh;
   private instancedMesh: InstancedMesh | null = null;
   private _blending: ParticleBlending;
+  protected override files: NodeFiles;
   private readonly material: MeshBasicMaterial;
   private instanceColorAttr: InstancedBufferAttribute;
   private instanceAlphaAttr: InstancedBufferAttribute;
@@ -226,6 +228,12 @@ export class Particles3D extends Node3D {
       side: DoubleSide,
     });
     this.configureMaterialForInstanceAlpha();
+    this.files = new NodeFiles(this, {
+      texture: picture({
+        path: () => this.texturePath,
+        show: texture => (texture ? this.setTexture(texture) : this.clearTexture()),
+      }),
+    });
 
     this.renderRoot = new Mesh();
     this.renderRoot.name = `${this.name}-Particles`;
@@ -282,19 +290,23 @@ export class Particles3D extends Node3D {
   }
 
   set texturePath(value: string | null) {
-    this.texture = coerceTextureResource(value);
+    this.setTextureResource(value);
   }
 
+  /** Give the particles another picture: in a running scene it loads at once. */
   setTextureResource(value: unknown): void {
     this.texture = coerceTextureResource(value);
+    this.refreshFiles();
   }
 
   setTexture(texture: Texture): void {
+    this.files.shown('texture');
     this.material.map = texture;
     this.material.needsUpdate = true;
   }
 
   clearTexture(): void {
+    this.files.shown('texture');
     this.material.map = null;
     this.material.needsUpdate = true;
   }
@@ -620,9 +632,12 @@ export class Particles3D extends Node3D {
 
     this.activeCount = visibleCount;
     this.instancedMesh.count = visibleCount;
-    this.instancedMesh.instanceMatrix.needsUpdate = true;
-    this.instanceColorAttr.needsUpdate = true;
-    this.instanceAlphaAttr.needsUpdate = true;
+    // Nothing alive, nothing drawn: an upload would only read as a changed picture (paint policy).
+    if (visibleCount > 0) {
+      this.instancedMesh.instanceMatrix.needsUpdate = true;
+      this.instanceColorAttr.needsUpdate = true;
+      this.instanceAlphaAttr.needsUpdate = true;
+    }
 
     this.flushSubEmission();
   }
@@ -1026,6 +1041,11 @@ export class Particles3D extends Node3D {
   /** Rebuild the trail ribbon geometry, camera-facing, in the current sim space. */
   private updateTrailGeometry(cameraPosition: Vector3): void {
     if (!this.trailEnabled || !this.trailMesh || !this.trailData) {
+      return;
+    }
+    // No particle drawn, no ribbon: hidden rather than rebuilt empty at every draw.
+    this.trailMesh.visible = (this.instancedMesh?.count ?? 0) > 0;
+    if (!this.trailMesh.visible) {
       return;
     }
     const segments = this.trailSegments;

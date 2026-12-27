@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Mesh, type PlaneGeometry } from 'three';
+import { Mesh, Texture, type MeshBasicMaterial, type PlaneGeometry } from 'three';
 
 import { reactiveSchemaPropertyNames } from '../../fw/reactive-schema-properties';
 import { Sprite3D } from './Sprite3D';
@@ -112,6 +112,17 @@ describe('Sprite3D script assignments', () => {
 
     expect(sprite.width).toBe(2);
     expect(planeParameters(sprite).width).toBe(2);
+  });
+
+  it('is its colour without a picture, and the picture in its own colours with one', () => {
+    const sprite = new Sprite3D({ id: 's10', color: '#ff0000' });
+    const { material } = sprite.getObjectByProperty('isMesh', true) as Mesh;
+    const color = (): string => (material as MeshBasicMaterial).color.getHexString();
+    expect(color()).toBe('ff0000');
+    sprite.setTexture(new Texture());
+    expect(color()).toBe('ffffff');
+    sprite.clearTexture();
+    expect(color()).toBe('ff0000');
   });
 
   it('installs reactive accessors for the schema-backed plain fields', () => {

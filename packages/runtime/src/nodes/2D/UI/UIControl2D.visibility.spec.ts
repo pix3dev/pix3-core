@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { Button2D } from './Button2D';
+import { ScrollContainer2D } from './ScrollContainer2D';
+import { Slider2D } from './Slider2D';
+import { ColorRect2D } from '../ColorRect2D';
 import { Group2D } from '../Group2D';
 import { InputService } from '../../../core/InputService';
 
@@ -91,6 +94,75 @@ describe('UIControl2D visibility gate', () => {
 
     expect(rig.seen).toEqual([]);
     expect(rig.input.isHoveringUI).toBe(false);
+  });
+
+  it('takes no input where a clipping group cuts it away', () => {
+    const rig = createRig();
+    // The panel's rect ends at x = 60 of the world; the button spans -40…40 round 50.
+    rig.panel.setSize(120, 200);
+    rig.button.position.x = 50;
+    const tapAt = (worldX: number): string[] => {
+      rig.seen.length = 0;
+      rig.input.pointerPosition.set(100 + worldX, 100);
+      rig.input.isPointerDown = true;
+      rig.button.tick(1 / 60);
+      rig.input.isPointerDown = false;
+      rig.button.tick(1 / 60);
+      return [...rig.seen];
+    };
+    expect(tapAt(75)).toContain('click');
+
+    rig.panel.clipChildren = true;
+    expect(tapAt(75)).toEqual([]);
+    expect(tapAt(30)).toContain('click');
+
+    // A clip inside a clip: the inner one alone decides what is drawn, and what is pressed.
+    const inner = new Group2D({ id: 'inner', width: 200, height: 200, clipChildren: true });
+    rig.panel.add(inner);
+    inner.add(rig.button);
+    expect(tapAt(75)).toContain('click');
+
+    // Not so in a list: what a card with a clip draws past the window lies under a header.
+    const list = new ScrollContainer2D({ id: 'list', width: 120, height: 200 });
+    list.add(inner);
+    expect(tapAt(75)).toEqual([]);
+    expect(tapAt(30)).toContain('click');
+    rig.button.position.x = 75;
+    expect(rig.button.invokeInteraction('click')).toBe(false);
+  });
+
+  it('a wall takes the press only where a clipping group shows it', () => {
+    const root = new Group2D({ id: 'root', width: 200, height: 200 });
+    const rig = createRig();
+    root.add(rig.button);
+    const list = new Group2D({ id: 'list', width: 20, height: 200, clipChildren: true });
+    const wall = new ColorRect2D({ id: 'row', width: 200, height: 200, blocksPointerInput: true });
+    wall.input = rig.input;
+    list.add(wall);
+    root.add(list); // painted over the button
+    tapCentre(rig);
+    expect(rig.seen).toEqual([]);
+
+    list.position.x = 90; // the wall still spans the button, cut away there
+    rig.input.beginFrame();
+    tapCentre(rig);
+    expect(rig.seen).toContain('click');
+  });
+
+  it.each([
+    ['a clipping group', new Group2D({ id: 'g', width: 200, height: 40, clipChildren: true })],
+    ['a list', new ScrollContainer2D({ id: 'l', width: 200, height: 40 })],
+  ])('a slider held inside %s follows the finger out of it', (_where, panel) => {
+    const slider = new Slider2D({ id: 'volume', width: 100, height: 20, minValue: 0, maxValue: 1 });
+    panel.add(slider);
+    const input = createInput();
+    slider.input = input;
+    input.pointerPosition.set(100, 100);
+    input.isPointerDown = true;
+    slider.tick(1 / 60);
+    input.pointerPosition.set(150, 180); // far below the panel's rect
+    slider.tick(1 / 60);
+    expect(slider.value).toBe(1);
   });
 
   it('comes back to life when the panel is shown again', () => {

@@ -553,11 +553,7 @@ export class Joystick2D extends Node2D implements Interactive {
 
   private updateVisibility(dt: number): void {
     const delta = this.visibilityTarget - this.visibilityAlpha;
-    if (Math.abs(delta) <= Number.EPSILON) {
-      this.visibilityAlpha = this.visibilityTarget;
-      this.applyVisibility();
-      return;
-    }
+    if (delta === 0) return; // settled, and the last step of the fade has applied it
 
     const safeDt = Math.min(dt, 1 / 30);
     const step = Joystick2D.FADE_SPEED * safeDt;

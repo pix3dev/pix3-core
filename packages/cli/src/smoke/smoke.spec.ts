@@ -561,10 +561,10 @@ export class Count extends Script {
     expect(report.logs.lines.some(line => line.includes('game scene is running'))).toBe(true);
   });
 
-  it('reports a missing res:// file as a warning, not an error', async () => {
+  it('reports a file that is missing or does not read as a warning, not an error', async () => {
     const root = project({
       'scenes/main.pix3scene': scene(
-        component('core:Hitbox2D'),
+        component('user:Board'),
         `      - id: coin
         type: Sprite2D
         name: Coin
@@ -574,7 +574,17 @@ export class Count extends Script {
           texture:
             type: texture
             url: res://sprites/missing-coin.png
+      - id: puff
+        type: AnimatedSprite2D
+        name: Puff
+        properties:
+          animationResourcePath: res://puff.pix3anim
 `
+      ),
+      'puff.pix3anim': 'clips: [',
+      'scripts/Board.ts': script(
+        'Board',
+        "  onStart(): void {\n    console.warn('[Board] Error loading level 3: there are two');\n  }"
       ),
     });
     const report = asReport(await runSmoke({ projectRoot: root, scene: MAIN, frames: 5 }));
@@ -582,8 +592,17 @@ export class Count extends Script {
     expect(report.warnings).toEqual([
       expect.objectContaining({
         code: 'W_SMOKE_MISSING_RESOURCE',
-        message: expect.stringContaining('res://sprites/missing-coin.png'),
+        message:
+          'res://sprites/missing-coin.png does not exist ([Sprite2D] Error loading texture for ' +
+          'Sprite2D "coin" from "res://sprites/missing-coin.png").',
       }),
+      expect.objectContaining({
+        code: 'W_SMOKE_LOADER',
+        message: expect.stringMatching(
+          /^\[AnimatedSprite2D\] Error loading animation for AnimatedSprite2D "puff" from "res:\/\/puff\.pix3anim":/
+        ),
+      }),
+      expect.objectContaining({ code: 'W_SMOKE_CONSOLE_WARN' }), // the script's own words
     ]);
     expect(smokeExitCode(report)).toBe(0);
   });

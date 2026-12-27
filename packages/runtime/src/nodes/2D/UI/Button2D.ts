@@ -16,11 +16,13 @@ import {
   buildSkinGeometry,
   isSliceBorderEmpty,
   normalizeSliceBorder,
+  sameSliceBorder,
   type SliceBorder2D,
 } from '../../../core/nine-slice-skin';
 import { getNaturalTextureSize } from '../../../core/texture-natural-size';
 import { BATCHABLE_2D_KEY } from '../../../core/batch-2d';
 import { getActiveLocalization } from '../../../core/localization/active-localization';
+import { NodeFiles, picture, type NodeFile } from '../../../core/node-files';
 
 export type Button2DSpriteState = 'normal' | 'hover' | 'pressed' | 'disabled';
 
@@ -49,8 +51,8 @@ export interface Button2DProps extends UIControl2DProps {
  * Skin: each interaction state (normal/hover/pressed/disabled) may set its own
  * sprite. A missing state sprite falls back to the normal sprite; with no sprites
  * at all the button keeps its flat-color behavior (backgroundColor/hoverColor/
- * pressedColor). The actual Texture objects are supplied post-construction by the
- * SceneLoader (nodes have no asset loader); the schema stores only resource refs.
+ * pressedColor). The schema stores resource refs; the pictures load by themselves
+ * (see `NodeBase.loadFiles`), also when a script assigns another one.
  */
 export class Button2D
   extends UIControl2D
@@ -81,8 +83,11 @@ export class Button2D
    */
   sliceBorder: SliceBorder2D;
 
+  protected override files: NodeFiles;
   private buttonMesh: Mesh;
   private buttonMaterial: MeshBasicMaterial;
+  /** The insets the skin is cut with now: {@link tick} compares. */
+  private cutBorder: SliceBorder2D;
   /** Per-instance 9-slice geometry while sliced; null = the shared unit quad. */
   private skinGeometry: BufferGeometry | null = null;
   /** Natural size of the skin texture currently on the material (0 = unknown). */
@@ -115,6 +120,7 @@ export class Button2D
     this.textureDisabled = coerceTextureResource(props.textureDisabled ?? null);
     this.stateTextureKeys = { ...(props.stateTextureKeys ?? {}) };
     this.sliceBorder = normalizeSliceBorder(props.sliceBorder);
+    this.cutBorder = { ...this.sliceBorder };
 
     // Create button mesh. Size lives on mesh.scale over the shared unit quad
     // so the skin can be quad-batched (see SHARED_UNIT_QUAD_GEOMETRY).
@@ -124,11 +130,18 @@ export class Button2D
       opacity: 1.0,
       depthTest: false,
     });
-    this.registerSkinMaterial(this.buttonMaterial);
+    this.registerOpacityMaterial(this.buttonMaterial);
     this.buttonMesh = new Mesh(SHARED_UNIT_QUAD_GEOMETRY, this.buttonMaterial);
     this.buttonMesh.scale.set(this.width, this.height, 1);
     this.buttonMesh.renderOrder = 999;
     this.add(this.buttonMesh);
+    this.files = new NodeFiles(this, {
+      // The normal skin is the button's look: without it a flat quad would show first.
+      normal: { ...this.stateFile('normal'), mesh: this.buttonMesh },
+      hover: this.stateFile('hover'),
+      pressed: this.stateFile('pressed'),
+      disabled: this.stateFile('disabled'),
+    });
     // Sets the geometry (unit quad or 9-slice patch) and the batching opt-out.
     this.applySkinGeometry();
 
@@ -204,6 +217,8 @@ export class Button2D
 
   override tick(dt: number): void {
     super.tick(dt);
+    // After the scripts: `button.sliceBorder.left = 14` runs no setter.
+    if (!sameSliceBorder(this.cutBorder, this.sliceBorder)) this.applySkinGeometry();
     this.effectStack.tick(dt);
     this.updatePointerStateFromInput();
   }
@@ -227,28 +242,26 @@ export class Button2D
     this.refreshSkinState();
   }
 
-  /**
-   * Route the legacy base skin texture (UIControl2D.texturePath) through state
-   * resolution so its async load callback cannot clobber a state-specific map.
-   */
-  protected override applySkinTexture(texture: Texture | null): void {
-    this.skinTexture = texture;
-    this.refreshSkinState();
+  private stateFile(state: Button2DSpriteState): NodeFile {
+    return picture({
+      path: () => this.getEffectiveStateTexturePath(state),
+      show: texture => this.setStateTexture(state, texture),
+    });
   }
 
-  /** Assign the loaded Texture for a state (called by SceneLoader after loading). */
+  /** Show a loaded Texture for a state; null takes it off. */
   setStateTexture(state: Button2DSpriteState, texture: Texture | null): void {
     if (texture) {
       // sRGB + mipmaps disabled (see configure2DTexture for the why).
       configure2DTexture(texture);
     }
     this.stateTextures[state] = texture;
+    this.files.shown(state);
     this.refreshSkinState();
   }
 
   private resolveStateTexture(): Texture | null {
-    // Legacy single-skin texture acts as the effective-normal fallback.
-    const normal = this.stateTextures.normal ?? this.skinTexture;
+    const normal = this.stateTextures.normal;
     if (!this.enabled) {
       return this.stateTextures.disabled ?? normal;
     }
@@ -339,6 +352,7 @@ export class Button2D
    * batched 9-slice would collapse back into a single stretched quad.
    */
   private applySkinGeometry(): void {
+    this.cutBorder = { ...this.sliceBorder };
     if (isSliceBorderEmpty(this.sliceBorder)) {
       if (this.skinGeometry) {
         this.skinGeometry.dispose();
@@ -376,8 +390,8 @@ export class Button2D
   /**
    * The texture path that should actually be loaded for a state: the locale
    * table's `sprites[stateTextureKeys[state]]` for the active locale, else the
-   * authored state texture ref. Single source of truth for the SceneLoader and
-   * the locale-change re-resolve walk.
+   * authored state texture ref; the normal state also takes {@link texturePath}. The
+   * one answer, for the button's own loading and the editor viewport proxy.
    */
   getEffectiveStateTexturePath(state: Button2DSpriteState): string | null {
     const key = this.stateTextureKeys[state];
@@ -387,7 +401,7 @@ export class Button2D
     }
     switch (state) {
       case 'normal':
-        return this.textureNormal?.url ?? null;
+        return this.textureNormal?.url ?? this.texturePath;
       case 'hover':
         return this.textureHover?.url ?? null;
       case 'pressed':
@@ -409,43 +423,31 @@ export class Button2D
 
   private setStateTextureKey(state: Button2DSpriteState, value: unknown): void {
     const key = String(value ?? '');
-    if ((this.stateTextureKeys[state] ?? '') === key) return;
     if (key) {
       this.stateTextureKeys[state] = key;
     } else {
       delete this.stateTextureKeys[state];
     }
-    // The loaded Texture may no longer match; the SceneLoader / locale walk
-    // reloads from the effective path on the next load or locale change.
+    this.refreshFiles();
   }
 
   private setStateTextureRef(state: Button2DSpriteState, value: unknown): void {
     const ref = coerceTextureResource(value);
-    let previous: TextureResourceRef | null = null;
     switch (state) {
       case 'normal':
-        previous = this.textureNormal;
         this.textureNormal = ref;
         break;
       case 'hover':
-        previous = this.textureHover;
         this.textureHover = ref;
         break;
       case 'pressed':
-        previous = this.texturePressed;
         this.texturePressed = ref;
         break;
       case 'disabled':
-        previous = this.textureDisabled;
         this.textureDisabled = ref;
         break;
     }
-    if (previous?.url !== ref?.url) {
-      // The previously loaded Texture no longer matches the ref; drop it.
-      // SceneLoader reloads from the ref on the next scene load / play.
-      this.stateTextures[state] = null;
-      this.refreshSkinState();
-    }
+    this.refreshFiles();
   }
 
   static getPropertySchema(): PropertySchema {

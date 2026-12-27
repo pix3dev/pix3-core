@@ -175,7 +175,7 @@ mistake it exists to prevent: build the whole game out of coloured rects, then s
 - Centred on its own origin, like every 2D node — `position` is the rect's centre, not a corner.
 - `opacity` comes from `Node2D` and multiplies the fill; there is no separate alpha property.
 - No texture, no nine-slice: for a panel with a border use `TiledSprite2D` in `nine-slice` mode.
-- Set `blocksPointerInput: true` on a modal's full-screen dim backdrop. Controls painted above it still respond; controls below it cannot hover or activate. A hidden backdrop (including a hidden ancestor) blocks nothing. Opacity does not affect blocking, so opening and closing fades keep the modal isolated.
+- Set `blocksPointerInput: true` on a modal's full-screen dim backdrop. Controls painted above it still respond; controls below it cannot hover or activate. A hidden backdrop (including a hidden ancestor) blocks nothing, nor does one where a clip cuts it away. Opacity does not affect blocking, so opening and closing fades keep the modal isolated.
 
 ---
 
@@ -192,17 +192,22 @@ A 2D image display node. Renders a textured quad that always faces the camera.
 | `texture`           | texture | null           | Texture resource (`{ type: texture, url: res://… }`); a legacy `texturePath` string is still accepted on load          |
 | `textureKey`        | string  | ""             | Localization sprite key; when it resolves, the localized path wins over `texture`                                      |
 | `anchor`            | vector2 | [0.5, 0.5]     | Normalized pivot the image is positioned around                                                                        |
-| `width`             | number  | texture width  | Display width in pixels; when unset it takes the texture's natural width on load (64 placeholder until then)           |
-| `height`            | number  | texture height | Display height in pixels; when unset it takes the texture's natural height on load (64 placeholder until then)         |
+| `width`             | number  | texture width  | Display width in pixels; when unset it takes the first texture's natural width on load (64 placeholder until then)     |
+| `height`            | number  | texture height | Display height in pixels; when unset it takes the first texture's natural height on load (64 placeholder until then)   |
 | `aspectRatioLocked` | boolean | false          | Keep width/height at the texture's aspect ratio while resizing                                                         |
 | `fit` | string | stretch | How the image fills the box: `stretch` (distort), `contain` (whole image at its aspect, centred), `cover` (fill the box, crop the overflow — a full-screen background) |
-| `color`             | color   | #ffffff        | Constructor-only placeholder colour shown before the texture loads; reset to white on load, not in the schema or saved |
+| `color`             | color   | #ffffff        | Constructor-only: the flat colour of a sprite with no texture, or whose texture did not load; not in the schema or saved |
 
 **Usage Notes:**
 
 - Supports PNG, JPG, WebP textures
 - Aspect ratio is controlled by width/height properties
 - Texture is scaled to fit the specified dimensions
+- From a script: `sprite.texturePath = 'res://…'` shows another picture (the old one stays until it is
+  loaded) at the size the sprite has, `null` takes it off and leaves the flat `color`;
+  `sprite.setTexture(texture)` puts one on by hand, and `sprite.resetToOriginalSize()` after that
+  gives the sprite the size of the picture it shows. The same holds for every node that names a file: `docs/nodes-and-systems.md` → "A file a
+  node names loads by itself".
 
 ---
 
@@ -238,7 +243,7 @@ the corners. This is the engine's nine-slice.
 - `three-slice-h` is the right mode for a horizontal bar (left cap · middle · right cap); only the
   left/right borders matter.
 
-- Built by a script (`new TiledSprite2D({ texturePath, patchMode: 'nine-slice', sliceBorder, width, height })`), the node loads its texture when `adoptChild` puts it into the running scene, as `Sprite2D` does — a plate behind HUD content made in code. A new `texturePath` in a running scene loads at once.
+- Built by a script (`new TiledSprite2D({ texturePath, patchMode: 'nine-slice', sliceBorder, width, height })`), the node loads its texture when `adoptChild` puts it into the running scene, as every node loads its files — a plate behind HUD content made in code. A new `texturePath` in a running scene loads at once.
 
 ---
 
@@ -271,7 +276,14 @@ node, use the `core:AnimationPlayer` behaviour.
 
 - Frame timing lives in the clip (per-frame duration multipliers), not on the node — there is no
   `fps` property here, unlike [AnimatedSprite3D](#animatedsprite3d).
-- `freeOnFinish` + a one-shot clip is the whole "spawn an explosion" pattern: no script needed.
+- `freeOnFinish` + a one-shot clip is the whole "spawn an explosion" pattern: no script needed. The
+  node appears when all its pictures are there and plays from the first frame then, so a one-shot is
+  never half over by the time it shows.
+- Another `animationResourcePath` in play: the last picture stands until the new animation is there,
+  and `play()` called meanwhile, a `currentFrame` written meanwhile, `animation-finished` and
+  `freeOnFinish` are about the new one. A clip of the same name goes on from its frame (a change of
+  costume), and a finished one-shot stays finished: to play the new animation from its start, call
+  `play(name, { restart: true })` right after the assignment.
 - `sizeMode: native` is what you want for a trimmed spritesheet whose frames differ in size.
 - **Scripts switch clips with `play(name?, { restart? })`**, not by writing `currentClip`. It
   returns `false` (and changes nothing) for a clip the loaded resource does not have — no silent
@@ -309,7 +321,8 @@ a **scene root** and as any panel that lays out its children.
 - `clipChildren: true` masks the subtree to the group's rect (axis-aligned, centred on the group)
   — a match-3 board whose new pieces fall in from above, an inventory strip, a ticker. Applied
   every frame in play, spawned children included; the editor viewport draws them unclipped. A
-  nested clipping group or `ScrollContainer2D` wins on its own subtree (no intersection).
+  nested clipping group or `ScrollContainer2D` wins on its own subtree (no intersection). A control
+  takes no press where it is cut away.
 
 ---
 
@@ -503,7 +516,7 @@ A multiline text label for 2D UI. Wraps text to a fixed box, aligns it in both a
 - **Glow/outline are canvas-drawn** (`ctx.shadowBlur` passes + a `strokeText` underlay), not post-processing — which is exactly why HUD text can glow: a `CanvasLayer2D` subtree is drawn _after_ the post-processing composer and can never bloom. Both are off by default, so existing scenes are unchanged.
 - Turning either on grows the label's canvas (and the mesh showing it) by a bleed on each side so the blur/stroke isn't clipped; the tap target stays the authored box.
 - `glowStrength` 1 is a subtle halo, 2–3 reads as neon (each whole step adds an additive shadow pass, capped at 3); the blur scales with `labelFontSize`, so a HUD label and a title glow proportionally. Layering, bottom to top: drop shadow, glow, outline, fill — the outline stays crisp over the halo, so a glowing caption with an outline keeps its edge over a busy background (the glow used to be drawn over the outline and washed it out: core-tests/game11).
-- Scripts: `setText(text)` replaces the text and restarts the typewriter; `skipTypewriter()` completes it instantly; `restartTypewriter()` replays it; `isTyping` reports progress; the node emits `'typewriter-complete'` when the reveal finishes.
+- Scripts: `setText(text)` replaces the text and restarts the typewriter; `skipTypewriter()`, or `typewriterSpeed = 0`, completes it instantly; `restartTypewriter()` replays it; `isTyping` reports progress; the node emits `'typewriter-complete'` when the reveal finishes.
 - The typewriter runs in play mode only (it advances in `tick`); the editor viewport always shows the full text.
 
 ---
@@ -684,8 +697,9 @@ A specialized slot control for inventory systems. Supports drag-and-drop for ite
 | `width`            | number  | 60             | Slot size (20..200)                               |
 | `height`           | number  | 60             | Slot size (20..200)                               |
 | `backdropColor`    | color   | #555555        | Slot background                                   |
+| `texturePath`      | string  | ""             | `res://` picture in place of the flat background  |
 | `borderColor`      | color   | #888888        | Border colour                                     |
-| `borderWidth`      | number  | 2              | Border thickness, px                              |
+| `borderWidth`      | number  | 2              | Frame round the slot, px outside `width`×`height` |
 | `quantity`         | number  | 0              | Stack count shown in the corner (≥ 0)             |
 | `showQuantity`     | boolean | true           | Draw the count                                    |
 | `quantityFontSize` | number  | 12             | Count text size, px                               |
@@ -744,7 +758,16 @@ optional themeable scrollbar. Use it for inventories, leaderboards, long setting
 
 **Usage Notes:**
 
-- Script API: `scrollBy(delta)`, `scrollTo(offset)`, `fling(velocity)`, and the `scrollY` accessor.
+- The rows stand where you put them, in the container's own `flow` (leave its `autoSize` off: it
+  grows the window to the content, and nothing is left to scroll), or on anchors, e.g. one content
+  group pinned to the top. `scrollY` is added to that place every frame, so `position.y` of a row in
+  a scrolled list says where the row shows; a row you put in, new or taken out before, is placed
+  as if the list were not scrolled.
+- One child stays: a background stretched over the window's height (`verticalAlign: stretch`, no
+  taller than the window). A header goes beside the list, not in it.
+- From a script, `list.scrollY = 240` jumps there (clamped to the content). To scroll as a finger
+  does, from a test or a tutorial: `list.invokeInteraction('scrollBy', { delta: 240 })`,
+  `('scrollTo', { offset: 240 })`, `('fling', { velocity: 900 })`.
 - The scrollbar meshes carry the 2D overlay flag, so they float above the container's _children_
   rather than being painted under them.
 - Vertical only. A horizontal carousel is a `Group2D` with a flow row and your own drag script.
@@ -1160,6 +1183,9 @@ A node that loads and displays external 3D models in GLB or GLTF format.
 - Path uses `res://` protocol for project resources
 - Can contain multiple meshes, materials, and animations
 - Animations can be played via script components
+- `src` is given once: another model is another node. Built by a script
+  (`new MeshInstance({ id, src: 'res://…' })`), the model loads when `adoptChild` puts the node into the
+  running scene; `await node.loadFiles()` before using its clips or its size
 
 ---
 
@@ -1217,6 +1243,8 @@ Raises the floor of a scene so unlit faces are not pure black.
 **Usage Notes:**
 
 - Position and rotation are inert: ambient light has no direction and no origin.
+- From a script the three.js light inside holds them: `ambient.light.intensity = 2`,
+  `ambient.light.color.set('#ffd9a0')`.
 - Flattens everything it touches. Use it under a `DirectionalLightNode`, not instead of one; for a
   fill with some sense of sky and ground, prefer [HemisphereLightNode](#hemispherelightnode).
 - Authored colours convert exactly once — never call `convertSRGBToLinear` on the hex you set.
@@ -1241,6 +1269,8 @@ surface's normal. An outdoor scene's fill light, and a much better default than 
 **Usage Notes:**
 
 - No shadows and no falloff, like ambient — it is a fill, not a key light.
+- From a script the three.js light inside holds them: `sky.light.intensity = 2`,
+  `sky.light.color` (the sky) and `sky.light.groundColor`.
 - A warm `skyColor` with a cool `groundColor` (or the reverse) reads as outdoor bounce for free.
 
 ---
@@ -1265,6 +1295,8 @@ A light source that emits parallel rays in a single direction, like the sun. Ill
 - Good for outdoor lighting and sun simulation
 - Constant illumination regardless of distance
 - Shadow map size is auto-calculated
+- From a script the three.js light inside holds the look: `sun.light.intensity = 2`,
+  `sun.light.color.set('#ffd9a0')`. `sun.castShadow = false` works on the node.
 
 ---
 
@@ -1290,6 +1322,8 @@ A light source that emits rays in all directions from a single point. Like a lig
 - Use `distance` to limit effective range
 - Decay of 2 is physically accurate
 - Good for lamps, candles, torches
+- From a script: `lamp.light.intensity = 2`, `lamp.light.color`, `.distance`, `.decay` (the three.js
+  light inside). `lamp.castShadow = false` works on the node.
 
 ---
 
@@ -1316,6 +1350,8 @@ A light source that emits a cone of light in a specific direction. Like a flashl
 - Penumbra creates soft edge transitions
 - Angle controls the cone width
 - Good for stage lights, flashlights, focused lighting
+- From a script: `spot.light.intensity = 2`, `spot.light.color`, `.distance`, `.penumbra`, `.decay`,
+  and `.angle` in radians (the three.js light inside). `spot.castShadow = false` works on the node.
 - Target direction is determined by node rotation
 
 ---
@@ -1376,6 +1412,10 @@ frame rate.
 - `billboard` defaults to true here and false on `Sprite3D` — an explosion wants to face you, a
   poster on a wall does not.
 - `loop: false` + `freeOnFinish: true` is the fire-and-forget 3D hit effect.
+- `frames` — the pictures, `[{ type: 'texture', url: 'res://…' }, …]` — is assigned whole from a script
+  (`sprite.frames = […]`, not an element): they load at once, the last picture of the old list stands
+  until all of them are there, and the new list plays from its first frame. A new node appears, and
+  starts to play, when all its pictures are there.
 
 ---
 

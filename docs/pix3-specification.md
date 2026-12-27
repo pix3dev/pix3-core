@@ -1,8 +1,8 @@
 # Pix3 — Technical Specification
 
-Version: 2.12
+Version: 2.13
 
-Date: 2026-12-26
+Date: 2026-12-27
 
 > **Reading this doc economically (agents):** it is long — don't load the whole
 > file. `Grep` the heading _text_ below, then `Read` with `offset`/`limit`.
@@ -299,6 +299,7 @@ All script components implement the `ScriptComponent` interface with the followi
 
 - `onAttach(node: NodeBase)`: Called when the script component is attached to a node. Use this to initialize references and set up state.
 - `onStart()`: Called on the first frame after attachment, before `onUpdate`. Use this for initialization that depends on the scene being fully loaded.
+- `onReady()`: Called once at the end of the component's first frame, after every component that started that frame has run its `onStart`. A component needs no `onStart` of its own for it.
 - `onUpdate(dt: number)`: Called every frame with delta time in seconds. Use this to update state and animate properties.
 - `onDetach()`: Called when the script component is detached from a node or scene is unloaded. Use this to clean up resources and remove event listeners.
 - `resetStartedState()`: Called when detaching to allow re-initialization on next attach.
@@ -469,9 +470,11 @@ game time accumulates separately.
   a variant compiles (in that call) — however many flashed nodes are freed after. A node leaves
   the 2D batcher only while its flash plays.
 - `popIn(target, { from, duration, easing })` — spawn pop from `from`× up to the
-  authored scale with an overshoot easing. Preset: `core:PopIn` (plays on start). The resting
-  scale is the node's scale when the pop first runs; an axis at 0 there rests at 1, so a node
-  kept at scale 0 until its pop appears.
+  resting scale with an overshoot easing. Preset: `core:PopIn` (plays on start). The resting
+  scale is the node's scale when the pop starts, taken anew by every pop, so a node the game has
+  resized pops to its new size; an axis at 0 rests where it did before, at 1 the first time, so a
+  node kept at scale 0 until its pop appears. One of the two scale effects plays on a node at a
+  time: a pop or a punch that starts while another plays takes over with that one's resting scale.
 - `flash({ color, intensity, durationSec })` — full-screen impact flash overlay,
   independent of the fade-to-black overlay and run on real time (plays during a
   hitstop).
@@ -958,7 +961,7 @@ root:
 
 The `properties` block allows overriding base prefab values. Overrides are tracked separately from the base values.
 
-An instance is a clone rebuilt from the prefab's schema values **plus the blocks the disk format nests** (`SceneLoader.captureCloneProperties`): `layout:` / `flow:` of a 2D node and `material:` of a `GeometryMesh` / `InstancedMesh3D`. Without the `material:` block every mesh of an instance came out in the default blue PBR material (found on Skyways' island prefabs, 2026-11-13). An `initiallyVisible` the prefab did not author is not carried either: the schema reads it as `visible`, and kept on the clone it made play undo an instance's `visible` override of an inner node. `SceneLoader.instance-material.spec.ts` pins both.
+An instance is a clone rebuilt from **everything the prefab's file says**, with the nodes' schema values over it (`SceneLoader.captureCloneProperties`): the keys the schema does not spell — a model's `src`, a bar's `borderWidth`, an instanced mesh's `frustumCulled` — and the blocks the disk format nests, `layout:` / `flow:` / `effects:` / `material:`. `core/scene-disk-format.ts` lists those keys per type and `scene-disk-format.spec.ts` checks that an instance keeps every one of them (an instance of a `MeshInstance` used to come out without its model). An `initiallyVisible` the prefab did not author is not carried: the schema reads it as `visible`, and kept on the clone it made play undo an instance's `visible` override of an inner node (`SceneLoader.instance-material.spec.ts`). A file that an override names — an instance's own `texture`, a button's skins — is loaded like the prefab's own (`node-files.spec.ts`).
 
 One scene load reads and parses each prefab **once**, however many instances it has: `parseScene` keeps a per-load `prefabCache` (path → parsed graph, shared with nested prefab parses) and every instance clones from that graph, since the clone only reads it. Before this, PipeBlast's board fetched `cell.pix3scene` once per cell on every load. The cache lives only for that load, so an edited prefab is picked up by the next one. `instantiatePrefab` (a runtime spawn) still reads the prefab on each call. `SceneLoader.prefab-cache.spec.ts` pins this.
 
@@ -1064,7 +1067,7 @@ Godot-inspired localization (`TranslationServer`/`tr()` adapted to Pix3): per-lo
 - **`LocalizationService`** (plain class, no editor DI): `configure(cfg)`, `attachResources(rm)`, `setLocale(id)` (lazy table load + cache), `setTable(table)` (editor live-feed), `tr(key, params?)`, `trPlural(key, count, params?)` (convention suffix keys `key.one/.few/.many/.other` selected via `Intl.PluralRules(locale)`, falls to `.other` → bare key; `{count}` always interpolable), `trSprite(key)`, `has(key)`, `onChange(cb)`.
 - **Active-instance pointer** (`active-localization.ts`, globalThis sink like `project-texture-filtering.ts`): the editor activates a preview instance; `SceneRunner.startScene` swaps in an isolated play-mode instance seeded with a test run's `RunOverrides.locale` (`pix3 play --locale`), else the editor's preview locale (or `defaultLocale` in exports) and restores the previous pointer on stop. The seed locale's table load is **awaited before the first frame** (`runGraph` → `setupLocalization`), so keyed labels never flash the raw key — critical when a paused/background session freezes on frame one.
 - **Node integration**: `UIControl2D.labelKey` (all subclasses render `getDisplayText()` = `tr(labelKey)` falling back to the literal `label`; key wins when both set); `Label2D.setTextKey(key, params?)` for dynamic labels (re-resolves on locale switch; `setText` clears the key); `Sprite2D.textureKey` and `Button2D.stateTextureKeys` (`textureNormalKey` etc. in the schema) resolve through the `sprites` table with the authored texture ref as fallback.
-- **Locale-change walk**: `applyLocaleToTree(roots, textureLoader?)` repaints every keyed label and re-resolves/reloads keyed sprite textures (stale async loads are dropped). Shared verbatim by `SceneRunner` (play) and the editor preview.
+- **Locale-change walk**: `applyLocaleToTree(roots)` (`SceneRunner`, at the start, before the nodes join the scene, and on every switch) repaints each keyed label and has each node look at its files anew: a key that means another picture now loads that one, and the last of several quick switches wins. The editor's preview repaints its own proxies.
 - **Scripts**: `this.scene.localization` (`tr`, `setLocale`, `onChange`, …) mirroring the `scene.audio` facade; data modules can `import { getActiveLocalization } from '@pix3/runtime'`.
 
 ### 6.22.3 Editor
@@ -1264,11 +1267,23 @@ controls painted above the backdrop remain interactive. Hidden backdrops block
 nothing, and opacity does not change input eligibility during fades. The flag
 defaults to false and survives scene save/load and play-mode cloning.
 
+A control is a target only where it shows: a `ScrollContainer2D` viewport or a
+`Group2D` with `clipChildren` above it takes its presses away where it cuts its
+drawing away, and of nested ones the innermost decides, as in the drawing. A list
+lets no press through outside its own viewport all the same: a card with a clip
+of its own is drawn past it, under the screen's header. A slider that is already
+held follows the finger out of the clip; a list that starts to scroll under the
+finger ends every press in it.
+
 `Button2D`, `Checkbox2D`, `Slider2D` and `Bar2D` are colour-driven by default and
 skinned by pointing their texture slots at `res://` sprites. A slot that is set
 replaces the corresponding flat colour (the material tint goes white); a slot that
 is unset keeps the colour, so an existing scene is unchanged and **every one of
-these keys is omitted from a saved scene at its default**.
+these keys is omitted from a saved scene at its default**. A slot assigned in play,
+overridden on an instance or set on a control built in code loads like one from the
+scene file (`docs/nodes-and-systems.md` → "A file a node names loads by itself").
+`texturePath` on any of them is the first slot's stand-in (the normal state, the box,
+the track, the trough) while that slot is unset.
 
 Slots per node: `Button2D` — `textureNormal` / `textureHover` / `texturePressed` /
 `textureDisabled` (a missing state falls back to normal); `Checkbox2D` —
@@ -1366,7 +1381,9 @@ block:
 stretch` (default `center`). **An anchored axis is placed by its margins** — `left` / `right` /
 `top` / `bottom`, the distance in design pixels from the parent's edge to the node's same edge; a
 `left` alignment keeps `left`, `right` keeps `right`, `stretch` keeps both and sizes the node from
-them, a centred axis keeps none and uses `position` as authored. What the margins derive is not
+them, a centred axis keeps none and uses `position` as authored (from a script: place the node first,
+then `setLayoutConfig`; afterwards move it with `setAuthoredLayoutPosition(x, y)`, since the next
+layout pass puts back what `position.set` moved). What the margins derive is not
 stored: the saver writes `0` for the `position` component of an anchored axis (the loader ignores
 it when the margin is present) and omits `width` / `height` under `stretch`. A square node — one
 size key for both axes: `Checkbox2D`'s `size`, `Joystick2D`'s `radius` (half the side) — takes its
@@ -1451,6 +1468,7 @@ Phases and gates are §G of `.plans/pix3-core.md`; what is built and what is not
 
 > Section numbers cited in older entries reflect the numbering at that release; the appended systems were renumbered to 6.15–6.22 to remove duplicate numbers. Refer to sections by heading text.
 
+- **2.13 (2026-12-27):** **A node loads the files it names, wherever the name came from.** One mechanism (`core/node-files.ts`; a node type declares its files, `NodeBase.loadFiles()` brings them) serves the scene file, a node built in code, an assignment in play, an override on a prefab instance and a locale switch; the loader's per-type loading and each node's own are gone. An instance keeps everything its prefab's file says (`core/scene-disk-format.ts`), a model's `src` included. **`platform.openPage(address)`** opens a web page from a game, also from a frame that may open no tabs. A still screen stays still for `setPaintPolicy`: the layout pass, a scroll list, a joystick, an idle emitter and a resting trail write only what changed. A `ScrollContainer2D` whose rows its flow or their anchors place scrolls (a header pinned inside one goes with them); of nested clips the innermost decides; an anchored `Sprite2D` made in code takes its picture's size; a vector changed in place (`tileOffset.x += dt`, `anchor.x = 0`) shows; `castShadow` / `receiveShadow` set by a script reach the mesh and the light, and those of a model a script loads reach its meshes; a picture cleared in the inspector leaves the scene file. A control takes a press only where it shows (a slider already held in a list follows the finger out of it), and a tooltip opens only for what the pointer reaches; `popIn` rests at the scale the node has when it starts; `onReady` needs no `onStart`; `getViewportInfo()` is in CSS pixels from the first frame; `InventorySlot2D`'s border is a frame round the slot. A run without a browser (`pix3 smoke`, `createHeadlessGame`) has a screen of a real size, so a swipe there is as long as on a phone and no tap: a golden or a replay with swipes may have to be recorded again. A build ships the pictures a script names by concatenation, `pix3 check` calls a picture unused by the same rule, and a page in `public/` is not read as the game's code. The gaps came from a board game made with 2.0.0-alpha.19; what was found on the way and left is in `.plans/TODO.md`.
 - **2.12 (2026-12-26):** **Record mode** (Play and Debug Mode): the debug overlay's Record tab lets an agent on the page record the game as MP4 with sound — phone screens, quality, format, bots at a player's pace, cuts, JAM's preview clip — into `.pix3/videos/`. `AudioService.openTap()`; `bot_start` takes `pace: 'realtime'`; the dev page's `__PIX3_PLAYER__.debug.record`. Also **`SceneRunner.setPaintPolicy`** (an unchanged picture is not painted again) and shaders compiled before they are seen (`docs/nodes-and-systems.md`).
 - **2.11 (2026-12-25):** **`pix3 image`** (6.23): an agent draws with Gemini or OpenAI on the person's key, with real alpha, references and `--slice`. The Asset Generator's models renewed: Nano Banana 3 with a transparent background, GPT Image 2.6 / 2.5 in place of the ones OpenAI shut down.
 - **2.10 (2026-11-21):** **Replay files** (6.26): `pix3 play --record` / `pix3 smoke --record` write a `.pix3replay` (JSON Lines: header, scene, tick, checkpoint, end) of the inputs from outside the game; `pix3 smoke --replay` replays it in Node, `pix3 play --replay` on the dev page, comparing checkpoints. `scene.commands.dispatchExternal` marks a command as an input; `SceneRunner.stepFrames(count, dtSec)`, `setRunTap`, `injectRunInput`, `pendingLoads`; `RunOverrides.record` / `.replay`.

@@ -8,6 +8,7 @@ import {
 } from '../../../fw/reactive-schema-properties';
 import { coerceTextureResource, type TextureResourceRef } from '../../../core/TextureResource';
 import { configure2DTexture } from '../../../core/configure-2d-texture';
+import { NodeFiles, picture, type NodeFile } from '../../../core/node-files';
 
 /** The three skin slots a checkbox can be given a sprite for. */
 export type Checkbox2DTextureSlot = 'box' | 'boxChecked' | 'mark';
@@ -60,9 +61,8 @@ export class Checkbox2D extends UIControl2D {
   /**
    * Skin slots. A set slot replaces the corresponding flat colour with the sprite
    * (material colour goes white, exactly as `Button2D` does for its state skins);
-   * an unset slot keeps the historical colour fill. The actual `Texture` objects
-   * are supplied post-construction by the SceneLoader - nodes have no asset loader,
-   * so the schema stores only resource refs.
+   * an unset slot keeps the historical colour fill. The pictures load by themselves
+   * (see `NodeBase.loadFiles`).
    */
   textureBox: TextureResourceRef | null;
   textureBoxChecked: TextureResourceRef | null;
@@ -74,6 +74,7 @@ export class Checkbox2D extends UIControl2D {
     mark: null,
   };
 
+  protected override files: NodeFiles;
   private boxMesh: Mesh;
   private boxMaterial: MeshBasicMaterial;
   private checkMesh: Mesh | null = null;
@@ -102,10 +103,16 @@ export class Checkbox2D extends UIControl2D {
       opacity: 1.0,
       depthTest: false,
     });
-    this.registerSkinMaterial(this.boxMaterial);
+    this.registerOpacityMaterial(this.boxMaterial);
     this.boxMesh = new Mesh(this.geometry, this.boxMaterial);
     this.boxMesh.renderOrder = 999;
     this.add(this.boxMesh);
+
+    this.files = new NodeFiles(this, {
+      box: { ...this.slotFile('box'), mesh: this.boxMesh },
+      boxChecked: this.slotFile('boxChecked'),
+      mark: this.slotFile('mark'),
+    });
 
     // Create checkmark if checked
     if (this.checked) {
@@ -183,9 +190,8 @@ export class Checkbox2D extends UIControl2D {
   }
 
   /**
-   * Assign the loaded `Texture` for one skin slot (called by the SceneLoader after
-   * loading, mirroring `Button2D.setStateTexture`). Passing null clears the slot
-   * and the control falls back to its flat colours.
+   * Show a loaded `Texture` in one skin slot, like `Button2D.setStateTexture`. Null
+   * clears the slot and the control falls back to its flat colours.
    */
   setSlotTexture(slot: Checkbox2DTextureSlot, texture: Texture | null): void {
     if (texture) {
@@ -193,6 +199,7 @@ export class Checkbox2D extends UIControl2D {
       configure2DTexture(texture);
     }
     this.slotTextures[slot] = texture;
+    this.files.shown(slot);
     if (slot === 'mark') {
       // The mark mesh's geometry and rotation differ between sprite and colour tick.
       if (this.checked) {
@@ -204,11 +211,18 @@ export class Checkbox2D extends UIControl2D {
     this.refreshBoxSkin();
   }
 
-  /** The authored path that should be loaded for a slot, or null. */
+  private slotFile(slot: Checkbox2DTextureSlot): NodeFile {
+    return picture({
+      path: () => this.getSlotTexturePath(slot),
+      show: texture => this.setSlotTexture(slot, texture),
+    });
+  }
+
+  /** The path that should be loaded for a slot, or null. The box also takes {@link texturePath}. */
   getSlotTexturePath(slot: Checkbox2DTextureSlot): string | null {
     switch (slot) {
       case 'box':
-        return this.textureBox?.url ?? null;
+        return this.textureBox?.url ?? this.texturePath;
       case 'boxChecked':
         return this.textureBoxChecked?.url ?? null;
       case 'mark':
@@ -218,7 +232,6 @@ export class Checkbox2D extends UIControl2D {
 
   private setSlotTextureRef(slot: Checkbox2DTextureSlot, value: unknown): void {
     const ref = coerceTextureResource(value);
-    const previous = this.getSlotTexturePath(slot);
     switch (slot) {
       case 'box':
         this.textureBox = ref;
@@ -230,11 +243,7 @@ export class Checkbox2D extends UIControl2D {
         this.textureMark = ref;
         break;
     }
-    if (previous !== (ref?.url ?? null)) {
-      // The loaded Texture no longer matches the ref; drop it. The SceneLoader
-      // reloads from the ref on the next scene load / play.
-      this.setSlotTexture(slot, null);
-    }
+    this.refreshFiles();
   }
 
   /** Box sprite for the current checked state (checked falls back to the box sprite). */

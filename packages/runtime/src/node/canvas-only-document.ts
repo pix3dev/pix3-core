@@ -9,9 +9,9 @@
  * 2D context that accepts every call and measures text as `length × 10` px.
  *
  * The one other element it hands out is the inert `<img>` three's `ImageLoader` asks for through
- * `createElementNS` — `UIControl2D` loads a `texturePath` skin with three's `TextureLoader` directly
- * in its constructor, bypassing the `AssetLoader`. The image never loads (no event ever fires), which
- * is the right answer for a validator: pixels are not its business.
+ * `createElementNS`: `pix3 check` builds the game's scripts here, and one may load a picture in a
+ * field or in the setter of a setting. The image never loads (no event ever fires), which is the
+ * right answer for a validator: pixels are not its business.
  *
  * Deliberately narrow otherwise: `createElement` of anything but `canvas` throws, so a runtime path
  * that starts needing more of the DOM fails loudly instead of silently rendering garbage.

@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 
 import { NodeBase } from '../nodes/NodeBase';
 import { Node2D } from '../nodes/Node2D';
+import { Camera2D } from '../nodes/2D/Camera2D';
 import { ShakeBehavior, type ShakeOptions } from '../behaviors/ShakeBehavior';
 import { PunchScaleBehavior, type PunchScaleOptions } from '../behaviors/PunchScaleBehavior';
 import { PopInBehavior, type PopInOptions } from '../behaviors/PopInBehavior';
@@ -201,7 +202,7 @@ export class JuiceApi {
     return effect;
   }
 
-  /** Spawn pop-in: scale a node from `from`× up to its authored scale. */
+  /** Spawn pop-in: scale a node from `from`× up to the scale it has now (see {@link PopInOptions}). */
   popIn(target: JuiceTarget, options: PopInOptions = {}): PopInBehavior | null {
     const node = this.resolveNode(target);
     if (!node) {
@@ -343,7 +344,7 @@ export class JuiceApi {
     if (anchor === undefined) {
       return null;
     }
-    const host = this.resolve2DHost(anchor);
+    const host = this.resolve2DHost(anchor, 'burst');
     if (!host) {
       console.warn('[JuiceApi] burst: the scene has no 2D node to host the effect.');
       return null;
@@ -392,7 +393,7 @@ export class JuiceApi {
     if (anchor === undefined) {
       return null;
     }
-    const host = this.resolve2DHost(anchor);
+    const host = this.resolve2DHost(anchor, 'floatText');
     if (!host) {
       console.warn('[JuiceApi] floatText: the scene has no 2D node to host the popup.');
       return null;
@@ -439,7 +440,7 @@ export class JuiceApi {
     if (!node) {
       return null;
     }
-    const host = this.resolve2DHost(node);
+    const host = this.resolve2DHost(node, 'trail');
     if (!host) {
       console.warn('[JuiceApi] trail: the scene has no 2D node to host the ribbon.');
       return null;
@@ -487,9 +488,11 @@ export class JuiceApi {
    * anchor — a burst outlives the brick it was spawned on.
    *
    * Unanchored effects fall back to the last 2D root that is NOT a CanvasLayer2D
-   * (game content, so they bloom), or any 2D root when the scene is HUD-only.
+   * (game content, so they bloom), or any 2D root when the scene is HUD-only (a 3D game). Of
+   * those the last one on screen: a menu or a result card waiting hidden would swallow the effect.
+   * Never a Camera2D: it moves, and what it carries stands still on the screen.
    */
-  private resolve2DHost(anchor: NodeBase | null): Node2D | null {
+  private resolve2DHost(anchor: NodeBase | null, label: string): Node2D | null {
     if (anchor) {
       let host: Node2D | null = null;
       let current: import('three').Object3D | null = anchor;
@@ -508,17 +511,26 @@ export class JuiceApi {
       }
     }
 
-    let content: Node2D | null = null;
-    let fallback: Node2D | null = null;
-    for (const root of this.scene.getRootNodes()) {
-      if (root instanceof Node2D) {
-        fallback = root;
-        if (!root.isCanvasLayer) {
-          content = root;
-        }
-      }
+    const roots = this.scene
+      .getRootNodes()
+      .filter(root => root instanceof Node2D)
+      .filter(root => !(root instanceof Camera2D));
+    const content = roots.filter(root => !root.isCanvasLayer);
+    const candidates = content.length > 0 ? content : roots;
+    const shown = candidates.filter(root => root.visible).at(-1);
+    if (shown) {
+      return shown;
     }
-    return content ?? fallback;
+    const hidden = candidates.at(-1) ?? null;
+    if (hidden) {
+      this.warnOnce(
+        `hidden-host:${label}`,
+        `juice.${label}: a point without a node goes into the scene's 2D root, and ` +
+          `"${hidden.name}" is hidden — the effect plays unseen. Give the point a node that is on ` +
+          'screen: { x, y, in: node }.'
+      );
+    }
+    return hidden;
   }
 
   /** Anchor position expressed in the host's local space (the spawn position). */

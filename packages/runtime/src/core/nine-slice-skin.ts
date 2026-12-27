@@ -53,6 +53,11 @@ export function isSliceBorderEmpty(border: SliceBorder2D | undefined | null): bo
   return !(border.left > 0 || border.right > 0 || border.top > 0 || border.bottom > 0);
 }
 
+/** Whether two borders cut alike. A side a script writes in place runs no setter: compare. */
+export function sameSliceBorder(a: SliceBorder2D, b: SliceBorder2D): boolean {
+  return a.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom;
+}
+
 export interface SkinGeometryParams {
   /** On-screen width in design pixels. */
   width: number;

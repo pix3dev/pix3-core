@@ -2,6 +2,7 @@ import { Mesh, MeshBasicMaterial, PlaneGeometry, Texture, DoubleSide, Quaternion
 import { Node3D, type Node3DProps } from '../Node3D';
 import type { PropertySchema } from '../../fw/property-schema';
 import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
+import { NodeFiles, warnNotLoaded, type NodeFileLoader } from '../../core/node-files';
 import { coerceTextureResource, type TextureResourceRef } from '../../core/TextureResource';
 import { FrameSequencePlayer } from '../../core/FrameSequencePlayer';
 
@@ -19,7 +20,6 @@ export interface AnimatedSprite3DProps extends Omit<Node3DProps, 'type'> {
 }
 
 export class AnimatedSprite3D extends Node3D {
-  frames: (TextureResourceRef | null)[];
   width: number;
   height: number;
   color: string;
@@ -29,9 +29,11 @@ export class AnimatedSprite3D extends Node3D {
   freeOnFinish: boolean;
   billboard: boolean;
 
+  private _frames: (TextureResourceRef | null)[];
   private _currentFrame: number = 0;
   private readonly frameSequencePlayer = new FrameSequencePlayer();
 
+  protected override files: NodeFiles;
   private mesh: Mesh;
   private geometry: PlaneGeometry;
   private material: MeshBasicMaterial;
@@ -43,7 +45,7 @@ export class AnimatedSprite3D extends Node3D {
 
   constructor(props: AnimatedSprite3DProps) {
     super(props, 'AnimatedSprite3D');
-    this.frames = (props.frames || []).map(coerceTextureResource);
+    this._frames = (props.frames || []).map(coerceTextureResource);
     this.width = props.width ?? 1;
     this.height = props.height ?? 1;
     this.color = props.color ?? '#ffffff';
@@ -66,12 +68,45 @@ export class AnimatedSprite3D extends Node3D {
     this.mesh.name = `${this.name}-Mesh`;
     this.billboardPivot = this.mesh;
     this.add(this.billboardPivot);
+    this.files = new NodeFiles(this, {
+      frames: {
+        kind: 'frames',
+        path: () => this.framePaths(),
+        load: (loader, _path, current) => this.loadFrames(loader, current),
+        clear: () => this.showFrames([]),
+        mesh: this.mesh,
+      },
+    });
 
     // Drive the sprite material's alpha from the node opacity / fade APIs.
     this.registerOpacityMaterial(this.material);
 
     // Last: script writes to width/height/color now rebuild the plane / retint the material.
     installReactiveSchemaProperties(this, AnimatedSprite3D.getPropertySchema);
+  }
+
+  /**
+   * The pictures of the animation, in order. Assign a new array to change them: in a running scene
+   * they load at once. The last picture stands until all of the new ones are there, and those play
+   * from the first.
+   */
+  get frames(): (TextureResourceRef | null)[] {
+    return this._frames;
+  }
+
+  set frames(value: (TextureResourceRef | null)[]) {
+    const before = this.framePaths();
+    this._frames = value.map(coerceTextureResource);
+    if (this.framePaths() === before) return; // the same list: it plays on
+    this._currentFrame = 0;
+    this.frameSequencePlayer.reset();
+    this.refreshFiles();
+  }
+
+  /** The list as one name, null for no picture. */
+  private framePaths(): string | null {
+    const paths = this._frames.map(frame => frame?.url ?? '');
+    return paths.some(Boolean) ? paths.join('\n') : null;
   }
 
   get currentFrame(): number {
@@ -88,13 +123,44 @@ export class AnimatedSprite3D extends Node3D {
   }
 
   setTextureForFrame(index: number, texture: Texture | null): void {
+    // The script's pictures stand for the named ones; a list on its way still replaces them, whole.
+    if (!this.files.loading('frames')) this.files.shown('frames');
     this.loadedTextures[index] = texture;
     if (index === this._currentFrame) {
       this.updateTexture();
     }
   }
 
+  private async loadFrames(loader: NodeFileLoader, current: () => boolean): Promise<void> {
+    const load = async (frame: TextureResourceRef | null): Promise<Texture | null> => {
+      if (!frame) return null;
+      try {
+        return await loader.loadTexture(frame.url);
+      } catch (error) {
+        if (current()) warnNotLoaded(this, 'frame texture', frame.url, error);
+        return null;
+      }
+    };
+    const textures = await Promise.all(this._frames.map(load));
+    if (!current()) return;
+    // With none of them there, what was there stays, as for any file that does not load.
+    if (textures.some(Boolean)) this.showFrames(textures);
+    if (this._frames.some((frame, index) => frame && !textures[index])) {
+      this.files.incomplete('frames');
+    }
+  }
+
+  private showFrames(textures: (Texture | null)[]): void {
+    this.files.shown('frames');
+    this.loadedTextures = textures;
+    this._currentFrame = Math.max(0, Math.min(this._currentFrame, textures.length - 1));
+    this.updateTexture();
+  }
+
   private updateTexture(): void {
+    if (this.material.map && this.files.loading('frames')) {
+      return; // the last picture stands until the list asked for is there
+    }
     const tex = this.loadedTextures[this._currentFrame];
     if (tex) {
       // three r152 renamed `encoding` to `colorSpace`; both spellings are written through a
@@ -134,12 +200,15 @@ export class AnimatedSprite3D extends Node3D {
   tick(dt: number): void {
     super.tick(dt);
 
-    if (!this.playing || this.frames.length <= 1 || this.fps <= 0) return;
+    const { length } = this._frames;
+    if (!this.playing || length <= 1 || this.fps <= 0) return;
+    // The clock belongs to the list asked for: it starts when that is on screen.
+    if (this.files.loading('frames')) return;
 
     const result = this.frameSequencePlayer.advance(
       dt,
       {
-        frameCount: this.frames.length,
+        frameCount: length,
         fps: this.fps,
         loop: this.loop,
         playbackMode: 'linear',
@@ -151,7 +220,8 @@ export class AnimatedSprite3D extends Node3D {
     // visually — apply just `nextIndex` instead of every intermediate index in
     // `framesAdvanced`, even though a large `dt` may have crossed several.
     if (result.framesAdvanced.length > 0) {
-      this.currentFrame = result.nextIndex; // setter clamps + updates texture
+      this._currentFrame = result.nextIndex;
+      this.updateTexture();
     }
 
     if (result.finished) {

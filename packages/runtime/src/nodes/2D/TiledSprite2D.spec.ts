@@ -1,10 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
-import { Texture, type BufferGeometry, type Mesh, type MeshBasicMaterial } from 'three';
+import { describe, expect, it } from 'vitest';
+import type { BufferGeometry, Mesh } from 'three';
 
 import { TiledSprite2D } from './TiledSprite2D';
 import { reactiveSchemaPropertyNames } from '../../fw/reactive-schema-properties';
-import { NodeBase } from '../NodeBase';
-import type { SceneService } from '../../core/SceneService';
+import { Script } from '../../core/ScriptComponent';
 
 const meshOf = (node: TiledSprite2D): Mesh => (node as unknown as { mesh: Mesh }).mesh;
 const geometryOf = (node: TiledSprite2D): BufferGeometry => meshOf(node).geometry;
@@ -102,35 +101,53 @@ describe('TiledSprite2D schema-property reactivity (direct script assignment)', 
   });
 });
 
-describe('TiledSprite2D built by a script loads its own texture', () => {
-  const sceneWith = (loadTexture: (path: string, options?: unknown) => Promise<Texture>) =>
-    ({ getAssetLoader: () => ({ loadTexture }) }) as unknown as SceneService;
-  const mapOf = (node: TiledSprite2D) =>
-    (node as unknown as { material: MeshBasicMaterial }).material.map;
+describe('TiledSprite2D follows a vector a script changes in place', () => {
+  /** What is on screen: where the vertex columns stand, with the u each starts at, and the pivot. */
+  const drawn = (node: TiledSprite2D): unknown => {
+    const position = geometryOf(node).getAttribute('position');
+    const uv = geometryOf(node).getAttribute('uv');
+    const columns = new Map<number, number>();
+    for (let i = 0; i < position.count; i += 6) columns.set(position.getX(i), uv.getX(i));
+    return { columns: [...columns], pivot: meshOf(node).position.x };
+  };
 
-  it('adoptChild into a running scene loads texturePath, unatlased (was a white rect)', async () => {
-    const texture = new Texture();
-    const loadTexture = vi.fn(async () => texture);
-    const parent = new NodeBase({ id: 'p' });
-    parent.scene = sceneWith(loadTexture);
-    const plate = new TiledSprite2D({
-      id: 'plate',
-      texturePath: 'res://sprites/chip.svg',
-      patchMode: 'nine-slice',
-      width: 200,
-      height: 70,
-    });
-    parent.adoptChild(plate);
-
-    await vi.waitFor(() => expect(mapOf(plate)).toBe(texture));
-    expect(loadTexture).toHaveBeenCalledTimes(1);
-    expect(loadTexture).toHaveBeenCalledWith('res://sprites/chip.svg', { atlas: false });
-    expect(meshOf(plate).visible).toBe(true);
+  it.each<[string, (node: TiledSprite2D) => void, (node: TiledSprite2D) => void]>([
+    ['tileOffset', n => (n.tileOffset.x += 0.25), n => n.setTileOffset(0.25, 0)],
+    ['tileScale', n => (n.tileScale.x = 0.5), n => n.setTileScale(0.5, 1)],
+    ['sliceBorder', n => (n.sliceBorder.left = 20), n => n.setSliceBorder({ left: 20 })],
+    ['anchor', n => (n.anchor.x = 0), n => n.setAnchor([0, 0.5])],
+  ])('%s: the next tick draws what the setter would', (name, inPlace, setter) => {
+    const make = (): TiledSprite2D => {
+      const node = makeSliceable();
+      node.patchMode = name === 'sliceBorder' ? 'nine-slice' : 'tile';
+      return node;
+    };
+    const [before, node, expected] = [make(), make(), make()];
+    inPlace(node);
+    node.tick(1 / 60);
+    setter(expected);
+    expect(drawn(node)).toEqual(drawn(expected));
+    expect(drawn(node)).not.toEqual(drawn(before));
   });
 
-  it('without a scene nothing loads (the editor and the SceneLoader load it themselves)', () => {
-    const plate = new TiledSprite2D({ id: 'plate', texturePath: 'res://sprites/chip.svg' });
-    plate.texturePath = 'res://sprites/other.svg';
-    expect(mapOf(plate)).toBeNull();
+  it('its own script scrolls it in the same frame; at rest nothing is rebuilt', () => {
+    let speed = 0.1;
+    class Scroll extends Script {
+      override onUpdate(): void {
+        (this.node as TiledSprite2D).tileOffset.x += speed;
+      }
+    }
+    const node = makeSliceable();
+    node.patchMode = 'tile';
+    node.addComponent(new Scroll('scroll', 'user:Scroll'));
+    for (const offset of [0.1, 0.2, 0.3]) {
+      node.tick(1 / 60);
+      expect(geometryOf(node).getAttribute('uv').getX(0)).toBeCloseTo(offset, 6);
+    }
+    speed = 0;
+    const still = geometryOf(node);
+    node.tick(1 / 60);
+    node.tick(1 / 60);
+    expect(geometryOf(node)).toBe(still);
   });
 });

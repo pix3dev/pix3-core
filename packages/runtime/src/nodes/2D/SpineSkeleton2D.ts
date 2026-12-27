@@ -7,8 +7,13 @@ import {
   assignWithoutSchemaRefresh,
   installReactiveSchemaProperties,
 } from '../../fw/reactive-schema-properties';
+import { NodeFiles } from '../../core/node-files';
 import { coerceTextureResource, type TextureResourceRef } from '../../core/TextureResource';
-import type { SpineAsset, SpineAssetRequest } from '../../core/spine/SpineAsset';
+import {
+  spineAssetKey,
+  type SpineAsset,
+  type SpineAssetRequest,
+} from '../../core/spine/SpineAsset';
 import {
   SpineSkeletonView,
   type SpinePlayOptions,
@@ -41,10 +46,9 @@ export interface SpineSkeleton2DProps extends Omit<Node2DProps, 'type'> {
  * A Spine skeleton in the 2D layer.
  *
  * The node owns playback state and the property schema; the actual skeleton comes
- * from a {@link SpineAsset} handed in by the SceneLoader (`setSpineAsset`) — nodes
- * never fetch their own resources. The renderable side lives in
- * {@link SpineSkeletonView}, which the editor's viewport proxy instantiates too so
- * edit mode and play mode draw identically.
+ * from a {@link SpineAsset}, loaded from the paths the node names (`loadFiles`). The
+ * renderable side lives in {@link SpineSkeletonView}, which the editor's viewport proxy
+ * instantiates too so edit mode and play mode draw identically.
  *
  * Scripts drive it through {@link play}/{@link queue}/{@link stop} and read state
  * with {@link getAnimationNames}/{@link getCurrentAnimation}. Emitted signals:
@@ -66,6 +70,7 @@ export class SpineSkeleton2D extends Node2D implements InstancePropertySchemaPro
   freeOnFinish: boolean;
   previewInEditor: boolean;
 
+  protected override files: NodeFiles;
   private asset: SpineAsset | null = null;
   private view: SpineSkeletonView | null = null;
   private readonly tintColor = new Color('#ffffff');
@@ -92,6 +97,21 @@ export class SpineSkeleton2D extends Node2D implements InstancePropertySchemaPro
 
     this.tintColor.set(this.color);
     this.syncSerializedProperties();
+    this.files = new NodeFiles(this, {
+      skeleton: {
+        kind: 'skeleton',
+        path: () => {
+          const request = this.getAssetRequest();
+          return request && spineAssetKey(request);
+        },
+        load: async (loader, _path, current) => {
+          const request = this.getAssetRequest();
+          const asset = request && (await loader.loadSpineAsset(request));
+          if (current()) this.setSpineAsset(asset);
+        },
+        clear: () => this.setSpineAsset(null),
+      },
+    });
 
     // Last: `spine.color = '#f00'` now reaches the private tintColor the per-frame applyTint
     // reads (a bare field write NEVER applied, not even later), and skin/animation/timeScale
@@ -118,6 +138,7 @@ export class SpineSkeleton2D extends Node2D implements InstancePropertySchemaPro
 
   set texturePath(value: string | null) {
     this.texture = coerceTextureResource(value);
+    this.refreshFiles();
   }
 
   /** True once a skeleton has been loaded into this node. */
@@ -125,12 +146,13 @@ export class SpineSkeleton2D extends Node2D implements InstancePropertySchemaPro
     return this.view !== null;
   }
 
-  /**
-   * Installs (or clears) the loaded skeleton. Called by the SceneLoader after the
-   * asset resolves and again whenever the authored paths change. Rebuilds the
-   * renderable view and re-applies the authored animation/skin/mix/tint.
-   */
+  /** Shows (or takes off) a loaded skeleton, with the node's animation/skin/mix/tint. */
   setSpineAsset(asset: SpineAsset | null): void {
+    this.files.shown('skeleton');
+    this.buildView(asset);
+  }
+
+  private buildView(asset: SpineAsset | null): void {
     if (this.view) {
       this.remove(this.view.object);
       this.view.dispose();
@@ -309,7 +331,9 @@ export class SpineSkeleton2D extends Node2D implements InstancePropertySchemaPro
     // Tint/alpha reach the batched vertex colors, which are rebuilt by update(),
     // so a change while paused still needs one geometry refresh to show up.
     const tintChanged = this.applyTint(false);
-    if (this.isPlaying) {
+    // With another skeleton on its way the pose stands: the clock, the end and `freeOnFinish` belong
+    // to that one.
+    if (this.isPlaying && !this.files.loading('skeleton')) {
       this.view.update(dt);
     } else if (tintChanged) {
       this.view.refresh();
@@ -347,6 +371,7 @@ export class SpineSkeleton2D extends Node2D implements InstancePropertySchemaPro
             const spine = node as SpineSkeleton2D;
             spine.skeletonPath = normalizePath(value as string | null);
             spine.syncSerializedProperties();
+            spine.refreshFiles();
           },
         },
         {
@@ -364,6 +389,7 @@ export class SpineSkeleton2D extends Node2D implements InstancePropertySchemaPro
             const spine = node as SpineSkeleton2D;
             spine.atlasPath = normalizePath(value as string | null);
             spine.syncSerializedProperties();
+            spine.refreshFiles();
           },
         },
         {
@@ -382,6 +408,7 @@ export class SpineSkeleton2D extends Node2D implements InstancePropertySchemaPro
             const spine = node as SpineSkeleton2D;
             spine.texture = coerceTextureResource(value);
             spine.syncSerializedProperties();
+            spine.refreshFiles();
           },
         },
         {
@@ -537,7 +564,7 @@ export class SpineSkeleton2D extends Node2D implements InstancePropertySchemaPro
               delete spine.properties.twoColorTint;
             }
             // The flag is baked into the mesh's materials at construction.
-            spine.setSpineAsset(spine.asset);
+            spine.buildView(spine.asset);
           },
         },
       ],

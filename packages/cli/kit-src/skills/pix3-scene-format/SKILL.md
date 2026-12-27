@@ -140,9 +140,11 @@ An anchored axis is placed by its margin, and keeps it when the parent resizes (
 screen aspect, a container resized in the editor). On that axis the `transform.position`
 component is ignored — write `0` — and under `stretch` the node's `width` / `height` is derived
 from the two margins, so leave it out (a `Checkbox2D`'s `size` / `Joystick2D`'s `radius` too: its
-side is the stretched span). A centred axis has no margin: `position` places it, as
-for any node. A file with the anchors but **no margins** still loads: the margins are read off
-the rect, and the editor rewrites the node in the margin form the first time it saves the file.
+side is the stretched span). A centred axis has no margin: `position` places it, as for any node
+(in a script: place the node, then `setLayoutConfig`; afterwards `setAuthoredLayoutPosition(x, y)`,
+because the layout puts back what `position.set` moved). A file with the anchors but **no margins**
+still loads: the margins are read off the rect, and the editor rewrites the node in the margin form
+the first time it saves the file.
 `pix3 tree <scene>` prints the margins and the rect they give at the design size —
 `pos=(-400,900) size=200x60 layout=left/top(left=40,top=30)` — so to move such a node, change
 its margin, not its `position`.
@@ -260,7 +262,8 @@ its colour from `color`). On a `GeometryMesh` the stack lives at `material.effec
   `layoutEnabled: true` + `horizontalAlign: right` + `layoutRight: 20` instead. A **texture**
   overrides too — one cell prefab, a different gem per instance:
   `properties: { texture: { type: texture, url: 'res://sprites/gem-red.svg' } }` (on the
-  instance for the prefab's root, under `overrides.byLocalId` for an inner `Sprite2D`).
+  instance for the prefab's root, under `overrides.byLocalId` for an inner `Sprite2D`). So do a
+  button's skins (`textureNormal`, …) and a flipbook (`animationResourcePath`).
 - Do **not** add `components` or `children` to an instance node — they are ignored (the
   content comes from the prefab). To change what is inside, edit the prefab file itself, or
   override one inner node's properties:

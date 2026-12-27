@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   Color,
   DirectionalLight,
@@ -7,12 +7,35 @@ import {
   MeshBasicMaterial,
   PerspectiveCamera,
   PlaneGeometry,
+  Quaternion,
   Scene,
   ShaderMaterial,
   Texture,
+  Vector3,
+  type InstancedMesh,
   type WebGLRenderer,
 } from 'three';
+import { InputService } from './InputService';
 import { PaintGate } from './PaintGate';
+import type { SceneService } from './SceneService';
+import { Script } from './ScriptComponent';
+import { assign2DLayers } from './assign-2d-layers';
+import { assign2DRenderOrder } from './render-order-2d';
+import { Trail2D } from './trail-2d';
+import { TooltipBehavior } from '../behaviors/TooltipBehavior';
+import { Node2D } from '../nodes/Node2D';
+import type { NodeBase } from '../nodes/NodeBase';
+import { ColorRect2D } from '../nodes/2D/ColorRect2D';
+import { Group2D } from '../nodes/2D/Group2D';
+import { Sprite2D } from '../nodes/2D/Sprite2D';
+import { Bar2D } from '../nodes/2D/UI/Bar2D';
+import { InventorySlot2D } from '../nodes/2D/UI/InventorySlot2D';
+import { Joystick2D } from '../nodes/2D/UI/Joystick2D';
+import { Label2D } from '../nodes/2D/UI/Label2D';
+import { ScrollContainer2D } from '../nodes/2D/UI/ScrollContainer2D';
+import { Slider2D } from '../nodes/2D/UI/Slider2D';
+import { Particles3D } from '../nodes/3D/Particles3D';
+import { installCanvas2DStub, type Canvas2DStubHandle } from '../testing/canvas-2d-stub';
 
 function fakeGl(): WebGLRenderer {
   const properties = new WeakMap<object, object>();
@@ -172,6 +195,174 @@ describe('PaintGate: the picture', () => {
       expect(painted).toBe(mesh.position.x);
       expect(changed()).toBe(false);
     }
+  });
+});
+
+/**
+ * A write that only repeats a value (a rebuilt patch, `needsUpdate`, NaN in a position) reads as a
+ * new picture, and one node that makes it every frame keeps the whole screen painting.
+ */
+describe('PaintGate: a screen where nothing moves', () => {
+  let canvas: Canvas2DStubHandle;
+  beforeAll(() => {
+    canvas = installCanvas2DStub();
+  });
+  afterAll(() => canvas.uninstall());
+
+  const screen = { width: 1000, height: 500 };
+  /** `root` on screen: each call is a frame of the runner and answers whether it was painted. */
+  const show = (root: NodeBase): (() => boolean) => {
+    const scene = new Scene();
+    scene.add(root);
+    const gate = new PaintGate(fakeGl());
+    return () => {
+      root.tick(1 / 60);
+      if (root instanceof Node2D) root.applyAnchoredLayoutRecursive(screen, screen);
+      assign2DLayers([root]);
+      assign2DRenderOrder([root]);
+      const paint = gate.pictureChanged(scene, [], 0);
+      if (paint) {
+        // the draw turns billboards and builds ribbons, after the question
+        if (root instanceof Particles3D)
+          root.syncRenderState(new Quaternion(), new Vector3(0, 0, 5));
+        gate.painted();
+      }
+      return paint;
+    };
+  };
+
+  const burst = (lifetime: number): NodeBase => {
+    const emitter = new Particles3D({ id: 'n', emissionRate: 0, lifetime, trailEnabled: true });
+    emitter.emitBurstAt(new Vector3(), 3);
+    return emitter;
+  };
+  const stoppedBall = (): NodeBase => {
+    const world = new Group2D({ id: 'n' });
+    const ball = new Group2D({ id: 'ball' });
+    world.adoptChild(ball);
+    world.adoptChild(new Trail2D({ id: 'trail' }, ball, { lifeSec: 0.2 }));
+    world.tick(1 / 60);
+    ball.position.x = 40;
+    return world;
+  };
+
+  const rect = (id: string): Node2D => new ColorRect2D({ id, width: 200, height: 80 });
+  const clipped = (inside: Node2D): Node2D => {
+    const group = new Group2D({ id: 'group', width: 150, height: 70, clipChildren: true });
+    group.adoptChild(inside);
+    return group;
+  };
+  const scrolledList = (props: object = {}, last: Node2D = rect('last')): Node2D => {
+    const flow = { enabled: true, gap: 5 };
+    const list = new ScrollContainer2D({
+      id: 'n',
+      width: 200,
+      height: 100,
+      scrollY: 50,
+      flow,
+      ...props,
+    });
+    for (const row of [rect('first'), rect('second'), last]) list.adoptChild(row);
+    return list;
+  };
+
+  /** `node` with a script that assigns the same values every frame, as a HUD copies its model. */
+  const rewritten = (node: Node2D, values: object): Node2D => {
+    class Copy extends Script {
+      override onUpdate(): void {
+        Object.assign(node, values);
+      }
+    }
+    node.addComponent(new Copy('copy', 'user:Copy'));
+    return node;
+  };
+  const hovered = (): Node2D => {
+    const icon = rect('icon');
+    icon.input = new InputService(); // its mouse rests at 0, 0
+    const tip = TooltipBehavior.create('What every action costs', 0);
+    tip.input = icon.input;
+    let frame = 0;
+    tip.scene = {
+      get frame() {
+        return (frame += 1);
+      },
+      getRootNodes: () => [icon],
+    } as unknown as SceneService;
+    icon.addComponent(tip);
+    return icon;
+  };
+
+  it.each<[string, () => NodeBase]>([
+    ['a floating joystick nobody touches', () => new Joystick2D({ id: 'n', floating: true })],
+    [
+      'a floating joystick held still',
+      () => {
+        const stick = new Joystick2D({ id: 'n', floating: true });
+        stick.invokeInteraction('setStick', { dir: 'right' });
+        return stick;
+      },
+    ],
+    ['an emitter whose particles and trails are gone', () => burst(0.1)],
+    ['a trail whose target has stopped', () => stoppedBall()],
+    ['a scrolled list in a clipping group', () => clipped(scrolledList())],
+    ['a clipping group in a scrolled list', () => scrolledList({}, clipped(rect('inside')))],
+    ['a list told to clip its children, too', () => scrolledList({ clipChildren: true })],
+    [
+      'a bar given the same range',
+      () => rewritten(new Bar2D({ id: 'n' }), { minValue: 0, maxValue: 80 }),
+    ],
+    [
+      'a slider given the same range',
+      () => rewritten(new Slider2D({ id: 'n' }), { minValue: 0, maxValue: 80 }),
+    ],
+    [
+      'a label given the same box',
+      () => rewritten(new Label2D({ id: 'n', label: 'Coins' }), { width: 90, height: 30 }),
+    ],
+    [
+      'a slot given the same count',
+      () => rewritten(new InventorySlot2D({ id: 'n' }), { quantity: 3 }),
+    ],
+    ['a bar with an empty range', () => new Bar2D({ id: 'n', minValue: 5, maxValue: 5 })],
+    ['a slider with an empty range', () => new Slider2D({ id: 'n', minValue: 5, maxValue: 5 })],
+    ['an open tooltip', () => hovered()],
+    [
+      'a stretched sprite whose picture never came',
+      () => {
+        const layout = { enabled: true, horizontalAlign: 'stretch', left: 0, right: 0 } as const;
+        return new Sprite2D({ id: 'n', layout });
+      },
+    ],
+  ])('%s reads the same', (_name, make) => {
+    const root = make();
+    const frame = show(root);
+    expect(frame()).toBe(true);
+    // the first frames may settle, and a busy start is painted a few frames without looking
+    for (let i = 0; i < 30; i++) frame();
+    expect(Array.from({ length: 10 }, frame)).not.toContain(true);
+    // and not because a script threw: that one is switched off
+    expect(root.components.filter(component => !component.enabled)).toEqual([]);
+  });
+
+  const instances = (root: NodeBase): number =>
+    (root.getObjectByProperty('isInstancedMesh', true) as InstancedMesh).count;
+  const ribbon = (root: NodeBase): number =>
+    (root.getObjectByProperty('isMesh', true) as Mesh).geometry.drawRange.count;
+  it.each<[string, () => NodeBase, (root: NodeBase) => number]>([
+    ['particle', () => burst(0.3), instances],
+    ['bit of a trail', () => stoppedBall(), ribbon],
+  ])('paints until the last %s is gone, and the frame without it', (_name, make, drawn) => {
+    const root = make();
+    const frame = show(root);
+    let onScreen = Number.NaN;
+    for (let i = 0; i < 60; i++) {
+      const paint = frame();
+      if (paint) onScreen = drawn(root);
+      expect(onScreen).toBe(drawn(root));
+      if (i === 5) expect(onScreen).toBeGreaterThan(0);
+      if (drawn(root) > 0) expect(paint).toBe(true);
+    }
+    expect(onScreen).toBe(0);
   });
 });
 

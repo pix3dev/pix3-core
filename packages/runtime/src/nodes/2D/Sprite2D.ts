@@ -22,8 +22,7 @@ import { atlasSizeOf, baseRegionOf } from '../../core/atlas-frame-map';
 import { getNaturalTextureSize } from '../../core/texture-natural-size';
 import { BATCHABLE_2D_KEY } from '../../core/batch-2d';
 import { getActiveLocalization } from '../../core/localization/active-localization';
-import type { AssetLoader } from '../../core/AssetLoader';
-import type { SceneService } from '../../core/SceneService';
+import { NodeFiles, picture, type NodeFileLoader } from '../../core/node-files';
 
 export interface SpriteAnchor2D {
   x: number;
@@ -91,8 +90,11 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
    */
   textureRegion: TextureRegion | null = null;
 
+  protected override files: NodeFiles;
   private mesh: Mesh;
   private material: MeshBasicMaterial;
+  /** The authored `color`: what the quad is drawn in while it has no texture. */
+  private readonly flatColor: string;
   /**
    * The shared, AssetLoader-cached texture last handed to {@link setTexture}.
    * Multiple sprites reuse the same instance, so this sprite must NEVER mutate
@@ -109,9 +111,6 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
    * per-instance crop pattern in {@link AnimatedSprite2D}.
    */
   private ownedTexture: Texture | null = null;
-
-  /** The path {@link loadTexture} last asked for — so a node re-attached to a scene loads once. */
-  private requestedTexturePath: string | null = null;
 
   /**
    * Registry-backed shader effects on this sprite's material. While an effect
@@ -139,8 +138,9 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
 
     // Create visuals. Size lives on mesh.scale over the shared unit quad (see
     // SHARED_UNIT_QUAD_GEOMETRY); the anchor offset lives on mesh.position.
+    this.flatColor = props.color ?? '#ffffff';
     this.material = new MeshBasicMaterial({
-      color: props.color ?? '#ffffff',
+      color: this.flatColor,
       transparent: true,
       depthTest: false,
     });
@@ -152,6 +152,13 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
     this.mesh.userData[BATCHABLE_2D_KEY] = true;
     this.applyAnchorOffset();
     this.add(this.mesh);
+    this.files = new NodeFiles(this, {
+      texture: picture({
+        path: () => this.getEffectiveTexturePath(),
+        show: texture => (texture ? this.setTexture(texture) : this.clearTexture()),
+        mesh: this.mesh,
+      }),
+    });
 
     // Shader effects: install the composer on the material BEFORE attaching so
     // the first program is the right variant, then attach authored entries. The
@@ -219,6 +226,8 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
   override tick(dt: number): void {
     this.effectStack.tick(dt);
     super.tick(dt);
+    // After the scripts: a pivot changed in place (`anchor.x = 0`) runs no setter.
+    this.applyAnchorOffset();
   }
 
   private static normalizeAnchor(
@@ -314,8 +323,8 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
   /**
    * The texture path that should actually be loaded: the locale table's
    * `sprites[textureKey]` for the active locale (with its fallback chain), else
-   * the authored {@link texturePath}. Used by the SceneLoader, the locale-change
-   * re-resolve walk, and the editor viewport proxy — single source of truth.
+   * the authored {@link texturePath}. The one answer, for the node's own loading and the
+   * editor viewport proxy.
    */
   getEffectiveTexturePath(): string | null {
     if (this.textureKey) {
@@ -329,60 +338,23 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
     this.setTextureResource(value);
   }
 
+  /** Show another picture: in a running scene it loads at once, and the old one stays up until then. */
   setTextureResource(value: unknown): void {
     this.texture = coerceTextureResource(value);
-    // In a running scene a new path loads at once (a script swapping a sprite's image); the
-    // editor and the loader have no scene here and load it themselves.
-    const path = this.getEffectiveTexturePath();
-    if (this.scene && path && path !== this.requestedTexturePath) {
-      void this.loadTexture();
-    }
+    this.refreshFiles();
   }
 
   /**
-   * Load {@link getEffectiveTexturePath} through `loader` (default: the running scene's) and show
-   * it. The `SceneLoader` calls this for authored sprites; a sprite a script builds with
-   * `new Sprite2D({ texturePath })` calls it itself when `adoptChild` puts it into the running
-   * scene, so scripts never need to. Await it when the next line needs the natural size. A failed
-   * load warns and leaves the sprite untextured (a white quad).
+   * {@link loadFiles} by its older name: load {@link getEffectiveTexturePath} and show it. Await it
+   * when the next line needs the picture's natural size.
    */
-  async loadTexture(loader?: AssetLoader | null): Promise<void> {
-    const path = this.getEffectiveTexturePath();
-    const assets = loader ?? this.scene?.getAssetLoader() ?? null;
-    if (!path || !assets) {
-      return;
-    }
-    this.requestedTexturePath = path;
-    // Nothing to show yet: a first load draws nothing rather than a white quad for the frames the
-    // image takes (64 white squares when a script fills a board). A swap keeps the old image up.
-    const firstLoad = this.baseTexture === null;
-    if (firstLoad) this.mesh.visible = false;
-    try {
-      const texture = await assets.loadTexture(path);
-      // A newer request (the path changed while this one was in flight) wins.
-      if (this.requestedTexturePath === path) {
-        this.setTexture(texture);
-      }
-    } catch (error) {
-      // A failed load shows the flat quad again — a visible placeholder beats a silent hole.
-      this.mesh.visible = true;
-      console.warn(
-        `[Sprite2D] Error loading texture for Sprite2D "${this.nodeId}" from "${path}":`,
-        error
-      );
-    }
+  loadTexture(loader?: NodeFileLoader | null): Promise<void> {
+    return this.loadFiles(loader);
   }
 
   /** Whether a texture has been set — false means the sprite draws as a flat `color` quad. */
   get hasTexture(): boolean {
     return this.baseTexture !== null;
-  }
-
-  protected override onSceneAttached(scene: SceneService): void {
-    const path = this.getEffectiveTexturePath();
-    if (path && path !== this.requestedTexturePath && !this.baseTexture) {
-      void this.loadTexture(scene.getAssetLoader());
-    }
   }
 
   /**
@@ -400,7 +372,7 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
       this.ownedTexture = null;
     }
     this.baseTexture = texture;
-    this.mesh.visible = true;
+    this.files.shown('texture');
     this.material.color.set('#ffffff'); // Reset to white once texture is loaded
 
     // Point the material at the shared texture, or re-derive a cropped clone: a
@@ -436,11 +408,27 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
     }
   }
 
+  /**
+   * Back to the flat `color` quad. To hide the sprite, use `visible`. The natural size stays known:
+   * in the editor, undoing a cleared picture brings the path back and loads nothing here.
+   */
+  private clearTexture(): void {
+    this.baseTexture = null;
+    this.material.color.set(this.flatColor);
+    this.applyTexturePresentation();
+    this.applySize();
+  }
+
   private updateSize(w: number, h: number): void {
     this.width = w;
     this.height = h;
+    this.applySize();
+  }
+
+  /** Size and place the quad for the box and its {@link fit}. */
+  private applySize(): void {
     // Size is mesh.scale over the shared unit quad — no geometry churn on resize.
-    const drawn = this.fittedSize(w, h);
+    const drawn = this.fittedSize(this.width ?? 64, this.height ?? 64);
     this.mesh.scale.set(drawn.width, drawn.height, 1);
     if (this.fit === 'cover') this.applyTexturePresentation();
     this.applyAnchorOffset();
@@ -449,7 +437,7 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
 
   /** The quad's size for {@link fit}: the box, or (`contain`) the image's aspect inside it. */
   private fittedSize(w: number, h: number): { width: number; height: number } {
-    const aspect = this.textureAspectRatio;
+    const aspect = this.baseTexture && this.textureAspectRatio;
     if (this.fit !== 'contain' || !aspect || !(w > 0) || !(h > 0)) return { width: w, height: h };
     return w / h > aspect ? { width: h * aspect, height: h } : { width: w, height: w / aspect };
   }
@@ -473,7 +461,7 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
   /** Change {@link fit} and redraw at the current size. */
   setFit(value: SpriteFit2D): void {
     this.fit = normalizeFit(value);
-    this.updateSize(this.width ?? 64, this.height ?? 64);
+    this.applySize();
     this.applyTexturePresentation();
   }
 
@@ -547,7 +535,9 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
           },
           getValue: (node: unknown) => (node as Sprite2D).textureKey,
           setValue: (node: unknown, value: unknown) => {
-            (node as Sprite2D).textureKey = String(value ?? '');
+            const sprite = node as Sprite2D;
+            sprite.textureKey = String(value ?? '');
+            sprite.refreshFiles();
           },
         },
         {
@@ -586,7 +576,9 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
           getValue: (node: unknown) => (node as Sprite2D).width ?? 64,
           setValue: (node: unknown, value: unknown) => {
             const sprite = node as Sprite2D;
-            sprite.updateSize(Number(value), sprite.height ?? 64);
+            // Only this axis: an unset height still takes the texture's.
+            sprite.width = Number(value);
+            sprite.applySize();
           },
         },
         {
@@ -605,7 +597,8 @@ export class Sprite2D extends Node2D implements InstancePropertySchemaProvider, 
           getValue: (node: unknown) => (node as Sprite2D).height ?? 64,
           setValue: (node: unknown, value: unknown) => {
             const sprite = node as Sprite2D;
-            sprite.updateSize(sprite.width ?? 64, Number(value));
+            sprite.height = Number(value);
+            sprite.applySize();
           },
         },
         {

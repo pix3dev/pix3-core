@@ -2,6 +2,7 @@ import { Color, Quaternion, SpotLight, Vector3 } from 'three';
 import { Node3D, type Node3DProps } from '../Node3D';
 import type { PropertySchema } from '../../fw/property-schema';
 import { defineProperty, mergeSchemas } from '../../fw/property-schema';
+import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
 
 const TARGET_DISTANCE = 5;
 
@@ -41,6 +42,11 @@ export class SpotLightNode extends Node3D {
     // normalize the Euler angles set by super(props) and corrupt saved rotations.
     this.light.target.position.set(0, 0, -TARGET_DISTANCE);
     this.light.target.updateMatrixWorld(true);
+
+    // The group carries three.js's own flag, which nothing reads: it starts as the light's, and
+    // (last) a script's write to it goes on to the light, as the Inspector's does.
+    this.castShadow = this.light.castShadow;
+    installReactiveSchemaProperties(this, SpotLightNode.getPropertySchema);
   }
 
   getTargetPosition(): Vector3 {
@@ -116,7 +122,9 @@ export class SpotLightNode extends Node3D {
           ui: { label: 'Cast Shadow', group: 'Light' },
           getValue: (n: unknown) => (n as SpotLightNode).light.castShadow,
           setValue: (n: unknown, v: unknown) => {
-            (n as SpotLightNode).light.castShadow = Boolean(v);
+            const node = n as SpotLightNode;
+            node.castShadow = Boolean(v);
+            node.light.castShadow = node.castShadow;
           },
         }),
       ],

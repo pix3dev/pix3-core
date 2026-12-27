@@ -3,6 +3,7 @@ import type { PropertySchema } from '../fw/property-schema';
 import type { ComponentDefinition } from '../core/component-hydration';
 import type { ScriptComponent } from '../core/ScriptComponent';
 import type { SceneService } from '../core/SceneService';
+import type { NodeFileLoader, NodeFiles } from '../core/node-files';
 import {
   describeThrown,
   reportScriptError,
@@ -96,6 +97,9 @@ export class NodeBase extends Object3D {
   hiddenByEditor = false;
   private readonly _signals: Map<string, Set<StoredSignalConnection>> = new Map();
   private _disposed = false;
+
+  /** The files this node names, for the types that name any (a picture, an animation, a model). */
+  protected files: NodeFiles | null = null;
 
   /**
    * True once {@link dispose} has run — the node's components are detached, its
@@ -203,17 +207,40 @@ export class NodeBase extends Object3D {
     }
 
     if (service) {
+      this.refreshFiles();
       this.onSceneAttached(service);
     }
   }
 
   /**
    * Called when this node joins a running scene — the runner starting the graph, or a script's
-   * `parent.adoptChild(node)` on a node it built with `new`. A node that needs the scene's
-   * services to finish building itself (a `Sprite2D` constructed with a `texturePath`, whose
-   * texture only the `SceneLoader` used to load) does it here.
+   * `parent.adoptChild(node)` on a node it built with `new`. For a node class of the game's own that
+   * needs the scene's services to finish building itself.
    */
   protected onSceneAttached(_scene: SceneService): void {}
+
+  /**
+   * @internal The node may name another file now: a setter took a path, the language changed. In a
+   * running scene it loads at once, before that when the node joins one. One that failed is not
+   * asked for again (a script may assign the same path every frame); {@link loadFiles} does that.
+   */
+  refreshFiles(): void {
+    void this.files?.load(this._scene?.getAssetLoader() ?? null);
+  }
+
+  /**
+   * Load the files this node names (a sprite's texture, a button's skins, a model) and show them.
+   * Resolves when each one is up or has failed; a failed one warns and changes nothing.
+   *
+   * The engine does it wherever the node came from: a scene file, a prefab instance with its own
+   * pictures, `adoptChild` of a node built with `new`, another path assigned in a running scene. A
+   * script calls it to wait — `await sprite.loadFiles()` when the next line reads what the file brings
+   * (the picture's natural size, a model's clips) — or to try again, once the connection is back,
+   * what failed. `loader` defaults to the running scene's.
+   */
+  async loadFiles(loader?: NodeFileLoader | null): Promise<void> {
+    await this.files?.load(loader ?? this._scene?.getAssetLoader() ?? null, { retry: true });
+  }
 
   get parentNode(): NodeBase | null {
     return this.parent instanceof NodeBase ? this.parent : null;
@@ -324,8 +351,10 @@ export class NodeBase extends Object3D {
       return;
     }
 
-    // Attach to node
+    // Attach to node. Put here anew, it starts here, whatever it did on the node before.
     component.node = this;
+    component._started = false;
+    NodeBase.readyQueue.delete(component);
     if (this._input) {
       component.input = this._input;
     }
@@ -343,13 +372,31 @@ export class NodeBase extends Object3D {
     // If the scene is already running (node has been started), start the component immediately
     // We detect this by checking if any existing component has been started
     const sceneRunning = this.components.some(c => c._started);
-    const onStart = component.onStart;
-    if (sceneRunning && component.enabled && onStart) {
-      if (this.runComponentHook(component, 'start', () => onStart.call(component))) {
-        NodeBase.queueReady(component);
-      }
-      component._started = true;
+    if (sceneRunning && component.enabled) {
+      this.startComponent(component);
     }
+  }
+
+  /**
+   * A component's start, once: `onStart`, then `onReady` queued for the end of the frame. One of
+   * the two is enough — a script with `onReady` alone starts too. False when there is nothing here
+   * to update: `onStart` threw (the component is disabled by then) or took the component away.
+   */
+  private startComponent(component: ScriptComponent): boolean {
+    const onStart = component.onStart;
+    if (!(onStart || component.onReady)) {
+      return true;
+    }
+    const started =
+      !onStart || this.runComponentHook(component, 'start', () => onStart.call(component));
+    if (!this.components.includes(component)) {
+      return false;
+    }
+    component._started = true;
+    if (started && component.onReady) {
+      NodeBase.readyQueue.add(component);
+    }
+    return started;
   }
 
   /**
@@ -477,16 +524,9 @@ export class NodeBase extends Object3D {
         continue;
       }
 
-      // Call onStart on first update.
-      const onStart = component.onStart;
-      if (!component._started && onStart) {
-        const started = this.runComponentHook(component, 'start', () => onStart.call(component));
-        component._started = true;
-        if (started) NodeBase.queueReady(component);
-        // A failed onStart disabled the component; skip onUpdate this frame.
-        if (!started) {
-          continue;
-        }
+      // Call onStart on first update. A failed one disabled the component: no onUpdate this frame.
+      if (!component._started && !this.startComponent(component)) {
+        continue;
       }
 
       // Call onUpdate (component may have been disabled by a failed onStart).
@@ -636,14 +676,8 @@ export class NodeBase extends Object3D {
     return this.groups.has(group.trim());
   }
 
-  /** Components whose `onStart` ran this frame and that have an `onReady`; see {@link flushReadyQueue}. */
-  private static readonly readyQueue: ScriptComponent[] = [];
-
-  private static queueReady(component: ScriptComponent): void {
-    if (component.onReady) {
-      NodeBase.readyQueue.push(component);
-    }
-  }
+  /** Components that started this frame and have an `onReady`; see {@link flushReadyQueue}. */
+  private static readonly readyQueue = new Set<ScriptComponent>();
 
   /**
    * Run `onReady` on every component that started this frame, in start order — after every
@@ -652,17 +686,15 @@ export class NodeBase extends Object3D {
    * (parents start first). Called by the SceneRunner after the frame's node ticks.
    */
   static flushReadyQueue(): void {
-    // A ready hook may add components (which queue in turn): drain until empty.
-    while (NodeBase.readyQueue.length > 0) {
-      const queued = NodeBase.readyQueue.splice(0, NodeBase.readyQueue.length);
-      for (const component of queued) {
-        const node = component.node;
-        const onReady = component.onReady;
-        if (!node || node.isDisposed || !component.enabled || !onReady) {
-          continue;
-        }
-        node.runComponentHook(component, 'ready', () => onReady.call(component));
+    // A ready hook may add components, which queue in turn: the walk over the set reaches them.
+    for (const component of NodeBase.readyQueue) {
+      NodeBase.readyQueue.delete(component);
+      const node = component.node;
+      const onReady = component.onReady;
+      if (!node || node.isDisposed || !component.enabled || !onReady) {
+        continue;
       }
+      node.runComponentHook(component, 'ready', () => onReady.call(component));
     }
   }
 

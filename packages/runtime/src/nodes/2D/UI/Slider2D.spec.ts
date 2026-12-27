@@ -86,6 +86,19 @@ describe('Slider2D script assignments (reactive schema properties)', () => {
     expect(input.getAxis('Volume')).toBe(0.25);
   });
 
+  it('stands at the start of the track while its range is empty', () => {
+    const slider = createSlider();
+    const input = new InputService();
+    slider.input = input;
+
+    slider.minValue = 100; // = maxValue: 0/0
+
+    expect(slider.value).toBe(100);
+    expect(input.getAxis('Slider')).toBe(0);
+    expect(internalsOf(slider).filledTrackMesh.position.x).toBe(-100);
+    expect(internalsOf(slider).handleMesh.position.x).toBe(-100);
+  });
+
   it('rebuilds the track and refreshes the fill when width changes', () => {
     const slider = createSlider();
     const internals = internalsOf(slider);

@@ -120,6 +120,23 @@ describe('scene.juice.trail', () => {
     expect(trail.pointCount).toBeLessThanOrEqual(8);
   });
 
+  it('draws nothing once the target has stood still for its life, and again when it moves', () => {
+    const { service, ball, advance, moveAndTick } = makeHarness();
+    const trail = service.juice.trail(ball, { lifeSec: 0.1 })!;
+    const { drawRange } = trailMesh(trail).geometry;
+
+    moveAndTick(10, 0);
+    moveAndTick(10, 0);
+    advance(0.05);
+    expect(drawRange.count).toBeGreaterThan(0); // the tail is still running out
+    advance(0.1);
+    expect(trail.pointCount).toBeGreaterThan(1);
+    expect(drawRange.count).toBe(0);
+
+    moveAndTick(10, 0);
+    expect(drawRange.count).toBe((trail.pointCount - 1) * 6);
+  });
+
   it('never keeps more than maxPoints, however long it runs', () => {
     const { service, ball, moveAndTick } = makeHarness();
     const trail = service.juice.trail(ball, { lifeSec: 10, maxPoints: 5 })!;

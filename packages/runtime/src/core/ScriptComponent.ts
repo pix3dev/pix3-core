@@ -68,7 +68,7 @@ export interface ScriptComponent {
   /** Configuration object for this component's parameters */
   config: Record<string, unknown>;
 
-  /** Flag to track if onStart has been called */
+  /** Set once the component started: its `onStart` ran, or it has `onReady` alone. */
   _started: boolean;
 
   /**
@@ -84,10 +84,11 @@ export interface ScriptComponent {
   onStart?(): void;
 
   /**
-   * Called once, at the end of the frame in which {@link onStart} ran — after EVERY component that
-   * started that frame has run its `onStart`. Parents start before their children, so a script on
-   * the scene root that drives its children (`board.newBoard()`) belongs here, not in `onStart`.
-   * The component's own first `onUpdate` has already run by then.
+   * Called once, at the end of the component's first frame — after EVERY component that started
+   * that frame has run its `onStart`; with or without an {@link onStart} of its own. Parents start
+   * before their children, so a script on the scene root that drives its children
+   * (`board.newBoard()`) belongs here, not in `onStart`. The component's own first `onUpdate` has
+   * already run by then.
    */
   onReady?(): void;
 

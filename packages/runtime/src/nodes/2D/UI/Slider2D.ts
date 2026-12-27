@@ -12,10 +12,12 @@ import { readNumberArg, type InteractionDescriptor } from '../../../fw/interacti
 import { installReactiveSchemaProperties } from '../../../fw/reactive-schema-properties';
 import { coerceTextureResource, type TextureResourceRef } from '../../../core/TextureResource';
 import { configure2DTexture } from '../../../core/configure-2d-texture';
+import { NodeFiles, picture, type NodeFile } from '../../../core/node-files';
 import { getNaturalTextureSize } from '../../../core/texture-natural-size';
 import {
   buildSkinGeometry,
   normalizeSliceBorder,
+  sameSliceBorder,
   type SliceBorder2D,
 } from '../../../core/nine-slice-skin';
 
@@ -73,7 +75,7 @@ export class Slider2D extends UIControl2D {
   /**
    * Skin slots. A set slot replaces the corresponding flat colour with the sprite
    * (material colour goes white, like `Button2D` does for its state skins). The
-   * actual `Texture` objects arrive post-construction from the SceneLoader.
+   * pictures load by themselves (see `NodeBase.loadFiles`).
    */
   textureTrack: TextureResourceRef | null;
   textureFill: TextureResourceRef | null;
@@ -85,6 +87,9 @@ export class Slider2D extends UIControl2D {
    */
   sliceBorder: SliceBorder2D;
 
+  protected override files: NodeFiles;
+  /** The insets the skin is cut with now: {@link tick} compares. */
+  private cutBorder: SliceBorder2D;
   private trackMesh: Mesh;
   private filledTrackMesh: Mesh;
   private handleMesh: Mesh;
@@ -127,6 +132,7 @@ export class Slider2D extends UIControl2D {
     this.textureFill = coerceTextureResource(props.textureFill ?? null);
     this.textureThumb = coerceTextureResource(props.textureThumb ?? null);
     this.sliceBorder = normalizeSliceBorder(props.sliceBorder);
+    this.cutBorder = { ...this.sliceBorder };
 
     // Create track background. Built through the slot helper so an authored
     // sliceBorder cuts a patch from the first frame, not only after a texture lands.
@@ -137,7 +143,7 @@ export class Slider2D extends UIControl2D {
       opacity: 1.0,
       depthTest: false,
     });
-    this.registerSkinMaterial(this.trackMaterial);
+    this.registerOpacityMaterial(this.trackMaterial);
     this.trackMesh = new Mesh(this.trackGeometry, this.trackMaterial);
     this.trackMesh.renderOrder = 999;
     this.add(this.trackMesh);
@@ -170,6 +176,12 @@ export class Slider2D extends UIControl2D {
     this.handleMesh.position.z = 0.2;
     this.add(this.handleMesh);
 
+    this.files = new NodeFiles(this, {
+      track: this.slotFile('track', this.trackMesh),
+      fill: this.slotFile('fill', this.filledTrackMesh),
+      thumb: this.slotFile('thumb', this.handleMesh),
+    });
+
     this.updateSliderVisuals();
 
     // Last: setValue() is private, so `slider.value = 30` was the only spelling scripts had — and it
@@ -186,6 +198,8 @@ export class Slider2D extends UIControl2D {
 
   override tick(dt: number): void {
     super.tick(dt);
+    // After the scripts: `slider.sliceBorder.left = 14` runs no setter.
+    if (!sameSliceBorder(this.cutBorder, this.sliceBorder)) this.rebuildTrackGeometry();
     // Hover/press/drag all come from the shared UIControl2D funnel: it applies `enabled`, the
     // ancestor-scroll gate and emits the lifecycle signals. The value tracking hangs off
     // onPointerDrag(), which fires on the press frame too, so a tap still jumps the handle.
@@ -283,9 +297,13 @@ export class Slider2D extends UIControl2D {
   /** World X of a value on this track — the mirror of {@link updateSliderFromPointer}. */
   private worldXForValue(value: number): number {
     this.getWorldPosition(this.tmpWorldPos);
+    return this.tmpWorldPos.x + (this.ratioOf(value) - 0.5) * this.width;
+  }
+
+  /** How far along the track a value sits, 0 to 1; an empty range has only its start. */
+  private ratioOf(value: number): number {
     const range = this.maxValue - this.minValue;
-    const normalized = range === 0 ? 0 : (value - this.minValue) / range;
-    return this.tmpWorldPos.x + (normalized - 0.5) * this.width;
+    return range === 0 ? 0 : (value - this.minValue) / range;
   }
 
   private updateSliderFromPointer(pointerWorldX: number): void {
@@ -302,14 +320,12 @@ export class Slider2D extends UIControl2D {
 
     if (this.value !== oldValue) {
       this.updateSliderVisuals();
-      const normalized = (this.value - this.minValue) / (this.maxValue - this.minValue);
-      this.input?.setAxis(this.axisName, normalized);
+      this.input?.setAxis(this.axisName, this.ratioOf(this.value));
     }
   }
 
   private updateSliderVisuals(): void {
-    const normalized = (this.value - this.minValue) / (this.maxValue - this.minValue);
-    const filledWidth = this.width * normalized;
+    const filledWidth = this.width * this.ratioOf(this.value);
 
     // Update filled track. The geometry is centred on the origin, so offset the
     // mesh to anchor the fill to the track's left edge (grows rightward). With a
@@ -344,6 +360,7 @@ export class Slider2D extends UIControl2D {
 
   /** Re-cut the track (and the fill, via updateSliderVisuals) after a size/border change. */
   private rebuildTrackGeometry(): void {
+    this.cutBorder = { ...this.sliceBorder };
     this.trackGeometry.dispose();
     this.trackGeometry = this.buildSlotGeometry('track', this.width, this.height);
     this.trackMesh.geometry = this.trackGeometry;
@@ -357,9 +374,8 @@ export class Slider2D extends UIControl2D {
   }
 
   /**
-   * Assign the loaded `Texture` for one skin slot (called by the SceneLoader after
-   * loading, mirroring `Button2D.setStateTexture`). Passing null clears the slot
-   * and the control falls back to its flat colour.
+   * Show a loaded `Texture` in one skin slot, like `Button2D.setStateTexture`. Null
+   * clears the slot and the control falls back to its flat colour.
    */
   setSlotTexture(slot: Slider2DTextureSlot, texture: Texture | null): void {
     if (texture) {
@@ -367,6 +383,7 @@ export class Slider2D extends UIControl2D {
       configure2DTexture(texture);
     }
     this.slotTextures[slot] = texture;
+    this.files.shown(slot);
 
     const natural =
       texture?.image !== undefined && texture.image !== null
@@ -403,11 +420,19 @@ export class Slider2D extends UIControl2D {
     }
   }
 
-  /** The authored path that should be loaded for a slot, or null. */
+  private slotFile(slot: Slider2DTextureSlot, mesh: Mesh): NodeFile {
+    return picture({
+      path: () => this.getSlotTexturePath(slot),
+      show: texture => this.setSlotTexture(slot, texture),
+      mesh,
+    });
+  }
+
+  /** The path that should be loaded for a slot, or null. The track also takes {@link texturePath}. */
   getSlotTexturePath(slot: Slider2DTextureSlot): string | null {
     switch (slot) {
       case 'track':
-        return this.textureTrack?.url ?? null;
+        return this.textureTrack?.url ?? this.texturePath;
       case 'fill':
         return this.textureFill?.url ?? null;
       case 'thumb':
@@ -439,7 +464,6 @@ export class Slider2D extends UIControl2D {
 
   private setSlotTextureRef(slot: Slider2DTextureSlot, value: unknown): void {
     const ref = coerceTextureResource(value);
-    const previous = this.getSlotTexturePath(slot);
     switch (slot) {
       case 'track':
         this.textureTrack = ref;
@@ -451,11 +475,7 @@ export class Slider2D extends UIControl2D {
         this.textureThumb = ref;
         break;
     }
-    if (previous !== (ref?.url ?? null)) {
-      // The loaded Texture no longer matches the ref; drop it. The SceneLoader
-      // reloads from the ref on the next scene load / play.
-      this.setSlotTexture(slot, null);
-    }
+    this.refreshFiles();
   }
 
   /** Repaint one slot's flat colour, unless a sprite currently covers it. */
@@ -528,6 +548,8 @@ export class Slider2D extends UIControl2D {
           getValue: n => (n as Slider2D).minValue,
           setValue: (n, v) => {
             const slider = n as Slider2D;
+            // The same range again, from a script that writes it every frame, redraws nothing.
+            if (Number(v) === slider.minValue) return;
             slider.minValue = Number(v);
             if (slider.value < slider.minValue) {
               slider.setValue(slider.minValue);
@@ -542,6 +564,7 @@ export class Slider2D extends UIControl2D {
           getValue: n => (n as Slider2D).maxValue,
           setValue: (n, v) => {
             const slider = n as Slider2D;
+            if (Number(v) === slider.maxValue) return;
             slider.maxValue = Number(v);
             if (slider.value > slider.maxValue) {
               slider.setValue(slider.maxValue);

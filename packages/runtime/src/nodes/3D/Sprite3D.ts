@@ -11,6 +11,7 @@ import {
 import { Node3D, type Node3DProps } from '../Node3D';
 import type { PropertySchema } from '../../fw/property-schema';
 import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
+import { NodeFiles, picture } from '../../core/node-files';
 import { coerceTextureResource, type TextureResourceRef } from '../../core/TextureResource';
 import { getNaturalTextureSize } from '../../core/texture-natural-size';
 
@@ -42,6 +43,7 @@ export class Sprite3D extends Node3D {
   /** Original height (from texture). Used to reset to natural size. */
   originalHeight: number | null;
 
+  protected override files: NodeFiles;
   private mesh: Mesh;
   private geometry: PlaneGeometry;
   private material: MeshBasicMaterial;
@@ -79,6 +81,13 @@ export class Sprite3D extends Node3D {
     // Pivot used for billboarding so node transform can still define placement in world.
     this.billboardPivot = this.mesh;
     this.add(this.billboardPivot);
+    this.files = new NodeFiles(this, {
+      texture: picture({
+        path: () => this.texturePath,
+        show: texture => (texture ? this.setTexture(texture) : this.clearTexture()),
+        mesh: this.mesh,
+      }),
+    });
 
     // Drive the sprite material's alpha from the node opacity / fade APIs.
     this.registerOpacityMaterial(this.material);
@@ -92,14 +101,17 @@ export class Sprite3D extends Node3D {
   }
 
   set texturePath(value: string | null) {
-    this.texture = coerceTextureResource(value);
+    this.setTextureResource(value);
   }
 
+  /** Show another picture: in a running scene it loads at once, and the old one stays up until then. */
   setTextureResource(value: unknown): void {
     this.texture = coerceTextureResource(value);
+    this.refreshFiles();
   }
 
   setTexture(texture: Texture): void {
+    this.files.shown('texture');
     texture.colorSpace = SRGBColorSpace;
     this.material.map = texture;
     this.material.color.set('#ffffff');
@@ -124,8 +136,11 @@ export class Sprite3D extends Node3D {
     }
   }
 
+  /** Back to the flat `color` quad. */
   clearTexture(): void {
+    this.files.shown('texture');
     this.material.map = null;
+    this.material.color.set(this.color);
     this.material.needsUpdate = true;
   }
 

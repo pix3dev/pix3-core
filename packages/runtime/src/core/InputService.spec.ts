@@ -310,6 +310,90 @@ describe('InputService pointer units (core-tests/game9)', () => {
     input.detach();
     canvas.remove();
   });
+
+  it('counts frames where there is no DOM (a unit test in plain Node)', () => {
+    vi.stubGlobal('HTMLCanvasElement', undefined);
+    try {
+      expect(() => new InputService().beginFrame()).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('knows the screen before anyone touches it, and after a resize (Lakes)', () => {
+    const input = new InputService();
+    const canvas = document.createElement('canvas');
+    const cssWidth = { value: 0 };
+    canvas.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: cssWidth.value, height: 844 }) as DOMRect;
+    canvas.width = 1170;
+    canvas.height = 2532;
+    input.attach(canvas);
+    expect(input.unitsPerCssPx).toBe(1); // not laid out yet: no made-up scale
+    cssWidth.value = 390;
+    input.syncElementSize();
+    expect([input.width, input.height, input.unitsPerCssPx]).toEqual([1170, 2532, 3]);
+
+    canvas.width = 1200;
+    canvas.height = 600;
+    cssWidth.value = 600;
+    input.beginFrame();
+    expect([input.width, input.height, input.unitsPerCssPx]).toEqual([1200, 600, 2]);
+    input.detach();
+  });
+
+  it('another pixel ratio in play leaves a resting pointer where it is on the screen', () => {
+    const input = new InputService();
+    const canvas = document.createElement('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 400 }) as DOMRect;
+    canvas.setPointerCapture = () => {};
+    const setRatio = (ratio: number): void => {
+      canvas.width = 400 * ratio;
+      canvas.height = 400 * ratio;
+    };
+    const send = (type: string, pointerId: number, clientX: number, clientY: number): void => {
+      const event = new Event(type);
+      Object.defineProperties(event, {
+        pointerId: { value: pointerId },
+        clientX: { value: clientX },
+        clientY: { value: clientY },
+      });
+      canvas.dispatchEvent(event);
+    };
+    setRatio(2);
+    input.attach(canvas);
+    send('pointermove', 1, 200, 100); // a mouse at rest
+    setRatio(1);
+    input.beginFrame();
+    expect(input.pointerPosition).toMatchObject({ x: 200, y: 100 });
+
+    send('pointerdown', 1, 200, 100);
+    send('pointerdown', 2, 40, 80);
+    setRatio(3); // before the frame that hands the presses out
+    input.beginFrame();
+    const at = [
+      { pointerId: 1, x: 600, y: 300 },
+      { pointerId: 2, x: 120, y: 240 },
+    ];
+    expect(input.getActivePointers()).toMatchObject(at);
+    expect(input.pointerEvents).toMatchObject(at.map(press => ({ ...press, unitsPerCssPx: 3 })));
+    expect(input.pointerPosition).toMatchObject({ x: 600, y: 300 });
+
+    // The page hides the canvas, first its box and a moment later the pixels: all stays as it was,
+    // and a finger lifts where it stood.
+    canvas.getBoundingClientRect = () => new DOMRect();
+    send('pointermove', 1, 0, 0);
+    canvas.width = 0;
+    canvas.height = 0;
+    send('pointerup', 2, 0, 0);
+    input.beginFrame();
+    expect([input.width, input.height, input.unitsPerCssPx]).toEqual([1200, 1200, 3]);
+    expect(input.pointerEvents).toMatchObject([
+      { type: 'move', pointerId: 1, x: 600, y: 300 },
+      { type: 'up', pointerId: 2, x: 120, y: 240 },
+    ]);
+    input.detach();
+  });
 });
 
 describe('InputService observed polls (harness diagnostic)', () => {

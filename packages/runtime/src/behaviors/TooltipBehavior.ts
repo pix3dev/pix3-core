@@ -1,4 +1,4 @@
-import { Vector2 } from 'three';
+import { Vector2, type Object3D } from 'three';
 
 import type { InputService } from '../core/InputService';
 import { Script } from '../core/ScriptComponent';
@@ -7,6 +7,7 @@ import { CanvasLayer2D } from '../nodes/2D/CanvasLayer2D';
 import { ColorRect2D } from '../nodes/2D/ColorRect2D';
 import { Group2D } from '../nodes/2D/Group2D';
 import { Label2D } from '../nodes/2D/UI/Label2D';
+import { UIControl2D } from '../nodes/2D/UI/UIControl2D';
 import { Node2D } from '../nodes/Node2D';
 import type { NodeBase } from '../nodes/NodeBase';
 
@@ -26,7 +27,7 @@ export interface TooltipStyle {
 /** One per running scene: which tooltip the mouse rests on, and the one panel that shows it. */
 interface TooltipHost {
   frame: number;
-  /** The last tooltip whose node the pointer was inside this frame — the topmost in paint order. */
+  /** The topmost node of this frame that the pointer rests on, by its tooltip. */
   offer: TooltipBehavior | null;
   current: TooltipBehavior | null;
   timer: number;
@@ -45,10 +46,11 @@ const OFFSET = 18;
  * `core:Tooltip` — a short explanation that appears next to the mouse while it rests on a 2D node
  * (a button, an icon, a resource counter): what it does or what it means. Hover only, after
  * `delay`; a touch never opens one (a press hides it). One tooltip at a time — the topmost node
- * under the pointer wins — drawn in the node's own `CanvasLayer2D` above everything in it.
- * The node needs a size (`width` / `height`). From a script:
- * `node.addComponent(TooltipBehavior.create('Coins: what every action costs'))`, or change the
- * text later with `tooltip.text = …`.
+ * under the pointer wins — drawn in the node's own `CanvasLayer2D` above everything in it. A node
+ * under an open dialog keeps quiet: a `ColorRect2D` with `blocksPointerInput` or a control painted
+ * over it, enabled or not, takes the pointer from it. The node needs a size (`width` / `height`).
+ * From a script: `node.addComponent(TooltipBehavior.create('Coins: what every action costs'))`, or
+ * change the text later with `tooltip.text = …`.
  */
 export class TooltipBehavior extends Script {
   static readonly style: TooltipStyle = {
@@ -156,7 +158,11 @@ export class TooltipBehavior extends Script {
       settle(host, input, dt);
     }
     const { x, y } = input.pointerPosition;
-    if (host.mouse && this.text && node.containsScreenPoint(x, y)) host.offer = this;
+    if (!host.mouse || !this.text || !node.containsScreenPoint(x, y)) return;
+    if (isCovered(node, scene.getRootNodes(), x, y)) return;
+    // In tree order, so of two on one level the later one, which is drawn over the other.
+    const other = host.offer?.node;
+    if (!(other instanceof Node2D) || node.comparePaintOrder(other) >= 0) host.offer = this;
   }
 
   onDetach(): void {
@@ -168,6 +174,29 @@ export class TooltipBehavior extends Script {
     if (host?.offer === this) host.offer = null;
     super.onDetach();
   }
+}
+
+/**
+ * Whether something that takes the pointer is painted over the node at this point: a wall
+ * (`blocksPointerInput`) or a control. What the node holds itself does not cover it.
+ */
+function isCovered(node: Node2D, roots: readonly NodeBase[], x: number, y: number): boolean {
+  let passed = false;
+  const covers = (object: Object3D): boolean => {
+    if (object === node) {
+      passed = true;
+      return false;
+    }
+    if (
+      (object instanceof ColorRect2D && object.blocksPointerAt(x, y)) ||
+      (object instanceof UIControl2D && object.coversPointAt(x, y))
+    ) {
+      const order = object.comparePaintOrder(node);
+      if (order > 0 || (order === 0 && passed)) return true;
+    }
+    return object.children.some(covers);
+  };
+  return roots.some(covers);
 }
 
 function settle(host: TooltipHost, input: InputService, dt: number): void {

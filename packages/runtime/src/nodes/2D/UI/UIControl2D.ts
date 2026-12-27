@@ -2,8 +2,6 @@ import {
   Mesh,
   MeshBasicMaterial,
   CanvasTexture,
-  Texture,
-  TextureLoader,
   Vector2,
   Vector3,
   PlaneGeometry,
@@ -132,6 +130,10 @@ export abstract class UIControl2D extends Node2D implements Interactive {
    * constructor already ends with one deliberate `updateLabel()`.
    */
   private labelReactive = false;
+  /**
+   * The control's base picture: a button's normal state, a slider's track, a bar's trough, a
+   * checkbox's box, an inventory slot's backdrop. The control's own property for that place wins.
+   */
   texturePath: string | null;
 
   get label(): string {
@@ -295,8 +297,8 @@ export abstract class UIControl2D extends Node2D implements Interactive {
   // Label mesh (created on demand)
   protected labelMesh: Mesh | null = null;
   protected labelTexture: CanvasTexture | null = null;
-  protected skinTexture: Texture | null = null;
-  private readonly skinMaterials: Set<MeshBasicMaterial> = new Set();
+  /** The text the caption was last drawn with: {@link tick} compares. */
+  protected drawnText = '';
 
   constructor(props: UIControl2DProps, nodeType: string) {
     super(props, nodeType);
@@ -318,10 +320,6 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     this._labelLetterSpacing = props.labelLetterSpacing ?? 0;
     this.texturePath = props.texturePath ?? null;
 
-    if (this.texturePath) {
-      this.tryLoadTextureFromPath(this.texturePath);
-    }
-
     if (this._label.trim().length > 0 || this._labelKey.length > 0) {
       this.updateLabel();
     }
@@ -338,6 +336,15 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     // from the shared AssetLoader cache and are not safe to dispose here.
     this.labelTexture?.dispose();
     this.labelTexture = null;
+  }
+
+  /**
+   * A translated text may change with no setter called: the language was switched while the control
+   * was out of the tree, or a script changed the params it gave to `setTextKey`.
+   */
+  override tick(dt: number): void {
+    super.tick(dt);
+    if (this.labelKey && this.getDisplayText() !== this.drawnText) this.updateLabel();
   }
 
   get enabled(): boolean {
@@ -359,50 +366,6 @@ export abstract class UIControl2D extends Node2D implements Interactive {
    */
   protected onEnabledChanged(_enabled: boolean): void {
     // Default: no visual change
-  }
-
-  protected registerSkinMaterial(material: MeshBasicMaterial): void {
-    this.registerOpacityMaterial(material);
-    this.skinMaterials.add(material);
-    if (this.skinTexture) {
-      material.map = this.skinTexture;
-      material.color.set('#ffffff');
-      material.transparent = true;
-      material.needsUpdate = true;
-    }
-  }
-
-  protected applySkinTexture(texture: Texture | null): void {
-    this.skinTexture = texture;
-    for (const material of this.skinMaterials) {
-      material.map = texture;
-      if (texture) {
-        material.color.set('#ffffff');
-        material.transparent = true;
-      }
-      material.needsUpdate = true;
-    }
-  }
-
-  private tryLoadTextureFromPath(path: string): void {
-    const schemeMatch = /^([a-z]+[a-z0-9+.-]*):\/\//i.exec(path);
-    const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : '';
-    if (!(scheme === '' || scheme === 'http' || scheme === 'https')) {
-      return;
-    }
-
-    const loader = new TextureLoader();
-    loader.load(
-      path,
-      texture => {
-        configure2DTexture(texture);
-        this.applySkinTexture(texture);
-      },
-      undefined,
-      () => {
-        // keep fallback flat color visuals
-      }
-    );
   }
 
   /**
@@ -581,8 +544,8 @@ export abstract class UIControl2D extends Node2D implements Interactive {
       const resolved = this.resolveCandidate(candidate);
       if (!resolved) return null;
       if (
-        this.isPointInBounds(this.candidateWorld) &&
-        this.isPointerAllowedByAncestorScrollContainers(this.candidateWorld) &&
+        this.showsAt(this.candidateWorld) &&
+        !this.isUnderScrollingList() &&
         this.input?.claimUIPointer(candidate.pointerId, this, () =>
           this.pointerTargetAt(candidate.x, candidate.y)
         )
@@ -594,18 +557,45 @@ export abstract class UIControl2D extends Node2D implements Interactive {
 
   /**
    * Whether a press at this point (input units) would land on this control by its own test:
-   * enabled, visible, `acceptsPointerInput`, inside its bounds and its scroll containers' — what
+   * enabled, visible, `acceptsPointerInput`, inside its bounds and what clips it — what
    * {@link pointerTargetAt} asks of every control. Public for whatever measures the press areas
    * as the runtime picks them (`pix3 play --screens`); a game has no use for it.
    */
   acceptsPressAt(screenX: number, screenY: number): boolean {
     if (!this.acceptsPointerInput || !this.enabled || !this.isVisibleInTree()) return false;
     const point = this.screenPointToWorld(screenX, screenY, this.candidateWorld);
-    return (
-      !!point &&
-      this.isPointInBounds(point) &&
-      this.isPointerAllowedByAncestorScrollContainers(point)
-    );
+    return !!point && this.showsAt(point) && !this.isUnderScrollingList();
+  }
+
+  /**
+   * Whether this control hides what is behind it from the pointer at a point (input units). Enabled
+   * or not: a disabled button takes no press, and still is what the player points at.
+   */
+  coversPointAt(screenX: number, screenY: number): boolean {
+    if (!this.acceptsPointerInput || !(this.computedOpacity > 0) || !this.isVisibleInTree()) {
+      return false;
+    }
+    const point = this.screenPointToWorld(screenX, screenY, this.candidateWorld);
+    return !!point && this.showsAt(point);
+  }
+
+  /** Inside the bounds, and not cut away there by a scroll viewport or a `clipChildren` group. */
+  private showsAt(worldPoint: Vector2): boolean {
+    return this.isPointInBounds(worldPoint) && !this.isCutAwayAt(worldPoint);
+  }
+
+  /**
+   * By the innermost clip, and by every list further up: a card with a clip of its own is drawn past
+   * the window of the list it stands in, under a header perhaps, and the press there is the header's.
+   */
+  private isCutAwayAt(worldPoint: Vector2): boolean {
+    if (this.isClippedAt(worldPoint)) return true;
+    for (let above = this.parent; above; above = above.parent) {
+      if (above instanceof ScrollContainer2D && !above.isPointInViewportBounds(worldPoint)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -619,8 +609,6 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     const sceneRoots = this.scene?.getRootNodes();
     const roots = sceneRoots?.length ? sceneRoots : [root];
     let target: UIControl2D | ColorRect2D | null = null;
-    let bestLayer = -1;
-    let bestZ = -Infinity;
     for (const sceneRoot of roots) {
       sceneRoot.traverse(node => {
         if (node instanceof ColorRect2D) {
@@ -628,22 +616,7 @@ export abstract class UIControl2D extends Node2D implements Interactive {
         } else if (node instanceof UIControl2D) {
           if (!node.acceptsPressAt(screenX, screenY)) return;
         } else return;
-        let ancestor = node as Node2D;
-        let layer = 0;
-        while (ancestor) {
-          if (ancestor.isCanvasLayer) {
-            layer = 1;
-            break;
-          }
-          if (!(ancestor.parent instanceof Node2D)) break;
-          ancestor = ancestor.parent;
-        }
-        const z = node.effectiveZIndex;
-        if (layer > bestLayer || (layer === bestLayer && z >= bestZ)) {
-          target = node;
-          bestLayer = layer;
-          bestZ = z;
-        }
+        if (!target || node.comparePaintOrder(target) >= 0) target = node;
       });
     }
     return target;
@@ -837,7 +810,8 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     return (
       this.enabled &&
       this.isVisibleInTree() &&
-      this.isPointerAllowedByAncestorScrollContainers(point)
+      !this.isCutAwayAt(point) &&
+      !this.isUnderScrollingList()
     );
   }
 
@@ -930,15 +904,15 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     }
 
     const pointerPos = new Vector2(pointerWorldX, pointerWorldY);
-    // An ancestor scroll container that has claimed the gesture (or that clipped us out of its
-    // viewport) takes the pointer away unconditionally — a list scroll beats the control under the
-    // finger, including a capturing one, the way every native scroller behaves.
-    if (!this.isPointerAllowedByAncestorScrollContainers(pointerPos)) {
+    // An ancestor scroll container that has claimed the gesture takes the pointer away
+    // unconditionally — a list scroll beats the control under the finger, including a capturing
+    // one, the way every native scroller behaves.
+    if (this.isUnderScrollingList()) {
       this.cancelPointerInteraction();
       return;
     }
 
-    const isInBounds = this.isPointInBounds(pointerPos);
+    const isInBounds = this.showsAt(pointerPos);
     // While a capturing control is held (a slider being dragged), leaving the bounds must not
     // cancel the press — the drag follows the finger past the track's edge, like every native
     // slider. Non-capturing controls keep the old "slide off to cancel" behaviour.
@@ -1066,21 +1040,12 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     return false;
   }
 
-  private isPointerAllowedByAncestorScrollContainers(pointerPos: Vector2): boolean {
-    let currentParent = this.parent;
-    while (currentParent) {
-      if (currentParent instanceof ScrollContainer2D) {
-        if (
-          !currentParent.isPointInViewportBounds(pointerPos) ||
-          currentParent.hasActivePointerCapture()
-        ) {
-          return false;
-        }
-      }
-      currentParent = currentParent.parent;
+  /** Whether a list this control stands in has taken the gesture for its scroll. */
+  private isUnderScrollingList(): boolean {
+    for (let above = this.parent; above; above = above.parent) {
+      if (above instanceof ScrollContainer2D && above.hasActivePointerCapture()) return true;
     }
-
-    return true;
+    return false;
   }
 
   /**
@@ -1183,6 +1148,7 @@ export abstract class UIControl2D extends Node2D implements Interactive {
    */
   protected updateLabel(): void {
     const text = this.getDisplayText();
+    this.drawnText = text;
     if (!text) {
       if (this.labelMesh) {
         this.remove(this.labelMesh);
@@ -1422,13 +1388,8 @@ export abstract class UIControl2D extends Node2D implements Interactive {
           getValue: n => (n as UIControl2D).texturePath ?? '',
           setValue: (n, v) => {
             const control = n as UIControl2D;
-            const nextPath = String(v).trim();
-            control.texturePath = nextPath.length > 0 ? nextPath : null;
-            if (control.texturePath) {
-              control.tryLoadTextureFromPath(control.texturePath);
-            } else {
-              control.applySkinTexture(null);
-            }
+            control.texturePath = String(v ?? '').trim() || null;
+            control.refreshFiles();
           },
         },
       ],

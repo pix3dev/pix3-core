@@ -247,7 +247,10 @@ export class Trail2D extends Node2D {
   /** Rewrite the strip: two vertices per point, width and alpha tapering to the tail. */
   private rebuild(): void {
     const count = this.points.length;
-    if (count < 2) {
+    const newest = this.points[0];
+    // Every point at the head (a target at rest): no length, so nothing to draw or upload. The draw
+    // range dropping to 0 is the change that gets the last bit of ribbon painted over.
+    if (!this.points.some(p => Math.hypot(p.x - newest.x, p.y - newest.y) > MIN_SEGMENT_LENGTH)) {
       this.geometry.setDrawRange(0, 0);
       return;
     }

@@ -12,6 +12,7 @@ import {
   installCanvasOnlyDocument,
   MissingResourceError,
   NodeAssetLoader,
+  type LoaderWarning,
 } from '@pix3/runtime/node';
 
 import { diagnostic, type Diagnostic } from './diagnostics.ts';
@@ -129,6 +130,16 @@ export const PENDING_COMPONENT_WARNING =
   /Component type "(.*?)" is not registered yet — kept as pending on node "(.*?)"/;
 const OVERRIDE_TARGET = /Override target "(.*?)" not found/;
 
+/** A warning of the runtime without its `[Class]` prefix. */
+const said = (warning: LoaderWarning): string => warning.message.replace(/^\[\w+\]\s*/, '');
+
+/** The same without the error it ends with: what the runtime was doing. */
+const doing = (warning: LoaderWarning): string => {
+  const text = said(warning);
+  const cause = warning.error instanceof Error ? `: ${warning.error.message}` : '';
+  return cause && text.endsWith(cause) ? text.slice(0, -cause.length) : text;
+};
+
 export interface HydrateOptions {
   readonly env: Level1Environment;
   /** Registry with `core:` and the project's `user:` components. */
@@ -170,7 +181,7 @@ export const hydrateScene = async (options: HydrateOptions): Promise<Diagnostic[
           diagnostic({
             code: 'E_MISSING_RESOURCE',
             file,
-            message: `${warning.error.resource} does not exist (the loader warned: ${warning.message.split(':')[0]}).`,
+            message: `${warning.error.resource} does not exist (the loader warned: ${doing(warning)}).`,
           })
         );
       } else if (OVERRIDE_TARGET.test(warning.message)) {
@@ -178,7 +189,7 @@ export const hydrateScene = async (options: HydrateOptions): Promise<Diagnostic[
           diagnostic({
             code: 'E_UNKNOWN_OVERRIDE_TARGET',
             file,
-            message: `${warning.message.replace(/^\[SceneLoader\]\s*/, '')} The override is dropped.`,
+            message: `${said(warning)} The override is dropped.`,
           })
         );
       } else {
@@ -186,7 +197,7 @@ export const hydrateScene = async (options: HydrateOptions): Promise<Diagnostic[
           diagnostic({
             code: 'E_LOAD',
             file,
-            message: `The loader warned: ${warning.message.replace(/^\[SceneLoader\]\s*/, '')}`,
+            message: `The loader warned: ${said(warning)}`,
           })
         );
       }

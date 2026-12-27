@@ -3,6 +3,9 @@ import { join, relative, resolve, sep } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { Script } from '../core/ScriptComponent';
+import { GestureTracker, type Gesture } from '../core/gestures';
+import type { PropertySchema } from '../fw/property-schema';
 import { createHeadlessGame, type HeadlessGame } from './index';
 
 /**
@@ -60,6 +63,46 @@ async function bootCarrom(): Promise<HeadlessGame> {
   await game.start('scenes/main.pix3scene');
   return game;
 }
+
+class SwipeReader extends Script {
+  static override getPropertySchema(): PropertySchema {
+    return { nodeType: 'SwipeReader', properties: [] };
+  }
+  readonly seen: Gesture[] = [];
+  private readonly gestures = new GestureTracker();
+  override onUpdate(): void {
+    this.seen.push(...this.gestures.update(this.input?.pointerEvents ?? [], this.scene));
+  }
+}
+
+describe('headless harness — the screen', () => {
+  it('is the size it was asked for to a finger too: 42 px down a phone are a swipe, not a tap', async () => {
+    const scene = `version: 1.0.0
+root:
+  - id: board
+    type: Group2D
+    components: [{ id: reader, type: user:SwipeReader }]
+`;
+    const game = await createHeadlessGame({
+      files: { 'scenes/main.pix3scene': scene },
+      scripts: { SwipeReader },
+      viewport: { width: 390, height: 844 },
+    });
+    await game.start('scenes/main.pix3scene');
+    const finger = { kind: 'pointer', id: 1, pointerType: 'touch', button: 0, x: 0.5 } as const;
+    game.input({ ...finger, type: 'down', buttons: 1, y: 0.5 });
+    await game.step();
+    game.input({ ...finger, type: 'move', buttons: 1, y: 0.55 });
+    await game.step();
+    game.input({ ...finger, type: 'up', buttons: 0, y: 0.55 });
+    await game.step();
+
+    const reader = game.getNode('board')?.getComponent(SwipeReader);
+    expect(reader?.seen).toMatchObject([{ type: 'swipe', direction: 'down' }]);
+    expect(game.errors).toEqual([]);
+    await game.disposeAsync();
+  });
+});
 
 describe('headless harness — Carrom', () => {
   let game: HeadlessGame | null = null;

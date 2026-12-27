@@ -2,6 +2,7 @@ import { Color, PointLight } from 'three';
 import { Node3D, type Node3DProps } from '../Node3D';
 import type { PropertySchema } from '../../fw/property-schema';
 import { defineProperty, mergeSchemas } from '../../fw/property-schema';
+import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
 
 export interface PointLightNodeProps extends Omit<Node3DProps, 'type'> {
   color?: string;
@@ -24,6 +25,11 @@ export class PointLightNode extends Node3D {
     this.light = new PointLight(color, intensity, distance, decay);
     this.light.castShadow = props.castShadow ?? true;
     this.add(this.light);
+
+    // The group carries three.js's own flag, which nothing reads: it starts as the light's, and
+    // (last) a script's write to it goes on to the light, as the Inspector's does.
+    this.castShadow = this.light.castShadow;
+    installReactiveSchemaProperties(this, PointLightNode.getPropertySchema);
   }
 
   static override getPropertySchema(): PropertySchema {
@@ -63,7 +69,9 @@ export class PointLightNode extends Node3D {
           ui: { label: 'Cast Shadow', group: 'Light' },
           getValue: (n: unknown) => (n as PointLightNode).light.castShadow,
           setValue: (n: unknown, v: unknown) => {
-            (n as PointLightNode).light.castShadow = Boolean(v);
+            const node = n as PointLightNode;
+            node.castShadow = Boolean(v);
+            node.light.castShadow = node.castShadow;
           },
         }),
       ],

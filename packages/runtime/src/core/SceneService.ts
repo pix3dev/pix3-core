@@ -41,6 +41,7 @@ export interface FlashOptions {
 
 export type ViewportOrientation = 'portrait' | 'landscape';
 
+/** The game's screen, in CSS pixels. */
 export interface ViewportInfo {
   width: number;
   height: number;
@@ -199,6 +200,8 @@ export class SceneService {
   private canvas: HTMLCanvasElement | null = null;
   private viewportWidth = 0;
   private viewportHeight = 0;
+  /** What the listeners were last told: the screen's size and the logical camera's. */
+  private announcedViewport = '';
   private readonly viewportListeners = new Set<ViewportChangeListener>();
 
   /**
@@ -1089,15 +1092,14 @@ export class SceneService {
   // ── Viewport APIs ───────────────────────────────────────────────────────────
 
   setViewportSize(width: number, height: number): void {
-    const nextWidth = Number.isFinite(width) ? Math.max(0, Math.round(width)) : 0;
-    const nextHeight = Number.isFinite(height) ? Math.max(0, Math.round(height)) : 0;
+    this.viewportWidth = Number.isFinite(width) ? Math.max(0, Math.round(width)) : 0;
+    this.viewportHeight = Number.isFinite(height) ? Math.max(0, Math.round(height)) : 0;
 
-    if (this.viewportWidth === nextWidth && this.viewportHeight === nextHeight) {
-      return;
-    }
-
-    this.viewportWidth = nextWidth;
-    this.viewportHeight = nextHeight;
+    // The same screen shows another part of the design after `setDesignFit`.
+    const logical = this.getLogicalCameraSize();
+    const viewport = `${this.viewportWidth}x${this.viewportHeight} ${logical.width}x${logical.height}`;
+    if (viewport === this.announcedViewport) return;
+    this.announcedViewport = viewport;
 
     const info = this.getViewportInfo();
     for (const listener of this.viewportListeners) {
@@ -1477,24 +1479,11 @@ export class SceneService {
       };
     }
 
-    const canvasWidth = this.canvas?.width ?? 0;
-    const canvasHeight = this.canvas?.height ?? 0;
-    if (canvasWidth > 0 && canvasHeight > 0) {
-      return {
-        width: canvasWidth,
-        height: canvasHeight,
-      };
-    }
-
-    if (typeof window !== 'undefined') {
-      const devicePixelRatio = Number.isFinite(window.devicePixelRatio)
-        ? window.devicePixelRatio
-        : 1;
-      const width = Math.max(0, Math.round(window.innerWidth * devicePixelRatio));
-      const height = Math.max(0, Math.round(window.innerHeight * devicePixelRatio));
-      return { width, height };
-    }
-
-    return { width: 0, height: 0 };
+    // The runner has not measured the screen yet (an ECS world's `initialize` in the first scene).
+    const { clientWidth = 0, clientHeight = 0 } = this.canvas ?? {};
+    if (clientWidth > 0 && clientHeight > 0) return { width: clientWidth, height: clientHeight };
+    return typeof window === 'undefined'
+      ? { width: 0, height: 0 }
+      : { width: window.innerWidth, height: window.innerHeight };
   }
 }

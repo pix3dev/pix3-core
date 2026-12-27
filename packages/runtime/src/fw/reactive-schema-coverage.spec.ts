@@ -15,6 +15,7 @@
 import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
+import { Light, Mesh } from 'three';
 
 import { reactiveSchemaPropertyNames } from './reactive-schema-properties';
 import type { PropertySchema } from './property-schema';
@@ -31,6 +32,10 @@ import { Joystick2D } from '../nodes/2D/UI/Joystick2D';
 import { Label2D } from '../nodes/2D/UI/Label2D';
 import { ScrollContainer2D } from '../nodes/2D/UI/ScrollContainer2D';
 import { Slider2D } from '../nodes/2D/UI/Slider2D';
+import { DirectionalLightNode } from '../nodes/3D/DirectionalLightNode';
+import { GeometryMesh } from '../nodes/3D/GeometryMesh';
+import { PointLightNode } from '../nodes/3D/PointLightNode';
+import { SpotLightNode } from '../nodes/3D/SpotLightNode';
 import { NodeBase } from '../nodes/NodeBase';
 
 /**
@@ -51,6 +56,10 @@ const FACTORIES: Record<string, () => NodeBase> = {
   InventorySlot2D: () => new InventorySlot2D({ id: 'n', name: 'n' }),
   Joystick2D: () => new Joystick2D({ id: 'n', name: 'n' }),
   ScrollContainer2D: () => new ScrollContainer2D({ id: 'n', name: 'n' }),
+  GeometryMesh: () => new GeometryMesh({ id: 'n', name: 'n' }),
+  DirectionalLightNode: () => new DirectionalLightNode({ id: 'n', name: 'n' }),
+  PointLightNode: () => new PointLightNode({ id: 'n', name: 'n' }),
+  SpotLightNode: () => new SpotLightNode({ id: 'n', name: 'n' }),
 };
 
 /** SceneLoader cases intentionally not exercised here, with the reason each is out of reach. */
@@ -69,7 +78,6 @@ const UNCOVERED: Record<string, string> = {
   Camera3D: 'schema properties are already accessors',
   VirtualCamera3D: 'schema properties are already accessors (private backing + per-frame solve)',
   PostProcess: 'schema properties are already accessors',
-  GeometryMesh: 'schema properties are already accessors',
   MeshInstance: 'covered by its own spec',
   InstancedMesh3D: 'schema targets node.mesh, not node fields',
   Sprite3D: 'covered by its own spec',
@@ -77,9 +85,6 @@ const UNCOVERED: Record<string, string> = {
   Particles3D: 'allocates instanced buffers; covered by its own spec',
   SpineSkeleton2D: 'Spine is an optional host-injected module, absent under test',
   AmbientLightNode: 'colour lives on the three.js light, not a node field',
-  DirectionalLightNode: 'colour lives on the three.js light, not a node field',
-  PointLightNode: 'colour lives on the three.js light, not a node field',
-  SpotLightNode: 'colour lives on the three.js light, not a node field',
   HemisphereLightNode: 'colour lives on the three.js light, not a node field',
 };
 
@@ -148,4 +153,27 @@ describe('reactive schema coverage', () => {
       ).toBeGreaterThan(0);
     });
   }
+
+  // The node is a group: what throws or takes the shadow is the mesh or light inside it, and
+  // three.js gives the group flags of its own, so a write that stays there looks like it worked.
+  it.each([
+    ['GeometryMesh', 'castShadow'],
+    ['GeometryMesh', 'receiveShadow'],
+    ['DirectionalLightNode', 'castShadow'],
+    ['PointLightNode', 'castShadow'],
+    ['SpotLightNode', 'castShadow'],
+  ] as const)('%s: %s set by a script is what is drawn', (type, flag) => {
+    const node = FACTORIES[type]();
+    const inside = node.children.find(child => child instanceof Mesh || child instanceof Light);
+    expect([node[flag], inside?.[flag]]).toEqual([true, true]);
+    node[flag] = false;
+    expect([node[flag], inside?.[flag]]).toEqual([false, false]);
+    node[flag] = true;
+    expect([node[flag], inside?.[flag]]).toEqual([true, true]);
+    // the Inspector or a clip writes through the schema: the node tells the same story
+    schemaOf(node)
+      ?.properties.find(({ name }) => name === flag)
+      ?.setValue(node, false);
+    expect([node[flag], inside?.[flag]]).toEqual([false, false]);
+  });
 });

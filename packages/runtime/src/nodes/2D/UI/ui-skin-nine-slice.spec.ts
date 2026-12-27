@@ -181,6 +181,76 @@ describe('Button2D nine-slice skin', () => {
   });
 });
 
+describe('a slice border a script writes past setSliceBorder', () => {
+  const props = {
+    id: 'skin',
+    width: 120,
+    height: 60,
+    value: 50,
+    sliceBorder: { left: 8, right: 8, top: 4, bottom: 4 },
+  };
+  type Skinned = Button2D | Bar2D | Slider2D;
+  /** The sliced parts of a control, as they are cut now. */
+  const partsOf = (node: Skinned): BufferGeometry[] => {
+    const own = node as unknown as Record<string, BufferGeometry | Mesh | undefined>;
+    if (node instanceof Button2D) return [buttonMeshOf(node).geometry];
+    if (node instanceof Bar2D) return [own.backgroundGeometry, own.barGeometry] as BufferGeometry[];
+    return [own.trackGeometry, own.filledTrackGeometry] as BufferGeometry[];
+  };
+  const make: Record<string, () => Skinned> = {
+    Button2D: () => {
+      const button = new Button2D(props);
+      button.setStateTexture('normal', fakeTexture());
+      return button;
+    },
+    Bar2D: () => {
+      const bar = new Bar2D(props);
+      bar.setSlotTexture('trough', fakeTexture());
+      bar.setSlotTexture('fill', fakeTexture());
+      return bar;
+    },
+    Slider2D: () => {
+      const slider = new Slider2D(props);
+      slider.setSlotTexture('track', fakeTexture());
+      slider.setSlotTexture('fill', fakeTexture());
+      return slider;
+    },
+  };
+
+  const cut = (node: Skinned): Quad[][] => partsOf(node).map(readQuads);
+
+  it.each(Object.keys(make))('%s: the next tick cuts as the setter would, once', type => {
+    const [before, node, expected] = [make[type](), make[type](), make[type]()];
+
+    node.sliceBorder.left = 14; // in place
+    node.tick(1 / 60);
+    expected.setSliceBorder({ left: 14 });
+    expect(cut(node)).toEqual(cut(expected));
+    expect(cut(node)).not.toEqual(cut(before));
+
+    node.sliceBorder = { left: 14, right: 20, top: 8, bottom: 8 };
+    node.tick(1 / 60);
+    expected.setSliceBorder({ right: 20, top: 8, bottom: 8 });
+    expect(cut(node)).toEqual(cut(expected));
+
+    const still = partsOf(node);
+    node.tick(1 / 60);
+    node.tick(1 / 60);
+    partsOf(node).forEach((geometry, i) => expect(geometry).toBe(still[i]));
+  });
+
+  it.each(Object.keys(make))('%s: whoever holds the border goes on writing into it', type => {
+    const [node, expected] = [make[type](), make[type]()];
+    const { sliceBorder } = node; // as a tween of `sliceBorder.left` does
+    for (const left of [10, 12, 14]) {
+      sliceBorder.left = left;
+      node.tick(1 / 60);
+    }
+    expected.setSliceBorder({ left: 14 });
+    expect(cut(node)).toEqual(cut(expected));
+  });
+});
+
 describe('Checkbox2D texture slots', () => {
   interface CheckboxInternals {
     boxMaterial: MeshBasicMaterial;
@@ -240,16 +310,6 @@ describe('Checkbox2D texture slots', () => {
 
     checkbox.checked = false;
     expect(material.map).toBe(box);
-  });
-
-  it('drops the loaded texture when a script assigns a different ref', () => {
-    const checkbox = new Checkbox2D({ id: 'cb', name: 'Checkbox' });
-    checkbox.setSlotTexture('box', fakeTexture());
-    expect(internalsOf(checkbox).boxMaterial.map).not.toBeNull();
-
-    checkbox.textureBox = { type: 'texture', url: 'res://ui/box.png' };
-
-    expect(internalsOf(checkbox).boxMaterial.map).toBeNull();
   });
 });
 

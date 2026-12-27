@@ -1,15 +1,15 @@
 import { BufferGeometry, Mesh, MeshBasicMaterial, Texture, Vector2 } from 'three';
 import { Node2D, type Node2DProps } from '../Node2D';
-import type { AssetLoader } from '../../core/AssetLoader';
-import type { SceneService } from '../../core/SceneService';
 import type { PropertySchema } from '../../fw/property-schema';
 import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
 import { coerceTextureResource, type TextureResourceRef } from '../../core/TextureResource';
 import { configure2DTexture } from '../../core/configure-2d-texture';
-import { normalizeSliceBorder } from '../../core/nine-slice-skin';
+import { NodeFiles, picture, type NodeFileLoader } from '../../core/node-files';
+import { normalizeSliceBorder, sameSliceBorder } from '../../core/nine-slice-skin';
 import {
   buildTiledSpriteGeometry,
   type TiledSpriteAxisStretch,
+  type TiledSpriteGeometryParams,
   type TiledSpritePatchMode,
   type TiledSpriteSliceBorder,
 } from '../../core/tiled-sprite-geometry';
@@ -72,11 +72,14 @@ export class TiledSprite2D extends Node2D {
   textureWidth: number;
   textureHeight: number;
 
+  protected override files: NodeFiles;
   private mesh: Mesh;
-  /** The path `loadTexture` last asked for — so a node re-attached to a scene loads once. */
-  private requestedTexturePath: string | null = null;
   private geometry: BufferGeometry;
+  /** What {@link geometry} was built from: {@link tick} compares the vectors with it. */
+  private built: TiledSpriteGeometryParams;
   private material: MeshBasicMaterial;
+  /** The authored `color`: what the rectangle is drawn in while it has no texture. */
+  private readonly flatColor: string;
 
   constructor(props: TiledSprite2DProps) {
     super(props, 'TiledSprite2D');
@@ -95,9 +98,11 @@ export class TiledSprite2D extends Node2D {
     this.textureHeight = 0;
     this.isContainer = false;
 
-    this.geometry = buildTiledSpriteGeometry(this.buildGeometryParams());
+    this.built = this.buildGeometryParams();
+    this.geometry = buildTiledSpriteGeometry(this.built);
+    this.flatColor = props.color ?? '#ffffff';
     this.material = new MeshBasicMaterial({
-      color: props.color ?? '#ffffff',
+      color: this.flatColor,
       transparent: true,
       depthTest: false,
     });
@@ -107,20 +112,29 @@ export class TiledSprite2D extends Node2D {
     this.mesh.name = `${this.name}-Mesh`;
     this.applyAnchorOffset();
     this.add(this.mesh);
+    this.files = new NodeFiles(this, {
+      texture: picture({
+        path: () => this.texturePath,
+        show: texture => (texture ? this.setTexture(texture) : this.clearTexture()),
+        mesh: this.mesh,
+        // Never atlased: the slice and tile geometry assumes full-[0,1] UVs.
+        options: { atlas: false },
+      }),
+    });
 
     // Last: `panel.width = 300` / `panel.patchMode = 'tile'` now rebuild the geometry like the
-    // Inspector does. (In-place `tileOffset.x += dt` still bypasses this — no assignment fires.)
+    // Inspector does. (In-place `tileOffset.x += dt` assigns nothing: `tick` sees to that.)
     installReactiveSchemaProperties(this, TiledSprite2D.getPropertySchema);
   }
 
-  private buildGeometryParams() {
+  private buildGeometryParams(): TiledSpriteGeometryParams {
     return {
       mode: this.patchMode,
       width: this.width,
       height: this.height,
       textureWidth: this.textureWidth,
       textureHeight: this.textureHeight,
-      border: this.sliceBorder,
+      border: { ...this.sliceBorder },
       drawCenter: this.drawCenter,
       axisStretchHorizontal: this.axisStretchHorizontal,
       axisStretchVertical: this.axisStretchVertical,
@@ -130,7 +144,8 @@ export class TiledSprite2D extends Node2D {
   }
 
   private rebuildGeometry(): void {
-    const next = buildTiledSpriteGeometry(this.buildGeometryParams());
+    this.built = this.buildGeometryParams();
+    const next = buildTiledSpriteGeometry(this.built);
     this.geometry.dispose();
     this.geometry = next;
     this.mesh.geometry = next;
@@ -145,6 +160,23 @@ export class TiledSprite2D extends Node2D {
       (0.5 - this.anchor.y) * this.height,
       0
     );
+  }
+
+  /** After the scripts: a vector changed in place (`bg.tileOffset.x += dt`) runs no setter. */
+  override tick(dt: number): void {
+    super.tick(dt);
+    const { tileOffset, tileScale, border } = this.built;
+    if (
+      tileOffset.x !== this.tileOffset.x ||
+      tileOffset.y !== this.tileOffset.y ||
+      tileScale.x !== this.tileScale.x ||
+      tileScale.y !== this.tileScale.y ||
+      !sameSliceBorder(border, this.sliceBorder)
+    ) {
+      this.rebuildGeometry();
+    } else {
+      this.applyAnchorOffset();
+    }
   }
 
   updateSize(width: number, height: number): void {
@@ -201,52 +233,15 @@ export class TiledSprite2D extends Node2D {
     this.setTextureResource(value);
   }
 
+  /** Show another picture: in a running scene it loads at once, and the old one stays up until then. */
   setTextureResource(value: unknown): void {
     this.texture = coerceTextureResource(value);
-    // In a running scene a new path loads at once, like `Sprite2D`'s.
-    const path = this.texturePath;
-    if (this.scene && path && path !== this.requestedTexturePath) {
-      void this.loadTexture();
-    }
+    this.refreshFiles();
   }
 
-  /**
-   * Load `texturePath` through `loader` (default: the running scene's) and show it. A panel a
-   * script builds with `new TiledSprite2D({ texturePath })` calls it when `adoptChild` puts it
-   * into the running scene — without it a 9-slice plate made in code stayed a flat white rect
-   * (Skyways' HUD plates). The `SceneLoader` loads authored ones itself.
-   */
-  async loadTexture(loader?: AssetLoader | null): Promise<void> {
-    const path = this.texturePath;
-    const assets = loader ?? this.scene?.getAssetLoader() ?? null;
-    if (!path || !assets) {
-      return;
-    }
-    this.requestedTexturePath = path;
-    // Draw nothing rather than a white rect for the frames the first image takes.
-    const firstLoad = !this.material.map;
-    if (firstLoad) this.mesh.visible = false;
-    try {
-      // Never atlased: the 9-slice geometry assumes full-[0,1] UVs (as in the SceneLoader).
-      const texture = await assets.loadTexture(path, { atlas: false });
-      if (this.requestedTexturePath === path) {
-        this.setTexture(texture);
-      }
-    } catch (error) {
-      console.warn(
-        `[TiledSprite2D] Error loading texture for TiledSprite2D "${this.nodeId}" from "${path}":`,
-        error
-      );
-    } finally {
-      this.mesh.visible = true;
-    }
-  }
-
-  protected override onSceneAttached(scene: SceneService): void {
-    const path = this.texturePath;
-    if (path && path !== this.requestedTexturePath && !this.material.map) {
-      void this.loadTexture(scene.getAssetLoader());
-    }
+  /** {@link loadFiles} by its older name: load `texturePath` and show it. */
+  loadTexture(loader?: NodeFileLoader | null): Promise<void> {
+    return this.loadFiles(loader);
   }
 
   /**
@@ -256,6 +251,7 @@ export class TiledSprite2D extends Node2D {
    */
   setTexture(texture: Texture): void {
     configure2DTexture(texture);
+    this.files.shown('texture');
     this.material.map = texture;
     this.material.color.set('#ffffff');
     this.material.needsUpdate = true;
@@ -275,6 +271,15 @@ export class TiledSprite2D extends Node2D {
       }
     }
 
+    this.rebuildGeometry();
+  }
+
+  /** Back to the flat `color` rectangle. To hide the node, use `visible`. */
+  private clearTexture(): void {
+    this.material.map = null;
+    this.material.color.set(this.flatColor);
+    this.textureWidth = 0;
+    this.textureHeight = 0;
     this.rebuildGeometry();
   }
 

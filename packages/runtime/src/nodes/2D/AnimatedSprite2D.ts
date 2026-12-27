@@ -1,6 +1,7 @@
 import { Euler, MathUtils, Matrix4, Mesh, MeshBasicMaterial, Texture, Vector3 } from 'three';
 import { Node2D, type Node2DProps } from '../Node2D';
 import { configure2DTexture } from '../../core/configure-2d-texture';
+import { NodeFiles, warnNotLoaded, type NodeFileLoader } from '../../core/node-files';
 import { SHARED_UNIT_QUAD_GEOMETRY } from '../../core/shared-quad-geometry';
 import {
   applyTextureRegionToTexture,
@@ -91,9 +92,13 @@ export class AnimatedSprite2D
   color: string;
   /** Node-level pivot (y up), same meaning as `Sprite2D.anchor`. */
   anchor: AnimatedSpriteAnchor2D;
+  /** The {@link anchor} the quad was placed with: {@link tick} compares the two. */
+  private readonly placedAnchor: AnimatedSpriteAnchor2D = { x: 0.5, y: 0.5 };
   sizeMode: AnimatedSpriteSizeMode;
 
   private _currentFrame: number;
+  /** {@link currentFrame} was written while an animation loads: a frame of that one. */
+  private frameAsked = false;
   /**
    * The clip the file names when {@link currentClip} is only the resource's fallback for it — `''`
    * ("the first clip") or a name the resource does not have. `null` when `currentClip` is what was
@@ -113,6 +118,7 @@ export class AnimatedSprite2D
    */
   private readonly frameTextures = new Map<string, Texture>();
 
+  protected override files: NodeFiles;
   private mesh: Mesh;
   private material: MeshBasicMaterial;
   /** Registry-backed shader effects; while non-empty the mesh opts out of the
@@ -163,6 +169,15 @@ export class AnimatedSprite2D
     this.mesh.userData[BATCHABLE_2D_KEY] = true;
     this.updateSize();
     this.add(this.mesh);
+    this.files = new NodeFiles(this, {
+      animation: {
+        kind: 'animation',
+        path: () => this.animationResourcePath,
+        load: (loader, path, current) => this.loadAnimation(loader, path, current),
+        clear: () => this.installAnimation(null, new Map()),
+        mesh: this.mesh,
+      },
+    });
 
     // Shader effects: install before attaching, then attach authored entries.
     this.effectStack = new ShaderEffectStack({
@@ -230,7 +245,9 @@ export class AnimatedSprite2D
 
   set currentFrame(value: number) {
     const normalized = Math.max(0, Math.floor(value));
-    const frameCount = this.activeClip?.frames.length ?? 0;
+    this.frameAsked = this.files.loading('animation');
+    if (this.frameAsked) this.frameSequencePlayer.reset();
+    const frameCount = this.frameAsked ? 0 : (this.activeClip?.frames.length ?? 0);
     this._currentFrame = frameCount > 0 ? Math.min(normalized, frameCount - 1) : normalized;
     this.properties.currentFrame = this._currentFrame;
     this.refreshTexturePresentation();
@@ -242,6 +259,8 @@ export class AnimatedSprite2D
   }
 
   setAnimationResource(resource: AnimationResource | null): void {
+    this.files.shown('animation');
+    const replacesOne = this.animationResource !== null;
     this.animationResource = resource;
     const wanted = this.savedClipName;
     if (resource && wanted && !resource.clips.some(c => c.name === wanted)) {
@@ -250,7 +269,11 @@ export class AnimatedSprite2D
           `(available: ${resource.clips.map(c => c.name).join(', ') || 'none'}); using the first clip.`
       );
     }
-    this.syncActiveClip(false);
+    // The first resource starts at the authored frame, another one at the frame asked of it; without
+    // one only a clip of the same name goes on from where it is.
+    const startsOver = replacesOne && !this.frameAsked;
+    this.frameAsked = false;
+    this.syncActiveClip(startsOver);
   }
 
   /**
@@ -292,15 +315,59 @@ export class AnimatedSprite2D
   }
 
   /**
+   * The resource and every picture its clips name, then all of it at once: a one-shot effect plays
+   * from its first frame, and the last picture of an animation another one replaces stands until then.
+   */
+  private async loadAnimation(
+    loader: NodeFileLoader,
+    path: string,
+    current: () => boolean
+  ): Promise<void> {
+    const resource = await loader.loadAnimationResource(path);
+    const frames = resource.clips.flatMap(clip => clip.frames);
+    const paths = new Set(frames.map(frame => getAnimationFrameTexturePath(resource, frame)));
+    paths.add(resource.texturePath);
+    paths.delete('');
+    const pictures = new Map<string, Texture>();
+    await Promise.all(
+      [...paths].map(async picturePath => {
+        try {
+          pictures.set(picturePath, await loader.loadTexture(picturePath));
+        } catch (error) {
+          if (current()) warnNotLoaded(this, 'frame texture', picturePath, error);
+        }
+      })
+    );
+    if (!current()) return;
+    this.installAnimation(resource, pictures);
+    if (pictures.size < paths.size) this.files.incomplete('animation');
+  }
+
+  private installAnimation(
+    resource: AnimationResource | null,
+    pictures: ReadonlyMap<string, Texture>
+  ): void {
+    for (const texturePath of this.frameTextures.keys()) {
+      this.setFrameTexture(texturePath, null);
+    }
+    this.setAnimationResource(resource);
+    this.setSpritesheetTexture(pictures.get(resource?.texturePath ?? '') ?? null);
+    for (const [texturePath, texture] of pictures) {
+      this.setFrameTexture(texturePath, texture);
+    }
+    // `native` measures by the clip's first picture, which may have come after the one that shows.
+    this.refreshTexturePresentation();
+  }
+
+  /**
    * Switch to a named clip and play it (same shape as `SpineSkeleton2D.play`).
    * With no name the current clip is (re)played. Returns `false` — and changes
    * nothing — when the resource is loaded and has no clip of that name: no
    * silent fallback to the first clip, unlike writing `currentClip`.
    *
-   * Before the resource has loaded the name is accepted and resolved on arrival
-   * (`SceneLoader` fetches the `.pix3anim` asynchronously, so a component's
-   * `onStart` usually runs first); a name that then turns out unknown is warned
-   * about once by `setAnimationResource`.
+   * While the resource is loading the name is accepted and resolved on arrival (a
+   * component's `onStart` usually runs before the `.pix3anim` is there); a name that then
+   * turns out unknown is warned about once by `setAnimationResource`.
    *
    * A different clip always starts at frame 0 with a fresh play-clock. The
    * current clip keeps its position unless `restart` is set, which also revives
@@ -311,12 +378,18 @@ export class AnimatedSprite2D
     if (clipName.length === 0) {
       return false;
     }
-    if (this.animationResource && !this.animationResource.clips.some(c => c.name === clipName)) {
+    if (
+      this.animationResource &&
+      !this.files.loading('animation') &&
+      !this.animationResource.clips.some(c => c.name === clipName)
+    ) {
       return false;
     }
 
     const isSameClip = this.activeClip !== null && this.activeClip.name === clipName;
-    if (!isSameClip) {
+    // Asked for by name, the clip that played as a fallback is no fallback any more: another
+    // animation plays it too.
+    if (!isSameClip || (name !== undefined && this.fallbackFor !== null)) {
       this.currentClip = clipName;
       this.properties.currentClip = clipName;
       // Resets the frame + play-clock when the active clip actually changes.
@@ -355,10 +428,17 @@ export class AnimatedSprite2D
   tick(dt: number): void {
     super.tick(dt);
     this.effectStack.tick(dt);
+    // After the scripts: a pivot changed in place (`anchor.x = 0`) runs no setter.
+    if (this.anchor.x !== this.placedAnchor.x || this.anchor.y !== this.placedAnchor.y) {
+      this.updateSize();
+    }
 
     const clip = this.activeClip;
     if (!this.isPlaying || !clip || clip.frames.length <= 1 || clip.fps <= 0) {
       return;
+    }
+    if (this.files.loading('animation')) {
+      return; // the clock, the end and `freeOnFinish` belong to the animation asked for
     }
 
     const result = this.frameSequencePlayer.advance(
@@ -382,6 +462,8 @@ export class AnimatedSprite2D
     for (const frameIndex of result.framesAdvanced) {
       this.currentFrame = frameIndex; // setter clamps + refreshes presentation
       this.emitFrameEvents(frameIndex);
+      // A handler asked for another clip or animation: the rest of the tick was this one's.
+      if (this.activeClip !== clip || this.files.loading('animation')) return;
     }
 
     if (result.finished) {
@@ -509,13 +591,17 @@ export class AnimatedSprite2D
             } else {
               delete sprite.properties.animationResourcePath;
             }
+            sprite.frameAsked = false;
+            sprite.refreshFiles();
           },
         },
         {
           name: 'currentClip',
           type: 'string',
           ui: { label: 'Clip', group: 'Animation' },
-          getValue: (node: unknown) => (node as AnimatedSprite2D).currentClip,
+          // The authored name: the clip a node without one falls back to is not an edit, neither
+          // here nor among the overrides of a prefab instance.
+          getValue: (node: unknown) => (node as AnimatedSprite2D).savedClipName,
           setValue: (node: unknown, value: unknown) => {
             const sprite = node as AnimatedSprite2D;
             sprite.fallbackFor = null; // an explicit choice, not a fallback
@@ -592,6 +678,9 @@ export class AnimatedSprite2D
   }
 
   private refreshTexturePresentation(): void {
+    if (this.material.map && this.files.loading('animation')) {
+      return; // the last picture stands until the animation asked for is there
+    }
     // Frame geometry (native sizing + both anchors) depends on which frame is
     // showing, so it is re-derived on every presentation refresh.
     this.updateSize();
@@ -642,6 +731,9 @@ export class AnimatedSprite2D
     const previousClipName = this.activeClip?.name ?? null;
     const wanted = this.savedClipName;
     this.activeClip = findAnimationClip(this.animationResource, wanted);
+    if (this.activeClip?.name !== wanted && this.files.loading('animation')) {
+      this.activeClip = null; // it is in the animation on its way, not the first clip of this one
+    }
 
     // `currentClip` reports the clip that plays; a fallback for the authored name is remembered,
     // and the authored name stays in `properties` and in the file.
@@ -757,6 +849,8 @@ export class AnimatedSprite2D
     // Size is mesh.scale over the shared unit quad — no geometry churn on resize.
     this.mesh.scale.set(layout.width, layout.height, 1);
     this.mesh.position.set(layout.offsetX, layout.offsetY, 0);
+    this.placedAnchor.x = this.anchor.x;
+    this.placedAnchor.y = this.anchor.y;
   }
 
   /**

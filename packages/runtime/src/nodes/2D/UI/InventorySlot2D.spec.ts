@@ -109,7 +109,8 @@ describe('InventorySlot2D script assignments (reactive schema properties)', () =
     slot.width = 100;
 
     expect(internals.slotGeometry.parameters.width).toBe(100);
-    expect(internals.borderGeometry?.parameters.width).toBe(100);
+    // The border is a frame round the slot.
+    expect(internals.borderGeometry?.parameters.width).toBe(100 + 2 * slot.borderWidth);
   });
 
   it('pushes colour assignments into the materials while unselected', () => {

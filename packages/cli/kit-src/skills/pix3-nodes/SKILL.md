@@ -142,7 +142,7 @@ Scripts: `label.setText('SCORE 5')`.
 | `pressedColor` | colour | "#3a3a3a" | |
 | `buttonAction` | string | "Submit" | Free identifier for scripts |
 | `enabled` | bool | true | A disabled button takes no input |
-| `textureNormal` / `textureHover` / `texturePressed` / `textureDisabled` | texture | — | Skin sprites; a set slot replaces the flat colour |
+| `textureNormal` / `textureHover` / `texturePressed` / `textureDisabled` | texture | — | Skin sprites; a set slot replaces the flat colour (in play: `button.textureNormal = { type: 'texture', url: 'res://…' }`) |
 | `sliceBorderLeft/Right/Top/Bottom` | number | 0 | Nine-slice insets in source pixels |
 | `effects` | list | — | Shader effects on the skin |
 

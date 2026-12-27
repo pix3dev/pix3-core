@@ -91,3 +91,106 @@ editor-preview settings a 3D scene cannot reach without a dev global.
 
 Known behaviour (owner's call): an agent's script or policy edit makes Vite full-reload every game
 page, the human's included. `three` stays a peer dependency of `@pix3/vite-plugin`.
+
+Found while fixing the gaps of the Lakes game (2.0.0-alpha.20, 2026-12-27). "Shown" = reproduced on
+the real classes in Node, "read" = from the code only; none was seen in a running game. First two
+first:
+
+- **Who owns a press** (shown). One press can act twice: `input.isPointerOverUI(id)` is cleared at the
+  start of every frame and filled by each control in its own tick, so a board that ticks before the
+  HUD never sees it, and `GestureTracker` reports a tap under the button; a wall
+  (`blocksPointerInput`) never counts at all. `ScrollContainer2D` and `Joystick2D` work through a wall
+  and while hidden, and a hidden list claims the pointer. Settle the owner of each pointer once,
+  before anything ticks, from what is drawn on top (`NodeBase.pointerTargetAt` has the order), and let
+  all of them ask that. One change: fixing the first part alone hands every closed shop's list the
+  taps of the board.
+- **Motion on an anchored node or a flow child is lost** (shown; the owner's call, it changes a
+  contract). The layout pass writes its position every frame after the scripts, so `juice.shake`,
+  `core:Shake`, `core:Sine`, `core:Follow`, `core:PinToNode` and a tween of `x` / `y` / `width` /
+  `height` do nothing on it and say nothing; an anchored floating `Joystick2D` does not come to the
+  finger. Either the pass moves a node by the change of its anchored place, as `shiftBySafeOffset`
+  does for an unanchored one, or effects keep an offset of their own that is added after it. The
+  least: warn once.
+- **A control under a scaled group answers at its own size** (shown): `isPointInBounds` of `Button2D`,
+  `Slider2D`, `Checkbox2D`, `InventorySlot2D` and `Label2D`, `Joystick2D.isWithinBase` and the
+  slider's drag take the node's place in the world with its unscaled `width` / `height` / `radius`,
+  so at ×2 only the middle half of the picture reacts (`ColorRect2D` and the clip rects go through
+  `worldToLocal`). A floating `Joystick2D` also writes the finger's world point into its local
+  position. Settle first what a button that is popping in from 0 answers to: today, its full size.
+- **Overlapping fades** (shown): `tween.fadeIn` during a `fadeOut` (a panel closed and reopened at once)
+  takes the half-way opacity for the resting one, and the old fade still hides the node at its end;
+  `Node2D.hide` / `Node3D.hide` the same (`TweenApi`, `Node2D.hide`).
+- **A shake and an absolute position write** (shown): a node that lands on its cell during a shake
+  rests a few pixels off; the offset is subtracted from whatever stands there.
+- **`core:Sine`** (shown) rewrites the whole position it saw at the start, so nothing else can move a
+  bobbing node: add only the change of the offset, on its own axis.
+- **A camera inside a hidden group** (shown) still drives the view and takes the shake: `Camera2D`,
+  `CameraBrainBehavior` and `SceneRunner` test the camera's own `visible`, not `isVisibleInTree()`.
+- **`core:RadialProgress`** (shown) keeps the opacity and colour of its first frame: the ring does not
+  fade with its sprite.
+- **Properties that only store the value** (read): `color` of `AnimatedSprite2D` / `AnimatedSprite3D`
+  once a picture shows (the reference calls it a tint), `Joystick2D.radius` (the touch area changes,
+  the picture does not), `AudioPlayer.volume` of a sound already playing. `Label2D.texturePath` is
+  saved and never loaded.
+- **`VirtualCamera3D` with a look-at target may never settle** (shown for some camera places, in the
+  arithmetic alone): the last digit of its quaternion moves every frame, so `setPaintPolicy` never
+  rests. Stop within an angle of about 1e-6.
+- **Prefabs**: an instance override of a key that is no schema property (`src`, `frames`, `effects`)
+  lands in `node.properties` and changes nothing; an unsized `Sprite2D` in a prefab gives its clones
+  the size of the prefab's picture, not of their own (read).
+- **A model shown N times is parsed N times** (read): `MeshInstance` asks the loader for its own copy.
+- **An `AnimatedSprite3D` in a scene file without `billboard`** (read) does not face the camera: the
+  loader reads the missing key as false, the class and the reference say true. The saver always writes
+  the key, so only hand-written files meet it.
+- **The atlas** (read): `AssetLoader.loadTexture` looks in its cache before it looks at
+  `{ atlas: false }`, so a picture a `Sprite2D` has already taken from the atlas reaches a
+  `TiledSprite2D` or a `GeometryMesh` as the packed view.
+- **A stop during the start** (read): `SceneRunner.runGraph` awaits the fonts, the locale's table and
+  the save, and nothing looks at `stopEpoch` afterwards, so a stop that lands there is undone by the
+  start it interrupted, as it once was for the parse (`abandonIfStopped`).
+- **The first scene of a localized game** (shown) is parsed before the language is known: its localized
+  pictures are downloaded in the authored language too, and not shown.
+- **The editor: another picture for a `Sprite2D`** (read) leaves the old one's natural size in the
+  inspector until the scene is opened again: nothing loads the picture on the node itself.
+- **The first start of the editor in a project linked by `file:`** (shown, in 2.0.0-alpha.19 too) logs
+  six `Service not registered` exceptions and reloads: `yaml` of `dist/optimize-deps.json` does not
+  resolve from the project's root, Vite meets it late and bundles again in the middle of the load.
+  Probably the same with pnpm, which hoists nothing. Name it through its owner, as
+  `@pix3/vite-plugin > mediabunny` is (`editorOptimizeDeps`).
+- **Record mode**: the contact sheet decodes in software, because a Windows laptop's hardware decoder
+  gave a green frame; the cut (`export` with `from` / `to`, `preview`) still decodes in hardware. Step
+  through a cut on such a machine first.
+- **`platform.openPage` on an iPhone and in an Android WebView** (not tried). WebKit may want
+  `window.open` inside the finger's own event, while a control's signals come from the frame loop: the
+  answer would then be `'replaced'` or `'blocked'`. A WebView without multiple windows may load the
+  page in the game's place and still answer `'opened'`.
+- **The build's scan** (shown on throwaway projects). The word `network` in a code comment keeps the
+  multiplayer stack (about 57 KiB; PipeBlast and Skyways today). A built page saved in the project
+  outside `dist/` is read as the game's code. A `res://` path ends at a space. A comment that names a
+  directory ships it. An autoload's `scriptPath` puts its `.ts` into the build. The build also reads
+  `.mjs`, `.tsx` and `.vue`, `pix3 check` does not: a level tool of SkyDefender that names
+  `'res://sprites'` ships them all, and check calls most of them unused.
+- **`build: 'zip'`** (shown) packs all of `dist`, a `.git` of a pages branch checked out there too. A
+  single html input under another name than `index.html` gets no classic script, only the line "no
+  dist/index.html".
+- **What still paints a still screen** (shown): a node that stretches on the axis its own
+  `flow.autoSize` grows (two sizes in turn); an emitter stopped with `playing = false` while its
+  particles live; a script that writes the same value every frame to a setter without a comparison
+  (size of `Sprite2D`, `TiledSprite2D`, `Bar2D`, `Slider2D`, `Checkbox2D`, `InventorySlot2D`; slice
+  borders; glow and outline of `Label2D`; `setTextKey`; `size` / `shading` of `GeometryMesh`).
+- **A node added after the tick of the clip above it** (shown) is drawn for one frame without the
+  clip, and in a scrolled list without the scroll: a "more" button further on in the tree adds a row,
+  and the row flashes over the screen. `Group2D.tick` and `ScrollContainer2D.tick` do both at their
+  end; do them before the draw, in the layout pass (which reaches only what stands under a `Node2D`).
+- **A clip inside a clip** (read): the innermost rect alone cuts the drawing, so a `clipChildren` group
+  half scrolled out of a list still draws beyond the list's viewport (a press there is refused, as it
+  should be). All clip rects are axis-aligned: their intersection is still four planes.
+- **`ScrollContainer2D`** (shown): a slider in a list lets go once the finger has drifted 6 px along the
+  list, so a volume slider in a settings list stops half way (the list should leave a pointer to the
+  control that captures it); hidden rows at its end count for the length; a list emptied with
+  `remove` and refilled in one frame loses its scroll (with `queueFree` it keeps it).
+- **A `Sprite2D` waiting for its picture's size** (read) counts as 0×0 for its children, for the flow
+  it stands in and for margins derived in the inspector.
+- **Small ones** (shown): the material of a border switched off stays registered on its `Bar2D`;
+  `InstancedMesh3D.castShadow` / `receiveShadow` keep the first value when the schema changes the
+  mesh.

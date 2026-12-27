@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
 import * as runtime from '../index';
 import type { PropertyDefinition, PropertySchema } from '../fw/property-schema';
 import { getNodePropertySchema } from '../fw/property-schema-utils';
-import type { NodeBase } from '../nodes/NodeBase';
+import { NodeBase } from '../nodes/NodeBase';
 import {
   collectLoaderWarnings,
   DiskResourceManager,
@@ -46,7 +46,7 @@ const REQUIRED_PROPS: Readonly<Record<string, Record<string, unknown>>> = {
 };
 
 const build = async (type: string, properties: Record<string, unknown>): Promise<NodeBase> => {
-  const { result } = await collectLoaderWarnings(() =>
+  const { result } = await collectLoaderWarnings(async () =>
     loader.createNodeFromDefinition({
       id: 'probe',
       type,
@@ -244,6 +244,160 @@ describe('scene disk format descriptor', () => {
           problems.push(`${type}: saver writes "${key}", table says ${resolution.kind}`);
         }
       }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  /** Samples of the blocks the loader parses itself: without one a new block fails the test below. */
+  const BLOCKS: Readonly<Record<string, unknown>> = {
+    effects: [{ type: 'core:tint', enabled: true, params: { color: '#ff0000' } }],
+    frames: [{ type: 'texture', url: 'res://probe.png' }],
+    shape: { bevel: 0.1 },
+    modifiers: [{ type: 'twist', angle: 20 }],
+    vertexColors: { mode: 'gradient' },
+  };
+
+  /** What a key needs beside it to count: the colour of an outline is nothing without an outline. */
+  const BESIDE: Readonly<Record<string, Record<string, unknown>>> = {
+    'layout.left': { layout: { horizontalAlign: 'stretch' } },
+    'layout.right': { layout: { horizontalAlign: 'stretch' } },
+    'layout.top': { layout: { verticalAlign: 'stretch' } },
+    'layout.bottom': { layout: { verticalAlign: 'stretch' } },
+    'material.aoMapIntensity': { material: { aoMap: 'res://probe.png' } },
+    glowColor: { glowStrength: 3 },
+    outlineColor: { outlineWidth: 2 },
+  };
+
+  const withBeside = (path: string, value: unknown): Record<string, unknown> => {
+    const properties = withGate(path, value);
+    for (const [key, extra] of Object.entries(BESIDE[path] ?? {})) {
+      const block = properties[key];
+      properties[key] =
+        block && typeof block === 'object' && extra && typeof extra === 'object'
+          ? { ...extra, ...block }
+          : extra;
+    }
+    return properties;
+  };
+
+  const isTexture = (property: PropertyDefinition): boolean =>
+    property.ui?.editor === 'texture-resource' || property.ui?.resourceType === 'texture';
+
+  /** Every key a file may carry for this type, as `[path, a value that is not the default]`. */
+  const authoredKeys = async (type: string): Promise<[path: string, value: unknown][]> => {
+    const format = getSceneNodeDiskFormat(type)!;
+    const schema = schemaOf(format).properties;
+    const fresh = await build(type, {});
+    const probe = (property: PropertyDefinition): unknown => {
+      if (isTexture(property)) return { type: 'texture', url: 'res://probe.png' };
+      if (property.type === 'node') return 'some-node';
+      return probeValue(property, property.getValue(fresh))?.disk;
+    };
+    const sample = (path: string, rule: SceneDiskKeyRule): unknown => {
+      switch (rule.kind) {
+        case 'color':
+          return '#123456';
+        case 'number':
+          return 3.5;
+        case 'boolean':
+          return true;
+        case 'enum':
+          return rule.options?.at(-1);
+        case 'resource-path':
+          return 'res://probe.bin';
+        default:
+          return BLOCKS[path.split('.').at(-1) ?? ''];
+      }
+    };
+    const keys: [string, unknown][] = [];
+    for (const property of schema) {
+      const key = resolveSceneDiskKey(format, schema, property.name);
+      if (key.kind !== 'schema' || key.preferred || property.ui?.readOnly) continue;
+      keys.push([property.name, probe(property)]);
+    }
+    const walk = (rules: Readonly<Record<string, SceneDiskKeyRule>>, prefix: string): void => {
+      for (const [name, rule] of Object.entries(rules)) {
+        if (rule.preferred) continue;
+        const path = prefix + name;
+        if (rule.nested) {
+          walk(rule.nested, `${path}.`);
+          continue;
+        }
+        const property = schema.find(candidate => candidate.name === rule.schemaName);
+        keys.push([path, property ? probe(property) : sample(path, rule)]);
+      }
+    };
+    walk(format.extras, '');
+    return keys;
+  };
+
+  it('a prefab instance keeps every one of them', async () => {
+    const saver = new SceneSaver();
+    const saved = (node: NodeBase): Record<string, unknown> => {
+      delete node.metadata.__pix3Prefab; // save it whole, not as the overrides of an instance
+      const { root } = saver.serializeSceneDocument({
+        version: '1.0.0',
+        metadata: {},
+        rootNodes: [node],
+        nodeMap: new Map([[node.nodeId, node]]),
+      });
+      return root[0].properties ?? {};
+    };
+    const problems: string[] = [];
+    for (const type of SCENE_DISK_FORMAT_TYPES) {
+      const keys = await authoredKeys(type);
+      const box: SceneNodeDefinition = {
+        id: 'box',
+        type: getSceneNodeDiskFormat(type)!.family === '2d' ? 'Group2D' : 'Node3D',
+        children: keys.map(([path, value], index) => ({
+          id: `n${index}`,
+          type,
+          // A sprite without a size takes its picture's; its clones take that of the prefab's.
+          properties: {
+            ...(type === 'Sprite2D' ? { width: 10, height: 10 } : REQUIRED_PROPS[type]),
+            ...withBeside(path, value),
+          },
+        })),
+      };
+      const prefab = stringifyYaml({ version: '1.0.0', root: [box] });
+      const resources = new (class extends DiskResourceManager {
+        override readText = async (): Promise<string> => prefab;
+      })('/nonexistent-pix3-project');
+      const scenes = new SceneLoader(
+        new NodeAssetLoader(resources),
+        new ScriptRegistry(),
+        resources
+      );
+      const childrenOf = async (yaml: string): Promise<NodeBase[]> => {
+        const { result } = await collectLoaderWarnings(() => scenes.parseScene(yaml));
+        return result.rootNodes[0].children.filter(child => child instanceof NodeBase);
+      };
+      const plain = await childrenOf(prefab);
+      const instance = await childrenOf(
+        stringifyYaml({
+          version: '1.0.0',
+          root: [{ id: 'here', instance: `res://${type}.pix3scene` }],
+        })
+      );
+      keys.forEach(([path, value], index) => {
+        const want = saved(plain[index]);
+        const have = saved(instance[index]);
+        const kept = path
+          .split('.')
+          .reduce<unknown>((at, key) => (at as Record<string, unknown> | undefined)?.[key], want);
+        if (value === undefined || !matches(kept, value)) {
+          problems.push(
+            `${type}.${path}: no sample, or the node drops it (${JSON.stringify(kept)})`
+          );
+        }
+        for (const key of Object.keys(want)) {
+          if (!matches(have[key], want[key])) {
+            problems.push(
+              `${type}.${path}: an instance has ${key} ${JSON.stringify(have[key])}, not ${JSON.stringify(want[key])}`
+            );
+          }
+        }
+      });
     }
     expect(problems).toEqual([]);
   });

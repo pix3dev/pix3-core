@@ -1,10 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Texture, type Mesh, type MeshBasicMaterial } from 'three';
 
 import { Sprite2D } from './Sprite2D';
 import { reactiveSchemaPropertyNames } from '../../fw/reactive-schema-properties';
-import { NodeBase } from '../NodeBase';
-import type { SceneService } from '../../core/SceneService';
 
 /** The rendered surface: size lives on mesh.scale, the pivot on mesh.position. */
 const meshOf = (sprite: Sprite2D): Mesh => (sprite as unknown as { mesh: Mesh }).mesh;
@@ -41,6 +39,21 @@ describe('Sprite2D schema-property reactivity (direct script assignment)', () =>
     expect(meshOf(sprite).scale.y).toBe(64);
   });
 
+  it('one axis set before the picture lands leaves the other to the picture', () => {
+    const wide = new Sprite2D({ id: 'w' });
+    wide.width = 300;
+    const tall = new Sprite2D({ id: 't' });
+    tall.height = 300;
+    for (const sprite of [wide, tall]) {
+      const texture = new Texture();
+      texture.image = { width: 200, height: 100 };
+      sprite.setTexture(texture);
+    }
+    expect([wide.width, wide.height]).toEqual([300, 100]);
+    expect([tall.width, tall.height]).toEqual([200, 300]);
+    expect([meshOf(wide).scale.y, meshOf(tall).scale.x]).toEqual([100, 200]);
+  });
+
   it('anchor assignment moves the mesh pivot offset', () => {
     const sprite = new Sprite2D({ id: 's', name: 'S', width: 100, height: 100 });
     expect(meshOf(sprite).position.x).toBe(0); // default centre anchor
@@ -50,75 +63,26 @@ describe('Sprite2D schema-property reactivity (direct script assignment)', () =>
     expect(meshOf(sprite).position.y).toBe(50);
   });
 
+  it('an anchor changed in place moves the pivot on the next tick', () => {
+    const sprite = new Sprite2D({ id: 's', width: 100, height: 100 });
+    sprite.anchor.x = 0;
+    sprite.tick(1 / 60);
+    expect(meshOf(sprite).position.toArray()).toEqual([50, 0, 0]);
+  });
+
+  it('a fit set before the picture lands leaves the size to the picture', () => {
+    const sprite = new Sprite2D({ id: 's' });
+    sprite.fit = 'contain';
+    const texture = new Texture();
+    texture.image = { width: 200, height: 100 };
+    sprite.setTexture(texture);
+    expect([sprite.width, sprite.height]).toEqual([200, 100]);
+  });
+
   it('leaves the material untouched by unrelated writes (sanity)', () => {
     const sprite = new Sprite2D({ id: 's', name: 'S', width: 10, height: 10, color: '#ff0000' });
     sprite.width = 20;
     expect(materialOf(sprite).color.getHex()).toBe(0xff0000);
-  });
-});
-
-describe('Sprite2D built by a script loads its own texture', () => {
-  const sceneWith = (loadTexture: (path: string) => Promise<Texture>) =>
-    ({ getAssetLoader: () => ({ loadTexture }) }) as unknown as SceneService;
-
-  it('adoptChild into a running scene loads texturePath (was a white quad)', async () => {
-    const texture = new Texture();
-    const loadTexture = vi.fn(async () => texture);
-    const parent = new NodeBase({ id: 'p' });
-    parent.scene = sceneWith(loadTexture);
-
-    const sprite = new Sprite2D({ id: 's', texturePath: 'res://gem.png', width: 10, height: 10 });
-    parent.adoptChild(sprite);
-    await vi.waitFor(() => expect(materialOf(sprite).map).toBe(texture));
-    expect(loadTexture).toHaveBeenCalledTimes(1);
-    expect(loadTexture).toHaveBeenCalledWith('res://gem.png');
-  });
-
-  it('a texture swap in a running scene loads the new path; re-attach does not reload', async () => {
-    const loadTexture = vi.fn(async () => new Texture());
-    const parent = new NodeBase({ id: 'p' });
-    parent.scene = sceneWith(loadTexture);
-    const sprite = new Sprite2D({ id: 's', texturePath: 'res://a.png' });
-    parent.adoptChild(sprite);
-    await vi.waitFor(() => expect(loadTexture).toHaveBeenCalledTimes(1));
-
-    parent.scene = sceneWith(loadTexture);
-    expect(loadTexture).toHaveBeenCalledTimes(1);
-
-    sprite.texturePath = 'res://b.png';
-    await vi.waitFor(() => expect(loadTexture).toHaveBeenLastCalledWith('res://b.png'));
-  });
-
-  it('without a scene nothing loads (the editor and the SceneLoader load it themselves)', () => {
-    const sprite = new Sprite2D({ id: 's', texturePath: 'res://a.png' });
-    sprite.texturePath = 'res://b.png';
-    expect(materialOf(sprite).map).toBeNull();
-  });
-});
-
-describe('Sprite2D draws nothing while its first texture loads', () => {
-  it('hidden until the texture arrives; a failed load shows the flat quad', async () => {
-    let resolveLoad!: (texture: Texture) => void;
-    const pending = new Promise<Texture>(resolve => {
-      resolveLoad = resolve;
-    });
-    const parent = new NodeBase({ id: 'p' });
-    parent.scene = {
-      getAssetLoader: () => ({ loadTexture: () => pending }),
-    } as unknown as SceneService;
-    const sprite = new Sprite2D({ id: 's', texturePath: 'res://gem.png', width: 10, height: 10 });
-    parent.adoptChild(sprite);
-    expect(meshOf(sprite).visible).toBe(false);
-    resolveLoad(new Texture());
-    await vi.waitFor(() => expect(meshOf(sprite).visible).toBe(true));
-
-    const failing = new Sprite2D({ id: 'f', texturePath: 'res://missing.png' });
-    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await failing.loadTexture({
-      loadTexture: () => Promise.reject(new Error('404')),
-    } as unknown as import('../../core/AssetLoader').AssetLoader);
-    quiet.mockRestore();
-    expect(meshOf(failing).visible).toBe(true);
   });
 });
 
@@ -140,6 +104,18 @@ describe('Sprite2D.fit', () => {
     expect([meshOf(contained).scale.x, meshOf(contained).scale.y]).toEqual([100, 50]);
     // The box stays what layout and scripts set; only the drawn quad shrinks.
     expect([contained.width, contained.height]).toEqual([100, 100]);
+  });
+
+  it('a sprite whose picture is taken off fills its box, and still knows the natural size', () => {
+    const texturePath = 'res://wide.png';
+    const sprite = new Sprite2D({ id: 'n', width: 100, height: 100, fit: 'contain', texturePath });
+    sprite.setTexture(wideTexture());
+    sprite.texturePath = null;
+    expect([meshOf(sprite).scale.x, meshOf(sprite).scale.y]).toEqual([100, 100]);
+    // The inspector reads it: undoing a cleared picture in the editor loads nothing on the node.
+    expect([sprite.originalWidth, sprite.originalHeight, sprite.textureAspectRatio]).toEqual([
+      200, 100, 2,
+    ]);
   });
 
   it('cover fills the box and crops the overflow symmetrically (via the texture region)', () => {

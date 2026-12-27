@@ -1,13 +1,13 @@
-import { Vector3 } from 'three';
-import { Script } from '../core/ScriptComponent';
+import type { Vector3 } from 'three';
 import { applyEasing, isKeyframeEasing, type KeyframeEasing } from '../animation/easing';
 import type { PropertySchema } from '../fw/property-schema';
+import { ScaleEffect } from './ScaleEffect';
 
 export interface PopInOptions {
   /**
-   * Starting fraction of the resting scale (0 = from nothing). The resting scale is the node's
-   * scale when the pop first starts; an axis at 0 there (a node hidden by `scale: [0, 0]` until
-   * its pop) rests at 1.
+   * Starting fraction of the resting scale (0 = from nothing). The resting scale is the one the
+   * node has when the pop starts; an axis at 0 there (a node hidden by `scale: [0, 0]` until its
+   * pop) rests where it did before, at 1 the first time.
    */
   from?: number;
   /** Duration in seconds. */
@@ -21,18 +21,16 @@ export interface PopInOptions {
 const DEFAULT_EASING: KeyframeEasing = 'backOut';
 
 /**
- * Spawn "pop-in": scales the node from `from`× up to its authored scale with an
- * overshoot easing. Ticked through `node.tick`, so it respects `Time.scale`.
- * The authored (resting) scale is captured once on start, so re-triggering the
- * pop always targets the correct final scale. An axis captured at 0 rests at 1: a node pre-shrunk
- * to nothing so it stays invisible until its pop would otherwise "pop" to zero and never appear. Reusable as the `core:PopIn`
- * preset (auto-plays on start by default) or via `scene.juice.popIn(node)`.
+ * Spawn "pop-in": scales the node from `from`× up to the scale it has with an overshoot easing.
+ * Ticked through `node.tick`, so it respects `Time.scale`. The resting scale is taken anew by
+ * every pop, so a node the game has resized since pops to its new size; one started while a pop or
+ * a punch still plays takes that effect's resting scale. An axis at 0 keeps the rest it had (1 at
+ * first): a node pre-shrunk to nothing so it stays invisible until its pop would otherwise "pop"
+ * to zero and never appear. Reusable as the `core:PopIn` preset (auto-plays on start by default)
+ * or via `scene.juice.popIn(node)`.
  */
-export class PopInBehavior extends Script {
-  private active = false;
+export class PopInBehavior extends ScaleEffect {
   private elapsed = 0;
-  private captured = false;
-  private readonly baseScale = new Vector3(1, 1, 1);
   /**
    * The options of the {@link play} call playing now — for that pop only; what it omits is read
    * from the config every frame (so an inspector edit still lands). `null` for a
@@ -64,7 +62,7 @@ export class PopInBehavior extends Script {
           type: 'number',
           ui: {
             label: 'From Scale',
-            description: 'Starting fraction of the authored scale',
+            description: 'Starting fraction of the scale the node has when the pop starts',
             group: 'Pop In',
             min: 0,
             step: 0.05,
@@ -125,7 +123,10 @@ export class PopInBehavior extends Script {
   }
 
   onStart(): void {
-    this.captureBase();
+    // The authored scale, before a script hides the node at 0 until its pop.
+    if (this.node) {
+      this.keepRest(this.restingScaleOf(this.node));
+    }
     this.bindTrigger();
     if (this.config.playOnStart) {
       this.trigger();
@@ -134,10 +135,6 @@ export class PopInBehavior extends Script {
 
   override onDetach(): void {
     this.unbindTrigger();
-    if (this.node && this.captured) {
-      this.node.scale.copy(this.baseScale);
-    }
-    this.active = false;
     super.onDetach();
   }
 
@@ -165,9 +162,8 @@ export class PopInBehavior extends Script {
       return;
     }
     this.playing = options;
-    this.captureBase();
+    this.keepRest(this.takeScale(this.node));
     this.elapsed = 0;
-    this.active = true;
     // Snap to the starting scale immediately so there is no one-frame flash at
     // full size before the first update.
     const from = this.getFrom();
@@ -196,17 +192,11 @@ export class PopInBehavior extends Script {
     }
   }
 
-  private captureBase(): void {
-    if (!this.node || this.captured) {
-      return;
-    }
-    const { x, y, z } = this.node.scale;
-    this.baseScale.set(
-      PopInBehavior.resting(x),
-      PopInBehavior.resting(y),
-      PopInBehavior.resting(z)
-    );
-    this.captured = true;
+  /** The scale to end at. An axis at 0 rests where it did before; a mirrored -1 stays mirrored. */
+  private keepRest(scale: Vector3): void {
+    const base = this.baseScale;
+    const rest = (axis: number, before: number) => (Math.abs(axis) < 1e-6 ? before : axis);
+    base.set(rest(scale.x, base.x), rest(scale.y, base.y), rest(scale.z, base.z));
   }
 
   private bindTrigger(): void {
@@ -252,11 +242,6 @@ export class PopInBehavior extends Script {
     if (wasBound) {
       this.bindTrigger();
     }
-  }
-
-  /** A captured axis of 0 rests at 1 (see {@link captureBase}); a mirrored -1 stays mirrored. */
-  private static resting(axis: number): number {
-    return Math.abs(axis) < 1e-6 ? 1 : axis;
   }
 
   private static num(value: unknown, fallback: number, min: number): number {

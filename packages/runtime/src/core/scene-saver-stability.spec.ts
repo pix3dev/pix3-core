@@ -53,13 +53,13 @@ describe('SceneSaver is a fixed point after one round', () => {
   });
 });
 
-describe('layout / flow toggles change one key, not a block', () => {
-  const setProp = (node: NodeBase, name: string, value: unknown): void => {
-    const prop = getNodePropertySchema(node).properties.find(p => p.name === name);
-    if (!prop) throw new Error(`no ${name} on ${node.type}`);
-    prop.setValue(node, value);
-  };
+const setProp = (node: NodeBase, name: string, value: unknown): void => {
+  const prop = getNodePropertySchema(node).properties.find(p => p.name === name);
+  if (!prop) throw new Error(`no ${name} on ${node.type}`);
+  prop.setValue(node, value);
+};
 
+describe('layout / flow toggles change one key, not a block', () => {
   it('layoutEnabled on, then flow tuned and switched off, keeps its parameters', async () => {
     const harness = createSceneHarness(tmpdir());
     const text = [
@@ -91,6 +91,23 @@ describe('layout / flow toggles change one key, not a block', () => {
 
     const reloaded = harness.normOf(await harness.parse(flowOff, 'a.pix3scene'));
     expect(reloaded.root[0].properties?.flow).toEqual({ enabled: false, gap: 12 });
+  });
+});
+
+describe('a picture cleared in the inspector leaves the file', () => {
+  it.each(['Sprite2D', 'TiledSprite2D', 'Sprite3D', 'Particles3D'])('%s', async type => {
+    const harness = createSceneHarness(tmpdir());
+    // `texturePath` is how older files spell it.
+    for (const key of ['texture', 'texturePath']) {
+      const graph = await harness.parse(
+        `root:\n  - id: s\n    type: ${type}\n    properties: { ${key}: res://pic.png }\n`,
+        'a.pix3scene'
+      );
+      expect(harness.save(graph)).toContain('res://pic.png');
+
+      setProp(graph.rootNodes[0], 'texture', { type: 'texture', url: '' });
+      expect(harness.save(graph)).not.toMatch(/texture:|texturePath:/);
+    }
   });
 });
 

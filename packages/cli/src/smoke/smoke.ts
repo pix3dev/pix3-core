@@ -163,6 +163,16 @@ const formatArg = (arg: unknown): string => {
   }
 };
 
+/** A warning without the error it ends with: what the engine was doing. */
+const doing = (message: string, thrown: Error): string => {
+  const cause = formatArg(thrown);
+  return message.endsWith(cause) ? message.slice(0, -cause.length).replace(/:?\s*$/, '') : message;
+};
+
+/** The engine's own report on a file: from a loader or a runner, or from the node that names it. */
+const LOADER_WARNING =
+  /^\[(?:SceneLoader|AssetLoader|ResourceManager|SceneRunner|SceneService)\]|^\[(\w+)\] Error loading .+ for \1 "/;
+
 /** Browser globals whose absence is a DOM problem, not a script bug. */
 const DOM_GLOBAL =
   /\b(window|document|navigator|localStorage|sessionStorage|requestAnimationFrame|customElements|getComputedStyle|matchMedia|ResizeObserver|IntersectionObserver|MutationObserver|FontFace|OffscreenCanvas|createImageBitmap|DOMParser|XMLHttpRequest|Image|Audio|AudioContext|HTML\w*Element|Element|Node|Event|PointerEvent|KeyboardEvent|MouseEvent|TouchEvent|CustomEvent|WebGL\w*|Worker)\b is not defined/;
@@ -310,11 +320,9 @@ export const runSmokeJob = async (
     } else if (thrown instanceof MissingResourceError) {
       addWarning(
         'W_SMOKE_MISSING_RESOURCE',
-        `${thrown.resource} does not exist (${message.split(':')[0]}).`
+        `${thrown.resource} does not exist (${doing(message, thrown)}).`
       );
-    } else if (
-      /^\[(SceneLoader|AssetLoader|ResourceManager|SceneRunner|SceneService)\]/.test(message)
-    ) {
+    } else if (LOADER_WARNING.test(message)) {
       addWarning('W_SMOKE_LOADER', message);
     } else {
       addWarning('W_SMOKE_CONSOLE_WARN', message);

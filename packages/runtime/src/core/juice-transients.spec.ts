@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   AdditiveBlending,
   NormalBlending,
@@ -18,6 +18,7 @@ import {
   ParticleBurst2D,
 } from './juice-transients';
 import { NodeBase } from '../nodes/NodeBase';
+import { Camera2D } from '../nodes/2D/Camera2D';
 import { Group2D } from '../nodes/2D/Group2D';
 import { CanvasLayer2D } from '../nodes/2D/CanvasLayer2D';
 import { Sprite2D } from '../nodes/2D/Sprite2D';
@@ -36,14 +37,14 @@ interface Harness {
   target: Sprite2D;
 }
 
-function makeHarness(): Harness {
+function makeHarness(scene?: NodeBase[]): Harness {
   const gameTime = new GameTime();
   const root = new Group2D({ id: 'world', name: 'World' });
   const target = new Sprite2D({ id: 'bumper', name: 'bumper' });
   target.position.set(120, -40, 0);
   root.adoptChild(target);
   const hud = new CanvasLayer2D({ id: 'hud', name: 'HUD' });
-  const roots: NodeBase[] = [root, hud];
+  const roots = scene ?? [root, hud];
 
   const service = new SceneService();
   const delegate: SceneServiceDelegate = {
@@ -194,6 +195,44 @@ describe('scene.juice.burst', () => {
     expect(hud.children).toHaveLength(0);
     expect(burst!.position.x).toBeCloseTo(-200, 6);
     expect(burst!.position.y).toBeCloseTo(300, 6);
+  });
+
+  it('gives a point without a node to a root on screen, or says that nobody sees it (Lakes)', () => {
+    // A 3D game: its whole 2D side is the HUD and the screens waiting hidden behind it.
+    const hud = new CanvasLayer2D({ id: 'hud', name: 'HUD' });
+    const help = new CanvasLayer2D({ id: 'help', name: 'Help' });
+    help.visible = false;
+    const { service } = makeHarness([new NodeBase({ id: 'table', name: 'Table' }), hud, help]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    expect(service.juice.burst({ x: 0, y: 0 })!.parent).toBe(hud);
+    expect(warn).not.toHaveBeenCalled();
+
+    hud.visible = false;
+    expect(service.juice.burst({ x: 0, y: 0 })!.parent).toBe(help);
+    service.juice.burst({ x: 0, y: 0 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('"Help" is hidden');
+    // Asked for by its node, a hidden place is the game's choice.
+    service.juice.burst({ x: 0, y: 0, in: help });
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('never rides on the camera, wherever that stands among the roots', () => {
+    const board = new Group2D({ id: 'board', name: 'Board' });
+    const camera = new Camera2D({ id: 'camera', name: 'Camera' });
+    const { service } = makeHarness([board, camera, new CanvasLayer2D({ id: 'hud', name: 'HUD' })]);
+    expect(service.juice.burst({ x: 0, y: 0 })!.parent).toBe(board);
+  });
+
+  it('leaves a point in the game content, hidden or not, when a scene has any', () => {
+    const { service, root } = makeHarness();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    root.visible = false; // the board under a full-screen menu: its sparks stay with it
+    expect(service.juice.burst({ x: 0, y: 0 })!.parent).toBe(root);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 
   it("takes a point in a node's own space: {x, y, in} (core-tests/game12)", () => {

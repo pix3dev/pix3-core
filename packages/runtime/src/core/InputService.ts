@@ -226,10 +226,16 @@ export class InputService {
   public readonly wheelModifiers: WheelModifierFlags = this.currentWheelModifiers;
 
   public pointerEvents: readonly InputPointerFrameEvent[] = [];
-  /** Input units per CSS px, as of the last pointer event (see {@link InputPointerFrameEvent}). */
+  /**
+   * Input units per CSS px of the canvas (see {@link InputPointerFrameEvent.unitsPerCssPx}): what
+   * turns a size on the player's screen into input units. Like {@link width} / {@link height} it
+   * is there from `onStart` on and follows every resize, whether or not anyone has touched the
+   * screen yet.
+   */
   public unitsPerCssPx = 1;
   public keyEvents: readonly InputKeyFrameEvent[] = [];
 
+  /** The canvas in input units (its backing pixels), the space {@link pointerPosition} is in. */
   public width = 0;
   public height = 0;
 
@@ -291,6 +297,14 @@ export class InputService {
    * Resets frame-based input state. Should be called at the start of each frame.
    */
   beginFrame(): void {
+    const canvas = this.element;
+    if (
+      canvas &&
+      canvas instanceof HTMLCanvasElement &&
+      (canvas.width !== this.width || canvas.height !== this.height)
+    ) {
+      this.syncElementSize();
+    }
     this.uiHoverTargets.clear();
     for (const pointerId of this.uiPointerOwners.keys()) {
       if (pointerId < 0 ? !this.isPointerDown : !this.activePointers.has(pointerId)) {
@@ -588,10 +602,7 @@ export class InputService {
     this.previousTouchAction = element.style.touchAction;
     element.style.touchAction = 'none';
 
-    // Initialize dimensions
-    const dimensions = this.getInputDimensions();
-    this.width = dimensions.width;
-    this.height = dimensions.height;
+    this.syncElementSize();
 
     element.addEventListener('pointerdown', this.onPointerDown);
     element.addEventListener('pointermove', this.onPointerMove);
@@ -941,34 +952,48 @@ export class InputService {
    */
   private computePointerPosition(event: PointerEvent): { x: number; y: number } {
     const rect = this.syncElementSize();
-    if (!rect) return { x: this.pointerPosition.x, y: this.pointerPosition.y };
-    const scaleX = this.width / (rect.width > 0 ? rect.width : 1);
-    const scaleY = this.height / (rect.height > 0 ? rect.height : 1);
-
     // An injected input is a fraction of the canvas: this canvas's size, whatever the recording's.
     const injected = this.injectedFraction;
     if (injected) return { x: injected.x * this.width, y: injected.y * this.height };
-    const x = (event.clientX - rect.left) * scaleX;
-    const y = (event.clientY - rect.top) * scaleY;
-
-    return { x, y };
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      // The page has hidden the canvas: a finger lifts off it where it was.
+      const { x, y } = this.activePointers.get(event.pointerId) ?? this.pointerPosition;
+      return { x, y };
+    }
+    return {
+      x: ((event.clientX - rect.left) * this.width) / rect.width,
+      y: ((event.clientY - rect.top) * this.height) / rect.height,
+    };
   }
 
   /**
-   * Take the element's size the way a press does: `width` / `height` (input units) and
-   * {@link unitsPerCssPx} follow the canvas now, not as of the last pointer event. Returns the
-   * element's CSS rect, or null while detached. For a press and for whatever has to measure the
-   * screen as the next press will see it (`pix3 play --screens`).
+   * Take the element's size: `width` / `height` (input units) and {@link unitsPerCssPx}. Every
+   * pointer event does, and so does a frame that finds the canvas resized. Returns the element's
+   * CSS rect. While the page hides the canvas the last size stands, as it does while detached
+   * (null, or a rect without a size).
    */
   syncElementSize(): DOMRect | null {
     if (!this.element) return null;
     const rect = this.element.getBoundingClientRect();
-    const dimensions = this.getInputDimensions();
-    this.width = dimensions.width;
-    this.height = dimensions.height;
-    const scaleX = this.width / (rect.width > 0 ? rect.width : 1);
-    this.unitsPerCssPx = scaleX > 0 ? scaleX : 1;
+    const { width, height } = this.getInputDimensions();
+    if (width <= 0 || height <= 0) return null;
+    this.width = width;
+    this.height = height;
+    if (rect.width > 0) this.takeUnits(width / rect.width);
     return rect;
+  }
+
+  /** The pixel ratio may change in play: what rests on the screen stays there, in the new units. */
+  private takeUnits(unitsPerCssPx: number): void {
+    const change = unitsPerCssPx / this.unitsPerCssPx;
+    this.unitsPerCssPx = unitsPerCssPx;
+    if (change === 1) return;
+    const events = this.pendingPointerEvents;
+    for (const point of [this.pointerPosition, ...this.activePointers.values(), ...events]) {
+      point.x *= change;
+      point.y *= change;
+    }
+    for (const event of events) event.unitsPerCssPx = unitsPerCssPx;
   }
 
   /** Where the event is, as a fraction of the canvas (an injected input carries its own). */

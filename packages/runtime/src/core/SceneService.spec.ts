@@ -51,12 +51,17 @@ describe('SceneService viewport API', () => {
       value: 2,
     });
 
-    const info = service.getViewportInfo();
+    const info = { width: 400, height: 800, orientation: 'portrait', aspect: 0.5 };
+    expect(service.getViewportInfo()).toEqual(info);
 
-    expect(info.width).toBe(800);
-    expect(info.height).toBe(1600);
-    expect(info.orientation).toBe('portrait');
-    expect(info.aspect).toBe(0.5);
+    // The canvas, when there is one: CSS pixels too, not its drawing buffer.
+    const canvas = document.createElement('canvas');
+    canvas.width = 600;
+    canvas.height = 300;
+    Object.defineProperty(canvas, 'clientWidth', { value: 300 });
+    Object.defineProperty(canvas, 'clientHeight', { value: 150 });
+    service.attachCanvas(canvas);
+    expect(service.getViewportSize()).toEqual({ width: 300, height: 150 });
   });
 
   it('setViewportSize updates viewport info and orientation', () => {

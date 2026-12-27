@@ -505,9 +505,7 @@ export class AssetLoader {
         src: resourcePath,
       });
 
-      // Add loaded geometry to the instance
-      meshInstance.add(gltf.scene);
-      meshInstance.animations = animations;
+      meshInstance.setModel(gltf.scene, animations);
 
       return { node: meshInstance };
     } catch (error) {

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { Texture, Vector2 } from 'three';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Mesh, Texture, Vector2 } from 'three';
 
 import { AudioService } from './AudioService';
 import { AssetLoader } from './AssetLoader';
@@ -7,10 +7,25 @@ import { ResourceManager } from './ResourceManager';
 import { SceneLoader } from './SceneLoader';
 import { SceneSaver } from './SceneSaver';
 import { ScriptRegistry } from './ScriptRegistry';
-import { Sprite2D } from '../nodes/2D/Sprite2D';
+import type { PropertySchema } from '../fw/property-schema';
+import { Sprite2D, type Sprite2DProps } from '../nodes/2D/Sprite2D';
+import { ColorRect2D } from '../nodes/2D/ColorRect2D';
 import { Group2D } from '../nodes/2D/Group2D';
+import { TiledSprite2D } from '../nodes/2D/TiledSprite2D';
+import { Bar2D } from '../nodes/2D/UI/Bar2D';
+import { Button2D } from '../nodes/2D/UI/Button2D';
 import { Checkbox2D } from '../nodes/2D/UI/Checkbox2D';
+import { InventorySlot2D } from '../nodes/2D/UI/InventorySlot2D';
 import { Joystick2D } from '../nodes/2D/UI/Joystick2D';
+import { Label2D } from '../nodes/2D/UI/Label2D';
+import { Slider2D } from '../nodes/2D/UI/Slider2D';
+import {
+  Node2D,
+  type Node2DHorizontalAlign,
+  type Node2DLayoutConfig,
+  type Node2DVerticalAlign,
+} from '../nodes/Node2D';
+import { installCanvas2DStub, type Canvas2DStubHandle } from '../testing/canvas-2d-stub';
 
 function createLoader(): SceneLoader {
   return new SceneLoader(
@@ -460,5 +475,214 @@ describe('Sprite2D fills only the axis the file leaves out', () => {
     const sprite = new Sprite2D({ id: 's', name: 'S', width: 200, height: undefined });
     sprite.setTexture(new Texture({ width: 64, height: 32 } as unknown as HTMLImageElement));
     expect([sprite.width, sprite.height]).toEqual([200, 32]);
+  });
+});
+
+describe('an anchored Sprite2D that takes its size from its picture', () => {
+  const screen = { width: 1000, height: 500 };
+  const wide = { width: 1200, height: 600 };
+  const size = { width: 200, height: 100 };
+  const land = (sprite: Sprite2D): void =>
+    sprite.setTexture(new Texture({ ...size } as unknown as HTMLImageElement));
+  /** The rect the layout gives `node`: on the authored screen, then on a bigger one. */
+  const placed = (root: Node2D, node: Sprite2D | ColorRect2D): unknown =>
+    [screen, wide].map(current => {
+      root.applyAnchoredLayoutRecursive(current, screen);
+      return [node.position.x, node.position.y, node.width, node.height];
+    });
+
+  type Props = Partial<Sprite2DProps>;
+  const at = (
+    horizontalAlign: Node2DHorizontalAlign,
+    verticalAlign: Node2DVerticalAlign,
+    margins: Node2DLayoutConfig = {}
+  ): Props => ({ layout: { enabled: true, horizontalAlign, verticalAlign, ...margins } });
+  const cases: Record<string, Props> = {
+    'right / top': at('right', 'top', { right: 10, top: 20 }),
+    'stretch / top': at('stretch', 'top', { left: 5, right: 5, top: 20 }),
+    'left / stretch': at('left', 'stretch', { left: 5, top: 0, bottom: 0 }),
+    'stretch / top, 40 high': {
+      ...at('stretch', 'top', { left: 5, right: 5, top: 9 }),
+      height: 40,
+    },
+    'center / center': { ...at('center', 'center'), position: new Vector2(30, 40) },
+    'right / top, no margins': { ...at('right', 'top'), position: new Vector2(350, 150) },
+    'stretch / bottom, no margins': { ...at('stretch', 'bottom'), position: new Vector2(0, -150) },
+  };
+
+  it.each(
+    Object.keys(cases).flatMap(name => [
+      [name, 'a root'],
+      [name, 'in a group'],
+    ])
+  )('%s, %s: once the picture is there it stands like one of that size', (name, where) => {
+    const make = (given: Props): [root: Node2D, sprite: Sprite2D] => {
+      const sprite = new Sprite2D({ id: 's', ...given, ...cases[name] });
+      if (where === 'a root') return [sprite, sprite];
+      const group = new Group2D({ id: 'group', ...screen, ...at('stretch', 'stretch') });
+      group.adoptChild(sprite);
+      return [group, sprite];
+    };
+    const late = make({});
+    placed(...late);
+    land(late[1]);
+    expect(placed(...late)).toEqual(placed(...make(size)));
+  });
+
+  it.each([
+    ['right / top', 64, 64],
+    ['stretch / top', 1190, 64],
+    ['left / stretch', 64, 600],
+  ])('%s, no picture: the placeholder fills the axes nobody gave', (name, width, height) => {
+    const sprite = new Sprite2D({ id: 's', ...cases[name] });
+    placed(sprite, sprite);
+    const quad = sprite.children[0];
+    expect([quad.scale.x, quad.scale.y]).toEqual([width, height]);
+  });
+
+  it('a height of its own and a stretched width are a whole rect: it needs no picture', () => {
+    const sprite = new Sprite2D({ id: 's', color: '#336699', ...cases['stretch / top, 40 high'] });
+    expect(placed(sprite, sprite)).toEqual([
+      [0, 221, 990, 40],
+      [0, 271, 1190, 40],
+    ]);
+  });
+
+  it('a child anchored to it without margins waits for the picture, too', () => {
+    const make = (given: Props): [icon: Sprite2D, badge: ColorRect2D] => {
+      const icon = new Sprite2D({ id: 'icon', ...given });
+      const rect = { width: 20, height: 20, position: new Vector2(80, 30) };
+      const badge = new ColorRect2D({ id: 'badge', ...rect, ...at('right', 'top') });
+      icon.adoptChild(badge);
+      return [icon, badge];
+    };
+    const late = make({});
+    placed(...late);
+    land(late[0]);
+    const given = make(size);
+    expect(placed(...late)).toEqual(placed(...given));
+    late[0].width = given[0].width = 300;
+    expect(placed(...late)).toEqual(placed(...given));
+  });
+});
+
+describe('the layout pass on a still screen', () => {
+  // The runner lays out every frame; a rebuilt patch or a repainted caption is a new picture for
+  // the paint policy's `onChange`, and garbage for the GPU either way.
+  let canvas: Canvas2DStubHandle;
+  beforeAll(() => {
+    canvas = installCanvas2DStub();
+  });
+  afterAll(() => canvas.uninstall());
+
+  const sliceBorder = { left: 8, right: 8, top: 8, bottom: 8 };
+  const makers: Record<string, (layout: object) => Node2D> = {
+    Button2D: layout => new Button2D({ id: 'n', width: 200, height: 80, sliceBorder, layout }),
+    Bar2D: layout => new Bar2D({ id: 'n', width: 200, height: 24, sliceBorder, layout }),
+    Slider2D: layout => new Slider2D({ id: 'n', width: 200, height: 24, sliceBorder, layout }),
+    TiledSprite2D: layout =>
+      new TiledSprite2D({ id: 'n', width: 200, height: 80, sliceBorder, layout }),
+    InventorySlot2D: layout => new InventorySlot2D({ id: 'n', width: 80, height: 80, layout }),
+    Checkbox2D: layout => new Checkbox2D({ id: 'n', size: 40, checked: true, layout }),
+    Label2D: layout => new Label2D({ id: 'n', width: 200, height: 60, label: 'Score', layout }),
+  };
+  /** Every mesh's geometry and the version of its picture. */
+  const drawn = (node: Node2D): string[] => {
+    const out: string[] = [];
+    node.traverse(object => {
+      if (!(object instanceof Mesh)) return;
+      const map = (object.material as { map?: Texture | null }).map;
+      out.push(`${object.geometry.uuid} ${map?.uuid ?? '-'} ${map?.version ?? 0}`);
+    });
+    return out;
+  };
+  const screen = { width: 1000, height: 500 };
+
+  it.each(
+    Object.keys(makers).flatMap(type => [
+      [type, 'right', 'top'],
+      [type, 'stretch', 'center'],
+    ])
+  )('%s anchored %s / %s is not rebuilt', (type, horizontalAlign, verticalAlign) => {
+    const node = makers[type]({ enabled: true, horizontalAlign, verticalAlign });
+    node.applyAnchoredLayoutRecursive(screen, screen);
+    const before = drawn(node);
+    expect(before.length).toBeGreaterThan(0);
+    node.applyAnchoredLayoutRecursive(screen, screen);
+    node.applyAnchoredLayoutRecursive(screen, screen);
+    expect(drawn(node)).toEqual(before);
+  });
+
+  // A flow grows a width and a height; a checkbox has one side.
+  const growing = Object.keys(makers).filter(type => type !== 'Checkbox2D');
+  it.each(growing)('%s that grew with its flow is not rebuilt', type => {
+    const node = makers[type]({ enabled: false });
+    node.setFlow({ enabled: true, autoSize: true });
+    node.add(new ColorRect2D({ id: 'row', width: 50, height: 48 }));
+    node.applyAnchoredLayoutRecursive(screen, screen);
+    const before = drawn(node);
+    node.applyAnchoredLayoutRecursive(screen, screen);
+    node.applyAnchoredLayoutRecursive(screen, screen);
+    expect(drawn(node)).toEqual(before);
+  });
+
+  it("a game's own node class gets its size through its schema, and none without one", () => {
+    const layout = { enabled: true, horizontalAlign: 'stretch', verticalAlign: 'top' } as const;
+    /** Its size follows from its level. */
+    class Gem extends Node2D {
+      size = 3;
+      get width(): number {
+        return this.size * 10;
+      }
+      get height(): number {
+        return 40;
+      }
+    }
+    const gem = new Gem({ id: 'gem', layout });
+    gem.applyAnchoredLayoutRecursive(screen, screen);
+    gem.applyAnchoredLayoutRecursive({ width: 1200, height: 500 }, screen);
+    expect([gem.size, gem.width]).toEqual([3, 30]);
+
+    const given: string[] = [];
+    class Panel extends Node2D {
+      width = 200;
+      height = 80;
+      static override getPropertySchema(): PropertySchema {
+        const base = Node2D.getPropertySchema();
+        const own = (['width', 'height'] as const).map(name => ({
+          name,
+          type: 'number' as const,
+          getValue: (node: unknown) => (node as Panel)[name],
+          setValue: (node: unknown, value: unknown) => {
+            (node as Panel)[name] = Number(value);
+            given.push(`${name} ${String(value)}`);
+          },
+        }));
+        return { ...base, properties: [...base.properties, ...own] };
+      }
+    }
+    const panel = new Panel({ id: 'panel', layout });
+    panel.applyAnchoredLayoutRecursive(screen, screen);
+    expect(given).toEqual([]);
+    panel.applyAnchoredLayoutRecursive({ width: 1200, height: 500 }, screen);
+    panel.applyAnchoredLayoutRecursive({ width: 1200, height: 500 }, screen);
+    expect([panel.width, given]).toEqual([400, ['width 400', 'height 80']]);
+  });
+
+  it('a stretched control follows a new screen, and a size a script changed is put back', () => {
+    const button = makers.Button2D({
+      enabled: true,
+      horizontalAlign: 'stretch',
+      verticalAlign: 'top',
+    }) as Button2D;
+    button.applyAnchoredLayoutRecursive(screen, screen);
+    expect(button.width).toBe(200);
+    const before = drawn(button);
+    button.applyAnchoredLayoutRecursive({ width: 1200, height: 500 }, screen);
+    expect(button.width).toBe(400);
+    expect(drawn(button)).not.toEqual(before);
+    button.width = 300;
+    button.applyAnchoredLayoutRecursive({ width: 1200, height: 500 }, screen);
+    expect(button.width).toBe(400);
   });
 });

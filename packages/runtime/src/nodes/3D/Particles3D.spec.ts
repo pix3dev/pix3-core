@@ -19,7 +19,10 @@ interface Particles3DPrivate {
   activeCount: number;
   instancedMesh: InstancedMesh | null;
   renderRoot: { matrix: Matrix4; matrixAutoUpdate: boolean };
-  trailMesh: { geometry: { getAttribute(name: string): BufferAttribute } } | null;
+  trailMesh: {
+    visible: boolean;
+    geometry: { getAttribute(name: string): BufferAttribute };
+  } | null;
   trailData: Float32Array | null;
   deathScratch: number[];
 }
@@ -171,6 +174,33 @@ describe('Particles3D trails', () => {
     }
     expect(sumAlpha).toBe(0);
     expect(priv(node).particles[0].trailLen).toBe(0);
+  });
+
+  it('draws no ribbon once the last particle has died, and one again for the next', () => {
+    const node = new Particles3D({
+      id: 'p',
+      name: 'P',
+      emissionRate: 0,
+      speed: 2,
+      lifetime: 0.1,
+      trailEnabled: true,
+    });
+    const frame = (): void => {
+      node.tick(1 / 60);
+      node.syncRenderState(IDENTITY_QUAT, new Vector3(10, 10, 10));
+    };
+    const drawn = (): [number, boolean] => [
+      priv(node).instancedMesh!.count,
+      priv(node).trailMesh!.visible,
+    ];
+    node.emitBurstAt(new Vector3(), 3);
+    frame();
+    expect(drawn()).toEqual([3, true]);
+    for (let i = 0; i < 10; i += 1) frame();
+    expect(drawn()).toEqual([0, false]);
+    node.emitBurstAt(new Vector3(), 2);
+    frame();
+    expect(drawn()).toEqual([2, true]);
   });
 
   it('setTrailSegments reallocates trail buffers', () => {

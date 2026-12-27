@@ -1,7 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CanvasTexture, Mesh, Vector2 } from 'three';
 
+import { Group2D } from '../Group2D';
+import { Button2D } from './Button2D';
 import { Label2D, type Label2DProps } from './Label2D';
+import { setActiveLocalization } from '../../../core/localization/active-localization';
+import { applyLocaleToTree } from '../../../core/localization/apply-locale-to-tree';
+import { LocalizationService } from '../../../core/localization/LocalizationService';
 import { reactiveSchemaPropertyNames } from '../../../fw/reactive-schema-properties';
 import type { PropertyDefinition } from '../../../fw/property-schema';
 
@@ -19,6 +24,8 @@ function createLabel(overrides: Partial<Label2DProps> = {}): Label2D {
 describe('Label2D script assignments (reactive schema properties)', () => {
   // happy-dom has no canvas 2D context, so text layout/painting throws unless stubbed.
   let originalGetContext: typeof HTMLCanvasElement.prototype.getContext;
+  /** Every line of text drawn, in order. */
+  const painted: string[] = [];
 
   beforeAll(() => {
     originalGetContext = HTMLCanvasElement.prototype.getContext;
@@ -30,7 +37,7 @@ describe('Label2D script assignments (reactive schema properties)', () => {
         setTransform: () => {},
         scale: () => {},
         fillRect: () => {},
-        fillText: () => {},
+        fillText: (text: string) => void painted.push(text),
         strokeText: () => {},
         clearRect: () => {},
         save: () => {},
@@ -91,6 +98,55 @@ describe('Label2D script assignments (reactive schema properties)', () => {
     label.typewriterSpeed = 30;
 
     expect(label.isTyping).toBe(true);
+  });
+
+  it('shows the whole text when its typewriter is switched off in the middle', () => {
+    const label = createLabel({ typewriterSpeed: 10 });
+    const completed = vi.fn();
+    label.connect('typewriter-complete', label, completed);
+    label.tick(0.5);
+    expect([painted.at(-1), label.isTyping]).toEqual(['Hello', true]);
+
+    label.typewriterSpeed = 0;
+    expect([painted.at(-1), label.isTyping]).toEqual(['Hello world', false]);
+    label.typewriterSpeed = 0; // nothing runs: nothing completes
+    expect(completed).toHaveBeenCalledTimes(1);
+  });
+
+  it('a translated caption follows its text where no setter runs', async () => {
+    const service = new LocalizationService();
+    service.configure({ defaultLocale: 'en', fallbackLocale: 'en', locales: ['en', 'ro'] });
+    service.setTable({ locale: 'en', strings: { shop: 'Shop', wave: 'Wave {n}' }, sprites: {} });
+    service.setTable({ locale: 'ro', strings: { shop: 'Magazin', wave: 'Val {n}' }, sprites: {} });
+    setActiveLocalization(service);
+    try {
+      const popup = new Group2D({ id: 'popup' });
+      popup.adoptChild(createLabel({ id: 'title', labelKey: 'shop' }));
+      popup.adoptChild(new Button2D({ id: 'open', labelKey: 'shop' }));
+      const root = new Group2D({ id: 'root' });
+
+      // Out of the tree while the language changes.
+      await service.setLocale('ro');
+      applyLocaleToTree([root]);
+      root.adoptChild(popup);
+      painted.length = 0;
+      root.tick(1 / 60);
+      expect(painted).toEqual(['Magazin', 'Magazin']);
+
+      const wave = createLabel({ id: 'wave' });
+      const params = { n: 1 };
+      wave.setTextKey('wave', params);
+      root.adoptChild(wave);
+      params.n = 2;
+      root.tick(1 / 60);
+      expect(painted.at(-1)).toBe('Val 2');
+
+      painted.length = 0;
+      root.tick(1 / 60);
+      expect(painted).toEqual([]);
+    } finally {
+      setActiveLocalization(null);
+    }
   });
 
   it('repaints when a script assigns label, labelColor or glowStrength (no setText needed)', () => {

@@ -211,8 +211,14 @@ export interface HeadlessGame {
  */
 function createNullRenderer(width: number, height: number): RuntimeRenderer {
   const canvas = globalThis.document?.createElement('canvas') ?? ({} as HTMLCanvasElement);
+  // Every way its size is asked: a DOM without layout answers 0, and a drawing buffer of 300×150,
+  // which made a swipe across the screen as short as a tap.
+  canvas.width = width;
+  canvas.height = height;
   Object.defineProperty(canvas, 'clientWidth', { value: width, configurable: true });
   Object.defineProperty(canvas, 'clientHeight', { value: height, configurable: true });
+  const rect = { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height };
+  canvas.getBoundingClientRect = () => ({ ...rect, toJSON: () => rect });
 
   return {
     domElement: canvas,

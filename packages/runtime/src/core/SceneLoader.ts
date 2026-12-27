@@ -24,9 +24,9 @@ import { AnimatedSprite3D } from '../nodes/3D/AnimatedSprite3D';
 import { Particles3D } from '../nodes/3D/Particles3D';
 import { Joystick2D } from '../nodes/2D/UI/Joystick2D';
 import { Button2D, type Button2DSpriteState } from '../nodes/2D/UI/Button2D';
-import { Slider2D, type Slider2DTextureSlot } from '../nodes/2D/UI/Slider2D';
-import { Bar2D, type Bar2DTextureSlot } from '../nodes/2D/UI/Bar2D';
-import { Checkbox2D, type Checkbox2DTextureSlot } from '../nodes/2D/UI/Checkbox2D';
+import { Slider2D } from '../nodes/2D/UI/Slider2D';
+import { Bar2D } from '../nodes/2D/UI/Bar2D';
+import { Checkbox2D } from '../nodes/2D/UI/Checkbox2D';
 import type { SliceBorder2D } from './nine-slice-skin';
 import { InventorySlot2D } from '../nodes/2D/UI/InventorySlot2D';
 import { Label2D } from '../nodes/2D/UI/Label2D';
@@ -65,7 +65,7 @@ import {
 import { coerceTextureResource, type TextureResourceRef } from './TextureResource';
 import { getNodePropertySchema } from '../fw/property-schema-utils';
 import type { PropertyDefinition } from '../fw/property-schema';
-import { getAnimationFrameTexturePath } from './AnimationResource';
+import { isShaderEffectHost } from '../shader-effects/ShaderEffectStack';
 
 const ZERO_VECTOR3 = new Vector3(0, 0, 0);
 const UNIT_VECTOR3 = new Vector3(1, 1, 1);
@@ -382,7 +382,8 @@ export class SceneLoader {
       ]);
     }
 
-    const node = await this.createNodeFromDefinition(definition);
+    const node = this.createNodeFromDefinition(definition);
+    await this.loadNodeFiles(node, instanceStack);
     if (Array.isArray(definition.groups)) {
       for (const group of definition.groups) {
         if (typeof group === 'string' && group.trim().length > 0) {
@@ -500,7 +501,7 @@ export class SceneLoader {
     // to `index` until registerSubtree runs at the very end).
     const reservedIds = new Set<string>(index.keys());
     reservedIds.add(definition.id);
-    const clonedRoot = await this.cloneNodeWithRuntimeIds(
+    const clonedRoot = this.cloneNodeWithRuntimeIds(
       sourceRoot,
       definition.id,
       index,
@@ -518,6 +519,10 @@ export class SceneLoader {
     this.snapshotPrefabBaseProperties(clonedRoot);
     this.applyLegacyInstanceRootProperties(clonedRoot, definition.properties ?? {});
     this.applyInstanceOverrides(clonedRoot, definition.overrides ?? null);
+    // After the overrides: an instance with its own picture shows that one, not the prefab's.
+    const loads: Promise<void>[] = [];
+    this.walkSubtree(clonedRoot, node => loads.push(this.loadNodeFiles(node, instanceStack)));
+    await Promise.all(loads);
 
     if (parent) {
       parent.adoptChild(clonedRoot);
@@ -525,6 +530,24 @@ export class SceneLoader {
 
     this.registerSubtree(index, clonedRoot, sceneIdentifier);
     return clonedRoot;
+  }
+
+  /**
+   * Load the files a new node names, so that a scene is complete before it shows. Not so for the
+   * animations: one may be a hundred pictures, and it appears when they are there. Nor for a model
+   * in a prefab's own graph, which is only cloned from: each instance parses the model anew. Its
+   * pictures do load: a sprite without a size hands the picture's to the clones.
+   */
+  private async loadNodeFiles(node: NodeBase, instanceStack: readonly string[]): Promise<void> {
+    if (node instanceof MeshInstance && instanceStack.length > 0) return;
+    const loaded = node.loadFiles(this.assetLoader);
+    if (
+      !(node instanceof AnimatedSprite2D) &&
+      !(node instanceof AnimatedSprite3D) &&
+      !(node instanceof SpineSkeleton2D)
+    ) {
+      await loaded;
+    }
   }
 
   private normalizeInstancePath(path: string): string {
@@ -578,7 +601,7 @@ export class SceneLoader {
     }
   }
 
-  private async cloneNodeWithRuntimeIds(
+  private cloneNodeWithRuntimeIds(
     sourceNode: NodeBase,
     runtimeId: string,
     globalIndex: Map<string, NodeBase>,
@@ -587,7 +610,7 @@ export class SceneLoader {
     effectiveLocalId: string,
     rootInstancePath: string | null,
     reservedIds: Set<string>
-  ): Promise<NodeBase> {
+  ): NodeBase {
     const sourceMarker = this.getPrefabMarker(sourceNode);
     const localId = this.normalizeLocalId(sourceMarker?.localId ?? sourceNode.nodeId);
     const sourcePathForNode = sourceMarker?.sourcePath ?? sourcePath;
@@ -618,7 +641,7 @@ export class SceneLoader {
     metadataWithMarker.__pix3Prefab = marker;
     definition.metadata = metadataWithMarker;
 
-    const node = await this.createNodeFromDefinition(definition);
+    const node = this.createNodeFromDefinition(definition);
     this.populateNodeComponents(node, definition.components ?? []);
 
     for (const child of sourceNode.children) {
@@ -634,7 +657,7 @@ export class SceneLoader {
       const childSourceMarker = this.getPrefabMarker(child);
       const childLocalId = this.normalizeLocalId(childSourceMarker?.localId ?? child.nodeId);
       const childEffectiveLocalId = `${effectiveLocalId}/${childLocalId}`;
-      const clonedChild = await this.cloneNodeWithRuntimeIds(
+      const clonedChild = this.cloneNodeWithRuntimeIds(
         child,
         childRuntimeId,
         globalIndex,
@@ -785,17 +808,18 @@ export class SceneLoader {
   }
 
   /**
-   * What a prefab clone is rebuilt from: the schema values, plus the 2D `layout:` and `flow:`
-   * blocks. The schema spells those as flat inspector keys (`layoutEnabled`, `horizontalAlign`,
-   * `marginLeft`, …) that `createNodeFromDefinition` does not read, so without the blocks every
-   * node of an instance lost its anchors — a stretched dimmer in an overlay stayed 100×100.
-   *
-   * A mesh's `material:` block is the same case in 3D: the schema spells it `materialType`,
-   * `color`, `roughness`, …, the loader reads the nested block, so every `GeometryMesh` of an
-   * instance came out in the default blue PBR material (Skyways' island prefabs).
+   * What a prefab clone is rebuilt from: everything the file says, with the node's live values over
+   * it. The schema alone does not know every key a file carries (a model's `src`, a sprite's
+   * `color`, a bar's `borderWidth`: `scene-disk-format`), and it spells some as flat inspector keys
+   * where `createNodeFromDefinition` reads a block: `layout`, `flow`, `effects`, a mesh's
+   * `material`, `transform.rotationOrder`. Those blocks are written here from the live node.
    */
   private captureCloneProperties(node: NodeBase, isInstanceRoot: boolean): Record<string, unknown> {
-    const properties = this.captureNodeComparableProperties(node);
+    const properties: Record<string, unknown> = {
+      ...this.cloneValue(node.properties),
+      ...this.captureNodeComparableProperties(node),
+    };
+    delete properties.transform;
     // The schema reads an unauthored `initiallyVisible` as the node's `visible`; kept, the clone
     // would carry it as authored and play would undo an instance's `visible` override.
     if (typeof node.properties.initiallyVisible !== 'boolean') {
@@ -808,6 +832,14 @@ export class SceneLoader {
       if (material) {
         properties.material = { ...material };
       }
+    } else if (isShaderEffectHost(node)) {
+      properties.effects = node.getShaderEffectStack().serialize();
+    }
+    if (node instanceof Button2D) {
+      properties.stateTextureKeys = { ...node.stateTextureKeys };
+    }
+    if (node instanceof Node3D && node.rotation.order !== 'XYZ') {
+      properties.transform = { rotationOrder: node.rotation.order };
     }
     if (node instanceof Node2D) {
       const layout: Node2DLayoutConfig = { ...node.getLayoutConfig() };
@@ -1027,7 +1059,7 @@ export class SceneLoader {
     };
   }
 
-  async createNodeFromDefinition(definition: SceneNodeDefinition): Promise<NodeBase> {
+  createNodeFromDefinition(definition: SceneNodeDefinition): NodeBase {
     const baseProps: NodeBaseProps = {
       id: definition.id,
       // An unnamed node in a file is named by its type, as it always was (NodeBase's own default,
@@ -1062,7 +1094,7 @@ export class SceneLoader {
             ? props.animationResourcePath.trim()
             : null;
 
-        const sprite = new AnimatedSprite2D({
+        return new AnimatedSprite2D({
           ...baseProps,
           properties: props,
           ...this.readNode2DPlacement(props),
@@ -1078,17 +1110,11 @@ export class SceneLoader {
           anchor: this.readVector2(props.anchor, new Vector2(0.5, 0.5)),
           sizeMode: props.sizeMode === 'native' ? 'native' : undefined,
         });
-
-        if (animationResourcePath) {
-          void this.loadAnimatedSprite2DAsset(sprite, animationResourcePath);
-        }
-
-        return sprite;
       }
       case 'SpineSkeleton2D': {
         const props = baseProps.properties as Record<string, unknown>;
 
-        const skeleton = new SpineSkeleton2D({
+        return new SpineSkeleton2D({
           ...baseProps,
           properties: props,
           ...this.readNode2DPlacement(props),
@@ -1108,16 +1134,12 @@ export class SceneLoader {
           previewInEditor:
             typeof props.previewInEditor === 'boolean' ? props.previewInEditor : undefined,
         });
-
-        void this.loadSpineSkeleton2DAsset(skeleton);
-
-        return skeleton;
       }
       case 'Sprite2D': {
         const props = baseProps.properties as Record<string, unknown>;
         const texture = coerceTextureResource(props.texture ?? props.texturePath ?? null);
 
-        const sprite = new Sprite2D({
+        return new Sprite2D({
           ...baseProps,
           properties: props,
           ...this.readNode2DPlacement(props),
@@ -1135,18 +1157,12 @@ export class SceneLoader {
           anchor: this.readVector2(props.anchor, new Vector2(0.5, 0.5)),
           color: typeof props.color === 'string' ? props.color : undefined,
         });
-
-        // Localized key (active locale's sprites table) wins over the authored ref.
-        await sprite.loadTexture(this.assetLoader);
-
-        return sprite;
       }
       case 'TiledSprite2D': {
         const props = baseProps.properties as Record<string, unknown>;
         const texture = coerceTextureResource(props.texture ?? props.texturePath ?? null);
-        const texturePath = texture?.url ?? null;
 
-        const node = new TiledSprite2D({
+        return new TiledSprite2D({
           ...baseProps,
           properties: props,
           ...this.readNode2DPlacement(props),
@@ -1178,22 +1194,6 @@ export class SceneLoader {
           anchor: this.readVector2(props.anchor, new Vector2(0.5, 0.5)),
           color: typeof props.color === 'string' ? props.color : undefined,
         });
-
-        if (texturePath) {
-          try {
-            // Never atlas a tiled/9-slice sprite: its geometry assumes full-[0,1]
-            // UVs with edge-clamp semantics that differ inside a packed sheet.
-            const loadedTexture = await this.assetLoader.loadTexture(texturePath, { atlas: false });
-            node.setTexture(loadedTexture);
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading texture for TiledSprite2D "${node.nodeId}":`,
-              error
-            );
-          }
-        }
-
-        return node;
       }
       case 'AudioPlayer': {
         const props = baseProps.properties as Record<string, unknown>;
@@ -1298,10 +1298,7 @@ export class SceneLoader {
       case 'ScrollContainer2D': {
         const props = baseProps.properties as ScrollContainer2DProperties & Record<string, unknown>;
 
-        const thumbTexture = coerceTextureResource(props.scrollbarThumbTexture ?? null);
-        const trackTexture = coerceTextureResource(props.scrollbarTrackTexture ?? null);
-
-        const container = new ScrollContainer2D({
+        return new ScrollContainer2D({
           ...baseProps,
           ...this.readNode2DPlacement(props),
           opacity: this.asNumber(props.opacity, undefined),
@@ -1324,36 +1321,9 @@ export class SceneLoader {
           scrollbarInset: this.asNumber(props.scrollbarInset, undefined),
           scrollbarColor: this.asString(props.scrollbarColor),
           scrollbarTrackColor: this.asString(props.scrollbarTrackColor),
-          scrollbarThumbTexture: thumbTexture,
-          scrollbarTrackTexture: trackTexture,
+          scrollbarThumbTexture: coerceTextureResource(props.scrollbarThumbTexture ?? null),
+          scrollbarTrackTexture: coerceTextureResource(props.scrollbarTrackTexture ?? null),
         });
-
-        if (thumbTexture) {
-          try {
-            container.setScrollbarThumbTexture(
-              await this.assetLoader.loadTexture(thumbTexture.url)
-            );
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading scrollbar thumb texture for ScrollContainer2D "${container.nodeId}":`,
-              error
-            );
-          }
-        }
-        if (trackTexture) {
-          try {
-            container.setScrollbarTrackTexture(
-              await this.assetLoader.loadTexture(trackTexture.url)
-            );
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading scrollbar track texture for ScrollContainer2D "${container.nodeId}":`,
-              error
-            );
-          }
-        }
-
-        return container;
       }
       case 'Joystick2D': {
         const props = baseProps.properties as Record<string, unknown>;
@@ -1373,13 +1343,6 @@ export class SceneLoader {
       case 'Button2D': {
         const props = baseProps.properties as Record<string, unknown>;
 
-        const stateRefs: Array<[Button2DSpriteState, TextureResourceRef | null]> = [
-          ['normal', coerceTextureResource(props.textureNormal ?? null)],
-          ['hover', coerceTextureResource(props.textureHover ?? null)],
-          ['pressed', coerceTextureResource(props.texturePressed ?? null)],
-          ['disabled', coerceTextureResource(props.textureDisabled ?? null)],
-        ];
-
         const stateTextureKeys: Partial<Record<Button2DSpriteState, string>> = {};
         {
           const keys = this.asRecord(props.stateTextureKeys);
@@ -1389,7 +1352,7 @@ export class SceneLoader {
           }
         }
 
-        const button = new Button2D({
+        return new Button2D({
           ...baseProps,
           ...this.readNode2DPlacement(props),
           opacity: this.asNumber(props.opacity, undefined),
@@ -1405,31 +1368,13 @@ export class SceneLoader {
           labelAlign: this.asString(props.labelAlign) as 'left' | 'center' | 'right' | undefined,
           texturePath: this.asString(props.texturePath),
           enabled: typeof props.enabled === 'boolean' ? props.enabled : undefined,
-          textureNormal: stateRefs[0][1],
-          textureHover: stateRefs[1][1],
-          texturePressed: stateRefs[2][1],
-          textureDisabled: stateRefs[3][1],
+          textureNormal: coerceTextureResource(props.textureNormal ?? null),
+          textureHover: coerceTextureResource(props.textureHover ?? null),
+          texturePressed: coerceTextureResource(props.texturePressed ?? null),
+          textureDisabled: coerceTextureResource(props.textureDisabled ?? null),
           stateTextureKeys,
           sliceBorder: this.readSliceBorder(props),
         });
-
-        for (const [state] of stateRefs) {
-          // Localized key (active locale's sprites table) wins over the authored ref.
-          const path = button.getEffectiveStateTexturePath(state);
-          if (!path) {
-            continue;
-          }
-          try {
-            button.setStateTexture(state, await this.assetLoader.loadTexture(path));
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading ${state} texture for Button2D "${button.nodeId}":`,
-              error
-            );
-          }
-        }
-
-        return button;
       }
       case 'Label2D': {
         const props = baseProps.properties as Record<string, unknown>;
@@ -1454,7 +1399,7 @@ export class SceneLoader {
       }
       case 'Slider2D': {
         const props = baseProps.properties as Record<string, unknown>;
-        const slider = new Slider2D({
+        return new Slider2D({
           ...baseProps,
           ...this.readNode2DPlacement(props),
           opacity: this.asNumber(props.opacity, undefined),
@@ -1479,29 +1424,10 @@ export class SceneLoader {
           textureThumb: coerceTextureResource(props.textureThumb ?? null),
           sliceBorder: this.readSliceBorder(props),
         });
-
-        for (const slot of [
-          'track',
-          'fill',
-          'thumb',
-        ] as const satisfies readonly Slider2DTextureSlot[]) {
-          const path = slider.getSlotTexturePath(slot);
-          if (!path) continue;
-          try {
-            slider.setSlotTexture(slot, await this.assetLoader.loadTexture(path));
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading ${slot} texture for Slider2D "${slider.nodeId}":`,
-              error
-            );
-          }
-        }
-
-        return slider;
       }
       case 'Bar2D': {
         const props = baseProps.properties as Record<string, unknown>;
-        const bar = new Bar2D({
+        return new Bar2D({
           ...baseProps,
           ...this.readNode2DPlacement(props),
           opacity: this.asNumber(props.opacity, undefined),
@@ -1525,25 +1451,10 @@ export class SceneLoader {
           textureFill: coerceTextureResource(props.textureFill ?? null),
           sliceBorder: this.readSliceBorder(props),
         });
-
-        for (const slot of ['trough', 'fill'] as const satisfies readonly Bar2DTextureSlot[]) {
-          const path = bar.getSlotTexturePath(slot);
-          if (!path) continue;
-          try {
-            bar.setSlotTexture(slot, await this.assetLoader.loadTexture(path));
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading ${slot} texture for Bar2D "${bar.nodeId}":`,
-              error
-            );
-          }
-        }
-
-        return bar;
       }
       case 'Checkbox2D': {
         const props = baseProps.properties as Record<string, unknown>;
-        const checkbox = new Checkbox2D({
+        return new Checkbox2D({
           ...baseProps,
           ...this.readNode2DPlacement(props),
           opacity: this.asNumber(props.opacity, undefined),
@@ -1563,25 +1474,6 @@ export class SceneLoader {
           textureBoxChecked: coerceTextureResource(props.textureBoxChecked ?? null),
           textureMark: coerceTextureResource(props.textureMark ?? null),
         });
-
-        for (const slot of [
-          'box',
-          'boxChecked',
-          'mark',
-        ] as const satisfies readonly Checkbox2DTextureSlot[]) {
-          const path = checkbox.getSlotTexturePath(slot);
-          if (!path) continue;
-          try {
-            checkbox.setSlotTexture(slot, await this.assetLoader.loadTexture(path));
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading ${slot} texture for Checkbox2D "${checkbox.nodeId}":`,
-              error
-            );
-          }
-        }
-
-        return checkbox;
       }
       case 'InventorySlot2D': {
         const props = baseProps.properties as Record<string, unknown>;
@@ -1655,7 +1547,7 @@ export class SceneLoader {
         if (effects) {
           materialConfig.effects = effects;
         }
-        const geometryMesh = new GeometryMesh({
+        return new GeometryMesh({
           ...baseProps,
           properties: parsed.restProps,
           position: parsed.position,
@@ -1674,31 +1566,6 @@ export class SceneLoader {
           receiveShadow,
           material: materialConfig,
         });
-        if (aoMapSrc) {
-          try {
-            // 3D material textures keep mipmaps and must never be atlased.
-            const aoTexture = await this.assetLoader.loadTexture(aoMapSrc, { atlas: false });
-            geometryMesh.setAOMap(aoTexture);
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading AO map for GeometryMesh "${geometryMesh.nodeId}":`,
-              error
-            );
-          }
-        }
-        if (mapSrc) {
-          try {
-            // 3D material textures keep mipmaps and must never be atlased.
-            const albedoTexture = await this.assetLoader.loadTexture(mapSrc, { atlas: false });
-            geometryMesh.setMap(albedoTexture);
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading albedo map for GeometryMesh "${geometryMesh.nodeId}":`,
-              error
-            );
-          }
-        }
-        return geometryMesh;
       }
       case 'InstancedMesh3D': {
         const parsed = this.parseNode3DTransforms(baseProps.properties as Record<string, unknown>);
@@ -1879,7 +1746,7 @@ export class SceneLoader {
       case 'MeshInstance': {
         const parsed = this.parseNode3DTransforms(baseProps.properties as Record<string, unknown>);
         const props = baseProps.properties as Record<string, unknown>;
-        let src = this.asString(props['src']) ?? null;
+        const src = this.asString(props['src']) ?? null;
         const castShadow = typeof props['castShadow'] === 'boolean' ? props['castShadow'] : true;
         const receiveShadow =
           typeof props['receiveShadow'] === 'boolean' ? props['receiveShadow'] : true;
@@ -1887,7 +1754,7 @@ export class SceneLoader {
         const isPlaying = typeof props['isPlaying'] === 'boolean' ? props['isPlaying'] : true;
         const isLoop = typeof props['isLoop'] === 'boolean' ? props['isLoop'] : true;
 
-        const meshInstance = new MeshInstance({
+        return new MeshInstance({
           ...baseProps,
           properties: parsed.restProps,
           position: parsed.position,
@@ -1901,44 +1768,13 @@ export class SceneLoader {
           isPlaying,
           isLoop,
         });
-
-        // Load GLB/GLTF mesh and animations from resource manager
-        if (src) {
-          try {
-            const assetLoaderResult = await this.assetLoader.loadAsset(src);
-            const loadedNode = assetLoaderResult.node;
-
-            // Add the loaded geometry to the mesh instance
-            if (loadedNode.children && loadedNode.children.length > 0) {
-              // Transfer children from loaded node to mesh instance
-              for (const child of loadedNode.children) {
-                meshInstance.add(child);
-              }
-            }
-
-            // Transfer animations if available
-            if ('animations' in loadedNode && Array.isArray(loadedNode.animations)) {
-              meshInstance.animations = loadedNode.animations;
-            }
-
-            // Apply shadow properties to loaded children
-            meshInstance.applyLoadedShadowProperties();
-
-            // Show default animation at t=0 for editor and initial scene display
-            meshInstance.showDefaultPose();
-          } catch (error) {
-            console.warn(`[SceneLoader] Error loading GLB model from "${src}":`, error);
-          }
-        }
-
-        return meshInstance;
       }
       case 'AnimatedSprite3D': {
         const parsed = this.parseNode3DTransforms(baseProps.properties as Record<string, unknown>);
         const props = baseProps.properties as Record<string, unknown>;
         const frames = Array.isArray(props.frames) ? props.frames.map(coerceTextureResource) : [];
 
-        const sprite = new AnimatedSprite3D({
+        return new AnimatedSprite3D({
           ...baseProps,
           properties: parsed.restProps,
           position: parsed.position,
@@ -1956,29 +1792,12 @@ export class SceneLoader {
           billboard: typeof props.billboard === 'boolean' ? props.billboard : false,
           opacity: this.asNumber(props.opacity, undefined),
         });
-
-        // Load textures
-        frames.forEach(async (frame, index) => {
-          if (frame?.url) {
-            try {
-              const texture = await this.assetLoader.loadTexture(frame.url);
-              sprite.setTextureForFrame(index, texture);
-            } catch (error) {
-              console.warn(
-                `[SceneLoader] Error loading texture for AnimatedSprite3D "${sprite.nodeId}":`,
-                error
-              );
-            }
-          }
-        });
-
-        return sprite;
       }
       case 'Sprite3D': {
         const parsed = this.parseNode3DTransforms(baseProps.properties as Record<string, unknown>);
         const props = baseProps.properties as Sprite3DProperties;
         const texture = coerceTextureResource(props.texture ?? props.texturePath ?? null);
-        const sprite = new Sprite3D({
+        return new Sprite3D({
           ...baseProps,
           properties: parsed.restProps,
           position: parsed.position,
@@ -1993,20 +1812,6 @@ export class SceneLoader {
           billboardRoll: this.asNumber(props.billboardRoll, 0),
           opacity: this.asNumber(props.opacity, undefined),
         });
-
-        if (sprite.texturePath) {
-          try {
-            const texture = await this.assetLoader.loadTexture(sprite.texturePath);
-            sprite.setTexture(texture);
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading texture for Sprite3D "${sprite.nodeId}":`,
-              error
-            );
-          }
-        }
-
-        return sprite;
       }
       case 'Particles3D': {
         const parsed = this.parseNode3DTransforms(baseProps.properties as Record<string, unknown>);
@@ -2015,7 +1820,7 @@ export class SceneLoader {
         const emitterBoxSize = this.readVector3(props.emitterBoxSize, new Vector3(1, 1, 1));
         const gravity = this.readVector3(props.gravity, new Vector3(0, 0, 0));
 
-        const particles = new Particles3D({
+        return new Particles3D({
           ...baseProps,
           properties: parsed.restProps,
           position: parsed.position,
@@ -2065,111 +1870,9 @@ export class SceneLoader {
           subEmitterBurstCount: this.asNumber(props.subEmitterBurstCount, 8),
           subEmitterInheritVelocity: this.asNumber(props.subEmitterInheritVelocity, 0),
         });
-
-        if (particles.texturePath) {
-          try {
-            const textureAsset = await this.assetLoader.loadTexture(particles.texturePath);
-            particles.setTexture(textureAsset);
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading texture for Particles3D "${particles.nodeId}":`,
-              error
-            );
-          }
-        }
-
-        return particles;
       }
       default:
         return new NodeBase({ ...baseProps, type: definition.type });
-    }
-  }
-
-  /**
-   * Resolves a SpineSkeleton2D's skeleton + atlas and installs it on the node.
-   * A missing/broken asset only warns — the node stays in the scene with its
-   * authored paths so the inspector can fix them.
-   */
-  async loadSpineSkeleton2DAsset(skeleton: SpineSkeleton2D): Promise<void> {
-    const request = skeleton.getAssetRequest();
-    if (!request) {
-      skeleton.setSpineAsset(null);
-      return;
-    }
-
-    try {
-      const asset = await this.assetLoader.loadSpineAsset(request);
-      // The authored paths may have changed while we were loading (inspector
-      // edit): drop a stale result instead of installing the wrong skeleton.
-      const current = skeleton.getAssetRequest();
-      if (!current || current.skeletonPath !== request.skeletonPath) {
-        return;
-      }
-      if (current.atlasPath !== request.atlasPath || current.texturePath !== request.texturePath) {
-        return;
-      }
-      skeleton.setSpineAsset(asset);
-    } catch (error) {
-      console.warn(
-        `[SceneLoader] Error loading Spine asset for SpineSkeleton2D "${skeleton.nodeId}":`,
-        error
-      );
-    }
-  }
-
-  private async loadAnimatedSprite2DAsset(
-    sprite: AnimatedSprite2D,
-    animationResourcePath: string
-  ): Promise<void> {
-    try {
-      const resource = await this.assetLoader.loadAnimationResource(animationResourcePath);
-      sprite.setAnimationResource(resource);
-
-      // Every distinct frame file once, keyed by its path: clips are independent
-      // frame lists, so keying by in-clip index would let `attack[0]` replace
-      // `idle[0]` (see AnimatedSprite2D.frameTextures).
-      const frameTexturePaths = new Set<string>();
-      for (const clip of resource.clips) {
-        for (const frame of clip.frames) {
-          const texturePath = getAnimationFrameTexturePath(resource, frame);
-          if (texturePath) {
-            frameTexturePaths.add(texturePath);
-          }
-        }
-      }
-
-      await Promise.all(
-        Array.from(frameTexturePaths).map(async texturePath => {
-          try {
-            const texture = await this.assetLoader.loadTexture(texturePath);
-            sprite.setFrameTexture(texturePath, texture);
-          } catch (error) {
-            console.warn(
-              `[SceneLoader] Error loading frame texture for AnimatedSprite2D "${sprite.nodeId}":`,
-              error
-            );
-          }
-        })
-      );
-
-      if (!resource.texturePath) {
-        return;
-      }
-
-      try {
-        const texture = await this.assetLoader.loadTexture(resource.texturePath);
-        sprite.setSpritesheetTexture(texture);
-      } catch (error) {
-        console.warn(
-          `[SceneLoader] Error loading spritesheet for AnimatedSprite2D "${sprite.nodeId}":`,
-          error
-        );
-      }
-    } catch (error) {
-      console.warn(
-        `[SceneLoader] Error loading animation resource for AnimatedSprite2D "${sprite.nodeId}":`,
-        error
-      );
     }
   }
 

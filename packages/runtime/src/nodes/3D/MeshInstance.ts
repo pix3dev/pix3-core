@@ -7,7 +7,9 @@ import {
   LoopOnce,
   LoopRepeat,
 } from 'three';
+import { NodeBase } from '../NodeBase';
 import { Node3D, type Node3DProps } from '../Node3D';
+import { NodeFiles } from '../../core/node-files';
 import type { PropertySchema } from '../../fw/property-schema';
 import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
 
@@ -34,6 +36,7 @@ export class MeshInstance extends Node3D {
   private _isPlaying: boolean;
   private _isLoop: boolean;
   private hasAttemptedInitialAnimation = false;
+  protected override files: NodeFiles;
 
   constructor(props: MeshInstanceProps) {
     super(props, 'MeshInstance');
@@ -44,12 +47,49 @@ export class MeshInstance extends Node3D {
     this._isPlaying = props.isPlaying ?? true;
     this._isLoop = props.isLoop ?? true;
 
+    this.files = new NodeFiles(this, {
+      model: {
+        kind: 'model',
+        path: () => this.src,
+        load: async (loader, path, current) => {
+          const { node } = await loader.loadAsset(path);
+          if (current()) this.showModel(node);
+        },
+        clear: () => {}, // `src` never changes
+      },
+    });
+
     // Nothing to propagate here: the shadow flags are set above, and the loaded model's children
     // get them from applyShadowPropertiesToChildren once the GLTF resolves.
 
     // Last: `model.castShadow = x` from a script now propagates to the loaded GLTF's child meshes —
     // the container itself never renders, so the flag only ever meant anything via propagation.
     installReactiveSchemaProperties(this, MeshInstance.getPropertySchema);
+  }
+
+  /**
+   * @internal The asset loader hands over the model it has just read, once, to a node it has just
+   * built: its meshes, and its clips as {@link animations}. It stands for {@link src}, so the file
+   * does not load a second time when the node joins a scene.
+   */
+  setModel(model: Object3D, animations: AnimationClip[]): void {
+    this.files.shown('model');
+    this.takeModel([model], animations);
+  }
+
+  private showModel(model: Object3D): void {
+    this.takeModel([...model.children], model.animations);
+    // The default animation at t=0, for the editor and the scene's first frame.
+    this.showDefaultPose();
+  }
+
+  /** Before the nodes under this one, however late the file came: a clip moves the first `Arm`. */
+  private takeModel(parts: Object3D[], animations: AnimationClip[]): void {
+    const nodes = this.children.splice(0);
+    for (const part of parts) this.add(part);
+    this.children.push(...nodes);
+    this.animations = animations;
+    this.applyLoadedShadowProperties();
   }
 
   get isPlaying(): boolean {
@@ -338,20 +378,20 @@ export class MeshInstance extends Node3D {
   }
 
   /**
-   * Recursively apply shadow properties to all children meshes.
-   * This ensures shadows are applied to loaded GLB models and their sub-meshes.
+   * Give the shadow flags to the meshes of the loaded model. The scene's nodes under this one (a
+   * selection ring, a health bar) have flags of their own.
    */
   private static applyShadowPropertiesToChildren(
     node: Object3D,
     castShadow: boolean,
     receiveShadow: boolean
   ): void {
-    if (node instanceof Mesh) {
-      node.castShadow = castShadow;
-      node.receiveShadow = receiveShadow;
-    }
-
     for (const child of node.children) {
+      if (child instanceof NodeBase) continue;
+      if (child instanceof Mesh) {
+        child.castShadow = castShadow;
+        child.receiveShadow = receiveShadow;
+      }
       MeshInstance.applyShadowPropertiesToChildren(child, castShadow, receiveShadow);
     }
   }

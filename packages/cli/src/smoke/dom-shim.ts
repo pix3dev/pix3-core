@@ -368,6 +368,8 @@ export const installDomShim = (viewport: { width: number; height: number }): Dom
       load: () => Promise.resolve([]),
       ready: Promise.resolve(),
       check: () => true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
     },
     hasFocus: () => true,
     createElement: (tag: string) => {

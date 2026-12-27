@@ -1972,32 +1972,27 @@ export class Viewport2DProxyRegistry {
   }
 
   /**
-   * The skin texture URL the editor proxy should display. Button2D exposes
-   * per-state sprites; the proxy shows the effective-normal one (its explicit
-   * normal sprite, else the legacy single skin). Other controls use texturePath.
+   * The skin texture URL the editor proxy should display: the picture the node itself names for
+   * its base slot (localized key, the slot's sprite, `texturePath`, in this order).
    */
   getUIControlSkinTextureUrl(node: UIControl2D): string | null {
     if (node instanceof Button2D) {
-      // Effective-normal: localized state key (preview locale), else the explicit
-      // normal sprite, else the legacy single skin.
-      return node.getEffectiveStateTexturePath('normal') ?? node.texturePath ?? null;
+      return node.getEffectiveStateTexturePath('normal');
     }
     // The controls below draw several sprites at runtime (fill, thumb, mark); the
     // proxy is one quad, so it shows the BASE one — the box / track / trough —
     // which is what an author positions and sizes against.
     if (node instanceof Checkbox2D) {
-      const box = node.checked
-        ? (node.getSlotTexturePath('boxChecked') ?? node.getSlotTexturePath('box'))
-        : node.getSlotTexturePath('box');
-      return box ?? node.texturePath ?? null;
+      const checked = node.checked ? node.getSlotTexturePath('boxChecked') : null;
+      return checked ?? node.getSlotTexturePath('box');
     }
     if (node instanceof Slider2D) {
-      return node.getSlotTexturePath('track') ?? node.texturePath ?? null;
+      return node.getSlotTexturePath('track');
     }
     if (node instanceof Bar2D) {
-      return node.getSlotTexturePath('trough') ?? node.texturePath ?? null;
+      return node.getSlotTexturePath('trough');
     }
-    return node.texturePath ?? null;
+    return node.texturePath;
   }
 
   /**

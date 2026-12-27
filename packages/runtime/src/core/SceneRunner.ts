@@ -262,6 +262,10 @@ export class SceneRunner implements PlatformHost {
   /** `RuntimeRenderer.sizeRevision` of the last paint: another one means a cleared canvas. */
   private paintedSizeRevision = 0;
   private readonly forcePaint = (): void => this.paintGate?.force();
+  /** A face landed after the captions were drawn: a project's font, or one of the page's own CSS. */
+  private readonly repaintCaptions = (): void => {
+    if (this.runtimeGraph) repaintLabels(this.runtimeGraph.rootNodes);
+  };
   /** True for the duration of {@link runOneTick} — reentrancy guard for `stepFrames`. */
   private inTick = false;
   /** {@link setRunTap}: a run recording or a replay, told of every tick and external input. */
@@ -296,6 +300,8 @@ export class SceneRunner implements PlatformHost {
    * (in-editor that's practically every frame while HUD panels update). */
   private canvasCssSize: { width: number; height: number } | null = null;
   private canvasSizeObserver: ResizeObserver | null = null;
+  /** The observer has reported: until then, and where there is none, the box is read each frame. */
+  private canvasSizeReported = false;
   private observedCanvas: HTMLCanvasElement | null = null;
   /** Adaptive logical camera dimensions computed from viewportBaseSize + viewport aspect. */
   private logicalCameraSize = { width: 1, height: 1 };
@@ -797,13 +803,13 @@ export class SceneRunner implements PlatformHost {
     this.lastTickErrorMessage = null;
 
     this.runtimeGraph = graph;
+    // `?.(`: a test's stand-in for the page may have fonts and no events.
+    globalThis.document?.fonts?.addEventListener?.('loadingdone', this.repaintCaptions);
 
     // Add root nodes to the THREE.Scene
     for (const node of this.runtimeGraph.rootNodes) {
       // Inject InputService
       node.input = this.inputService;
-      // Inject SceneService
-      node.scene = this.sceneService;
       this.scene.add(node);
     }
 
@@ -850,7 +856,7 @@ export class SceneRunner implements PlatformHost {
       // The graph was parsed — and every caption rasterised — before this await: a face that
       // registered just now reached only the labels a later layout pass happened to repaint, so
       // the player showed the system face on most of the first scene (core-tests/game8).
-      if (fonts.loaded.length > 0) repaintLabels(this.runtimeGraph.rootNodes);
+      if (fonts.loaded.length > 0) this.repaintCaptions();
     }
 
     // Localization: create a play-mode instance (isolated from the editor
@@ -860,6 +866,12 @@ export class SceneRunner implements PlatformHost {
     // otherwise keyed labels paint the raw key for a frame (and a paused /
     // unfocused session freezes on that frame).
     await this.setupLocalization(this.runtimeGraph.rootNodes);
+
+    // Inject SceneService. Only now that the language is known: a node that joins a scene loads the
+    // files it names, and a localized picture would come in the authored language first.
+    for (const node of graph.rootNodes) {
+      node.scene = this.sceneService;
+    }
 
     // The save, read before the autoloads' `onAttach` (where migrations are registered) and any
     // `onStart`; only the first start reads, later ones re-arm the background flush. A run's
@@ -886,7 +898,10 @@ export class SceneRunner implements PlatformHost {
     if (canvas.width > 0 && canvas.height > 0) {
       this.updateViewportSize(canvas.width, canvas.height);
       this.reflowRoot2DNodes();
+      this.sceneService.setViewportSize(canvas.width, canvas.height);
     }
+    // The input's size too: the canvas may have been resized while the start was awaiting files.
+    this.inputService.syncElementSize();
 
     // A test run's settings, before the pre-roll tick fires any `onStart`: the seed, then the
     // config a component reads there. Every graph this runner starts gets them (a `changeScene`
@@ -949,7 +964,7 @@ export class SceneRunner implements PlatformHost {
 
     // Re-render keyed labels whenever the locale switches or a table is injected.
     this.localizationUnsub = service.onChange(() => {
-      if (this.runtimeGraph) applyLocaleToTree(this.runtimeGraph.rootNodes, this.assetLoader);
+      if (this.runtimeGraph) applyLocaleToTree(this.runtimeGraph.rootNodes);
     });
 
     const seed =
@@ -968,7 +983,7 @@ export class SceneRunner implements PlatformHost {
     }
 
     // Repaint keys now resolvable (seeded table / fallback locale / injected tables).
-    applyLocaleToTree(roots, this.assetLoader);
+    applyLocaleToTree(roots);
   }
 
   /** Tear down play-mode localization and restore the editor preview pointer.
@@ -1108,6 +1123,7 @@ export class SceneRunner implements PlatformHost {
 
     // Clear the runtime scene to release resources
     if (this.runtimeGraph) {
+      globalThis.document?.fonts?.removeEventListener?.('loadingdone', this.repaintCaptions);
       for (const rootNode of this.runtimeGraph.rootNodes) {
         this.detachScripts(rootNode);
         this.stopAudioPlayers(rootNode);
@@ -1154,10 +1170,9 @@ export class SceneRunner implements PlatformHost {
       this.orthographicCamera.updateProjectionMatrix();
     }
 
+    // The size stays, for a scene that starts while the page hides the canvas.
     this.canvasSizeObserver?.disconnect();
     this.canvasSizeObserver = null;
-    this.observedCanvas = null;
-    this.canvasCssSize = null;
 
     this.inputService.detach();
   }
@@ -1776,9 +1791,7 @@ export class SceneRunner implements PlatformHost {
 
   /**
    * Keep {@link canvasCssSize} in sync with the canvas's CSS box. Re-observes
-   * when the host swaps the canvas element. The observer fires once immediately
-   * on `observe()`, so the fallback clientWidth read in {@link render} only
-   * happens for the first frame(s) after (re)attach.
+   * when the host swaps the canvas element.
    */
   private observeCanvasSize(canvas: HTMLCanvasElement): void {
     if (this.observedCanvas === canvas && this.canvasSizeObserver !== null) {
@@ -1786,19 +1799,24 @@ export class SceneRunner implements PlatformHost {
     }
     this.canvasSizeObserver?.disconnect();
     this.canvasSizeObserver = null;
+    this.canvasSizeReported = false;
+    if (this.observedCanvas !== canvas) this.canvasCssSize = null;
     this.observedCanvas = canvas;
-    this.canvasCssSize = null;
     if (typeof ResizeObserver === 'undefined') {
-      return; // per-frame clientWidth fallback (tests / exotic hosts)
+      return; // tests / exotic hosts
     }
     this.canvasSizeObserver = new ResizeObserver(entries => {
       const rect = entries[entries.length - 1]?.contentRect;
-      if (rect) {
-        // Round to whole CSS px to match clientWidth semantics.
-        this.canvasCssSize = { width: Math.round(rect.width), height: Math.round(rect.height) };
-      }
+      this.canvasSizeReported = true;
+      // Round to whole CSS px to match clientWidth semantics.
+      this.takeCanvasSize(Math.round(rect?.width ?? 0), Math.round(rect?.height ?? 0));
     });
     this.canvasSizeObserver.observe(canvas);
+  }
+
+  /** While its host is hidden the canvas has no box: the last size stands until it is back. */
+  private takeCanvasSize(width: number, height: number): void {
+    if (width > 0 && height > 0) this.canvasCssSize = { width, height };
   }
 
   private updateNodes(dt: number): void {
@@ -1816,12 +1834,6 @@ export class SceneRunner implements PlatformHost {
     NodeBase.flushFreeQueue();
   }
 
-  /**
-   * The canvas's CSS (logical) pixel size, for display-independent scaling so that the camera
-   * coordinate space is consistent regardless of device pixel ratio. Prefers the
-   * observer-maintained cache; falls back to a (layout-forcing) clientWidth read only until the
-   * observer has delivered its first size, or in environments without ResizeObserver.
-   */
   /**
    * The screen's safe-area insets in CSS px (the notch, the rounded corners, the home indicator —
    * `env(safe-area-inset-*)`, measured by the host). Nodes with `layout.safeArea` lay out inside
@@ -1861,23 +1873,16 @@ export class SceneRunner implements PlatformHost {
     };
   }
 
+  /**
+   * The canvas's CSS (logical) pixel size, for display-independent scaling so that the camera
+   * coordinate space is consistent regardless of device pixel ratio. The observer keeps it; the
+   * (layout-forcing) clientWidth is read only until that has reported, or where there is none.
+   */
   private measureCanvas(): { width: number; height: number } {
     const canvas = this.renderer.domElement;
     this.observeCanvasSize(canvas);
-    const cached = this.canvasCssSize;
-    const width =
-      cached && cached.width > 0
-        ? cached.width
-        : canvas.clientWidth > 0
-          ? canvas.clientWidth
-          : canvas.width;
-    const height =
-      cached && cached.height > 0
-        ? cached.height
-        : canvas.clientHeight > 0
-          ? canvas.clientHeight
-          : canvas.height;
-    return { width, height };
+    if (!this.canvasSizeReported) this.takeCanvasSize(canvas.clientWidth, canvas.clientHeight);
+    return this.canvasCssSize ?? { width: canvas.width, height: canvas.height };
   }
 
   /**

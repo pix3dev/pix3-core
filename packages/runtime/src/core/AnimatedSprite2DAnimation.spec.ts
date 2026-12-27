@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Mesh, MeshBasicMaterial, Texture } from 'three';
 
+import { NodeBase } from '../nodes/NodeBase';
 import { AnimatedSprite2D } from '../nodes/2D/AnimatedSprite2D';
 import { AudioService } from './AudioService';
 import { AssetLoader } from './AssetLoader';
@@ -8,6 +9,7 @@ import type { AnimationResource } from './AnimationResource';
 import { ResourceManager } from './ResourceManager';
 import { SceneLoader } from './SceneLoader';
 import { SceneSaver } from './SceneSaver';
+import type { SceneService } from './SceneService';
 import { ScriptRegistry } from './ScriptRegistry';
 
 const TEST_RESOURCE: AnimationResource = {
@@ -483,6 +485,253 @@ describe('AnimatedSprite2D.play', () => {
     expect(sprite.isPlaying).toBe(true);
     sprite.setAnimationResource(MULTI_CLIP_RESOURCE);
     expect(sprite.currentClip).toBe('attack');
+  });
+});
+
+describe('AnimatedSprite2D in a running scene', () => {
+  const oneShot = (name: string, stem: string, length = 2): AnimationResource => ({
+    version: '1.0.0',
+    texturePath: '',
+    clips: [
+      {
+        name,
+        fps: 10,
+        loop: false,
+        playbackMode: 'normal',
+        frames: Array.from({ length }, (_, i) => sequenceFrame(`${stem}-${i}`)),
+      },
+    ],
+  });
+  const BOOM = oneShot('boom', 'boom');
+  const HIT = oneShot('hit', 'hit', 5);
+  Object.assign(HIT.clips[0].frames[1], { events: [{ signal: 'struck', args: '' }] });
+  const RESOURCES: Record<string, AnimationResource> = {
+    'res://goblin.pix3anim': MULTI_CLIP_RESOURCE,
+    'res://boom.pix3anim': BOOM,
+    'res://puff.pix3anim': oneShot('boom', 'puff'),
+    'res://long.pix3anim': oneShot('boom', 'long', 5),
+    'res://hit.pix3anim': HIT,
+    'res://hero.pix3anim': {
+      ...BOOM,
+      clips: ['spawn', 'idle'].flatMap(name => oneShot(name, `hero-${name}`).clips),
+    },
+  };
+
+  /** A scene whose pictures arrive when the test says so. */
+  const runningScene = () => {
+    const waiting: (() => void)[] = [];
+    const loader = {
+      loadAnimationResource: async (path: string) => RESOURCES[path],
+      loadTexture: (name: string) =>
+        new Promise<Texture>(resolve =>
+          waiting.push(() => resolve(Object.assign(new Texture(), { name })))
+        ),
+    };
+    const root = new NodeBase({ id: 'root' });
+    root.scene = { getAssetLoader: () => loader } as unknown as SceneService;
+    const picturesArrive = async (): Promise<void> => {
+      await flushMicrotasks(8);
+      waiting.splice(0).forEach(arrive => arrive());
+      await flushMicrotasks(8);
+    };
+    return { root, picturesArrive };
+  };
+  const shown = (sprite: AnimatedSprite2D): string | undefined =>
+    getSpriteMaterial(sprite).map?.name.replace(/^.*\//, '');
+
+  it('plays a one-shot from its first frame, however long the pictures take', async () => {
+    const { root, picturesArrive } = runningScene();
+    const boom = new AnimatedSprite2D({ id: 'b', animationResourcePath: 'res://boom.pix3anim' });
+    root.adoptChild(boom);
+    await flushMicrotasks(8);
+    boom.tick(1);
+    expect(boom.isPlaying).toBe(true);
+
+    await picturesArrive();
+    expect(shown(boom)).toBe('boom-0.png');
+    boom.tick(0.11);
+    expect(shown(boom)).toBe('boom-1.png');
+  });
+
+  it('another animation: the last picture stands until it is there with all its pictures', async () => {
+    const { root, picturesArrive } = runningScene();
+    const goblin = new AnimatedSprite2D({
+      id: 'g',
+      animationResourcePath: 'res://goblin.pix3anim',
+    });
+    root.adoptChild(goblin);
+    await picturesArrive();
+    goblin.tick(0.11);
+
+    goblin.animationResourcePath = 'res://boom.pix3anim';
+    goblin.tick(1);
+    expect(shown(goblin)).toBe('idle-1.png');
+    // A clip of the coming animation can be asked for already.
+    const finished = vi.fn();
+    goblin.connect('animation-finished', {}, finished);
+    expect(goblin.play('boom')).toBe(true);
+    goblin.tick(1);
+    expect([goblin.currentClip, shown(goblin)]).toEqual(['boom', 'idle-1.png']);
+
+    await picturesArrive();
+    expect(goblin.getClipNames()).toEqual(['boom']);
+    expect([goblin.isPlaying, shown(goblin)]).toEqual([true, 'boom-0.png']);
+    expect(finished).not.toHaveBeenCalled();
+  });
+
+  it('the end of a one-shot is not the end of the one that replaces it', async () => {
+    const { root, picturesArrive } = runningScene();
+    const fx = new AnimatedSprite2D({
+      id: 'f',
+      animationResourcePath: 'res://puff.pix3anim',
+      freeOnFinish: true,
+    });
+    const finished = vi.fn();
+    fx.connect('animation-finished', {}, finished);
+    root.adoptChild(fx);
+    await picturesArrive();
+    fx.tick(0.11);
+
+    // Both files call their only clip the same.
+    fx.animationResourcePath = 'res://boom.pix3anim';
+    fx.play('boom', { restart: true });
+    fx.tick(1);
+    NodeBase.flushFreeQueue();
+    expect([fx.isDisposed, shown(fx)]).toEqual([false, 'puff-1.png']);
+    expect(finished).not.toHaveBeenCalled();
+
+    await picturesArrive();
+    expect(shown(fx)).toBe('boom-0.png');
+    fx.tick(0.11);
+    expect(shown(fx)).toBe('boom-1.png');
+    fx.tick(0.1);
+    expect(finished).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([0.31, 1])(
+    'a frame event that asks for another animation ends a tick of %d s',
+    async dt => {
+      const { root, picturesArrive } = runningScene();
+      const fx = new AnimatedSprite2D({ id: 'f', animationResourcePath: 'res://hit.pix3anim' });
+      root.adoptChild(fx);
+      await picturesArrive();
+      const finished = vi.fn();
+      fx.connect('animation-finished', {}, finished);
+      fx.connect('struck', {}, () => (fx.animationResourcePath = 'res://boom.pix3anim'));
+      fx.tick(dt);
+      expect([shown(fx), fx.isPlaying]).toEqual(['hit-1.png', true]);
+      await picturesArrive();
+      expect([shown(fx), fx.isPlaying]).toEqual(['boom-0.png', true]);
+      expect(finished).not.toHaveBeenCalled();
+    }
+  );
+
+  it('a clip asked for by name is that clip of the next animation, fallback or not', async () => {
+    const { root, picturesArrive } = runningScene();
+    const hero = new AnimatedSprite2D({ id: 'h', animationResourcePath: 'res://goblin.pix3anim' });
+    root.adoptChild(hero);
+    await picturesArrive();
+    expect(hero.currentClip).toBe('idle'); // no clip is named: the first one
+
+    hero.animationResourcePath = 'res://hero.pix3anim';
+    expect(hero.play('idle', { restart: true })).toBe(true);
+    await picturesArrive();
+    expect([hero.currentClip, shown(hero)]).toEqual(['idle', 'hero-idle-0.png']);
+  });
+
+  it.each([
+    ['goblin', 'boom', 1], // a clip of another name
+    ['puff', 'long', 4], // the same clip with more frames
+    ['puff', 'boom', 7], // past the end: the last one
+  ])('from %s to %s: a frame asked for right after is one of the new', async (from, to, frame) => {
+    const { root, picturesArrive } = runningScene();
+    const die = new AnimatedSprite2D({
+      id: 'd',
+      animationResourcePath: `res://${from}.pix3anim`,
+      isPlaying: false,
+    });
+    root.adoptChild(die);
+    await picturesArrive();
+
+    die.animationResourcePath = `res://${to}.pix3anim`;
+    die.currentFrame = frame;
+    await picturesArrive();
+    const { frames } = RESOURCES[`res://${to}.pix3anim`].clips[0];
+    expect(shown(die)).toBe(`${to}-${Math.min(frame, frames.length - 1)}.png`);
+  });
+
+  it('a frame asked of an animation that never came is not asked of the next one', async () => {
+    const { root, picturesArrive } = runningScene();
+    const die = new AnimatedSprite2D({ id: 'd', animationResourcePath: 'res://goblin.pix3anim' });
+    root.adoptChild(die);
+    await picturesArrive();
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    die.animationResourcePath = 'res://missing.pix3anim';
+    die.currentFrame = 1;
+    await picturesArrive();
+    expect([shown(die), warn.mock.calls.length]).toEqual(['idle-0.png', 1]);
+    warn.mockRestore();
+
+    die.animationResourcePath = 'res://boom.pix3anim';
+    await picturesArrive();
+    expect(shown(die)).toBe('boom-0.png');
+  });
+
+  it('plays without a picture that did not load; loadFiles() asks for it again', async () => {
+    let online = false;
+    const loader = {
+      loadAnimationResource: async () => BOOM,
+      loadTexture: async (name: string) => {
+        if (!online && name.includes('boom-1')) throw new Error('offline');
+        return Object.assign(new Texture(), { name });
+      },
+    } as unknown as AssetLoader;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const boom = new AnimatedSprite2D({ id: 'b', animationResourcePath: 'res://boom.pix3anim' });
+    await boom.loadFiles(loader);
+    expect(shown(boom)).toBe('boom-0.png');
+    boom.tick(0.11);
+    expect([boom.currentFrame, shown(boom)]).toEqual([1, undefined]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+
+    online = true;
+    await boom.loadFiles(loader);
+    expect([boom.currentFrame, shown(boom)]).toEqual([1, 'boom-1.png']);
+  });
+
+  it('measures `native` by the first picture of the clip, whatever order they land in', async () => {
+    const size: Record<string, number> = { 'boom-0': 100, 'boom-1': 50 };
+    const loader = {
+      loadAnimationResource: async () => BOOM,
+      loadTexture: async (path: string) => {
+        const width = size[/boom-\d/.exec(path)?.[0] ?? ''];
+        if (width === 100) await flushMicrotasks(8);
+        return Object.assign(new Texture(), { image: { width, height: width } });
+      },
+    };
+    const boom = new AnimatedSprite2D({
+      id: 'b',
+      animationResourcePath: 'res://boom.pix3anim',
+      sizeMode: 'native',
+      width: 200,
+      currentFrame: 1,
+      isPlaying: false,
+    });
+    await boom.loadFiles(loader as unknown as AssetLoader);
+    const mesh = boom.getObjectByProperty('isMesh', true) as Mesh;
+    expect(mesh.scale.x).toBe(100); // half of the first one, which is the node's 200
+  });
+});
+
+describe('AnimatedSprite2D.anchor', () => {
+  it('changed in place moves the pivot on the next tick, with no clip playing', () => {
+    const sprite = new AnimatedSprite2D({ id: 's', width: 100, height: 100 });
+    const mesh = sprite.getObjectByProperty('isMesh', true) as Mesh;
+    sprite.anchor.x = 0;
+    sprite.tick(1 / 60);
+    expect(mesh.position.toArray()).toEqual([50, 0, 0]);
   });
 });
 

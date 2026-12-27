@@ -8,17 +8,17 @@ the rest. Everything named exists and is exported from `@pix3/runtime`; search t
 ## Nodes (`NodeBase`)
 
 - `queueFree()` is safe inside `onUpdate`; `dispose()` only outside the tick.
-- Every `UIControl2D` (`Button2D`, `Slider2D`, `Checkbox2D`, `Joystick2D`, `InventorySlot2D`,
-  `ScrollContainer2D`) emits `'pressed'`, `'released'`, `'click'`, `'pointerdown'`,
-  `'pointerup'`; `Checkbox2D` / `InventorySlot2D` also `'toggled'`. Read a control's value from
-  its properties (`Slider2D.value`, `Checkbox2D.checked`) inside the handler.
+- `Button2D`, `Slider2D`, `Checkbox2D` and `InventorySlot2D` emit `'pressed'`, `'released'`,
+  `'click'`, `'pointerdown'`, `'pointerup'`; `Checkbox2D` / `InventorySlot2D` also `'toggled'`.
+  Read a control's value from its properties (`Slider2D.value`, `Checkbox2D.checked`) inside the
+  handler. A `Joystick2D` is read with `input.getAxis`, a list's place is `ScrollContainer2D.scrollY`.
 - Constructed at runtime with the scene YAML's property names, a `Sprite2D` too:
-  `new Sprite2D({ id, texturePath: 'res://sprites/ph-circle.png', width, height })` — its
-  texture loads when `parent.adoptChild(sprite)` puts it into the running scene (and again on
-  `sprite.texturePath = 'res://…'`); `await sprite.loadTexture()` when the next line needs the
+  `new Sprite2D({ id, texturePath: 'res://sprites/ph-circle.png', width, height })` — the files a
+  node names load when `parent.adoptChild(sprite)` puts it into the running scene (and again on
+  `sprite.texturePath = 'res://…'`); `await sprite.loadFiles()` when the next line needs the
   natural size, `sprite.hasTexture` to check. It draws nothing until the image arrives; to show
   a whole board at once, build it under a hidden parent, `await Promise.all(gems.map(g =>
-  g.loadTexture()))`, then show the parent.
+  g.loadFiles()))`, then show the parent.
 - `Group2D.clipChildren: true` (YAML `clipChildren: true`) clips everything under the group to
   its `width`×`height` rect in play — a match-3 board whose new pieces fall in from above, an
   inventory strip. Axis-aligned, applied each frame (spawned children too); the editor viewport

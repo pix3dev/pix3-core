@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Vector2 } from 'three';
 import { NodeBase } from '../nodes/NodeBase';
 import { Node2D } from '../nodes/Node2D';
 import { Node3D } from '../nodes/Node3D';
@@ -298,6 +299,80 @@ describe('PopInBehavior', () => {
     pop.onStart();
     pop.onUpdate(1);
     expect([node.scale.x, node.scale.y]).toEqual([-2, 2]);
+  });
+
+  it('pops to the scale the node has now, not to the one of its first pop (Lakes)', () => {
+    const node = makeNode();
+    const pop = new PopInBehavior('pop', 'core:PopIn');
+    pop.node = node;
+    pop.config.playOnStart = false;
+    pop.onStart();
+    pop.play({ duration: 0.2 });
+    pop.onUpdate(0.2);
+
+    node.scale.set(0.5, 0.5, 1); // the card fitted to a phone turned on its side
+    pop.play({ duration: 0.2 });
+    pop.onUpdate(0.1);
+    pop.play({ duration: 0.2 }); // again in the middle: the rest is still 0.5
+    pop.onUpdate(0.2);
+    expect(node.scale.toArray()).toEqual([0.5, 0.5, 1]);
+
+    node.scale.set(0, 0, 1); // hidden until the next pop: back to the size it had
+    pop.play({ duration: 0.2 });
+    pop.onUpdate(0.2);
+    expect(node.scale.toArray()).toEqual([0.5, 0.5, 1]);
+
+    node.scale.set(3, 3, 1);
+    pop.onDetach(); // nothing playing: the scale is the game's
+    expect(node.scale.toArray()).toEqual([3, 3, 1]);
+  });
+
+  it('learns the authored scale before a script hides the node at 0', () => {
+    const node = makeNode();
+    node.scale.set(2, 2, 1);
+    const pop = new PopInBehavior('pop', 'core:PopIn');
+    pop.node = node;
+    pop.config.playOnStart = false;
+    pop.onStart();
+    node.scale.set(0, 0, 1);
+    pop.play({ duration: 0.2 });
+    pop.onUpdate(0.2);
+    expect(node.scale.toArray()).toEqual([2, 2, 1]);
+  });
+});
+
+describe('a pop and a punch on one node', () => {
+  const both = () => {
+    const node = new Node2D({ id: 'n', name: 'n', scale: new Vector2(2, 2) });
+    const pop = new PopInBehavior('pop', 'core:PopIn');
+    pop.config.playOnStart = false;
+    const punch = new PunchScaleBehavior('punch', 'core:PunchScale');
+    node.addComponent(pop);
+    node.addComponent(punch);
+    return { node, pop, punch };
+  };
+
+  it('a punch during a pop takes over: the node ends at its size, not at the one it had by then', () => {
+    const { node, pop, punch } = both();
+    pop.play({ duration: 0.2, easing: 'linear' });
+    node.tick(0.05); // ×0.25
+    punch.play({ amount: 0.5, duration: 0.4 });
+    node.tick(0.001);
+    expect(node.scale.x).toBeGreaterThan(2.5); // punched from the full size
+    for (let i = 0; i < 30; i++) node.tick(1 / 60);
+    expect(node.scale.toArray()).toEqual([2, 2, 1]);
+  });
+
+  it('a pop during a punch takes over the same way', () => {
+    const { node, pop, punch } = both();
+    punch.play({ amount: 0.5, duration: 0.4 });
+    node.tick(0.001);
+    expect(node.scale.x).toBeGreaterThan(2.5);
+    pop.play({ duration: 0.2, easing: 'linear' });
+    node.tick(0.1);
+    expect(node.scale.x).toBeCloseTo(1, 9); // half of 2, the punch no longer on top
+    for (let i = 0; i < 30; i++) node.tick(1 / 60);
+    expect(node.scale.toArray()).toEqual([2, 2, 1]);
   });
 });
 

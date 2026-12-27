@@ -16,9 +16,11 @@ import {
   GEOMETRY_MATERIAL_TYPES,
   type GeometryMaterialType,
 } from './material-family';
+import { NodeFiles, picture } from '../../core/node-files';
 import type { PropertySchema } from '../../fw/property-schema';
 import { defineProperty, mergeSchemas } from '../../fw/property-schema';
 import type { InstancePropertySchemaProvider } from '../../fw/property-schema-utils';
+import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
 import type { AttachedShaderEffect } from '../../shader-effects/shader-effect-types';
 import {
   ShaderEffectStack,
@@ -148,8 +150,8 @@ export class GeometryMesh
   private _modifiers: GeometryModifier[] | null;
   private _vertexColors: VertexColorSpec | null;
   private _shading: GeometryShading | null;
-  /** res:// path of the baked AO map, kept for serialization (the runtime
-   * Texture is loaded async by the loader / assigned by the AO baker). */
+  protected override files: NodeFiles;
+  /** res:// path of the baked AO map, kept for serialization. */
   private _aoMapSrc: string;
   /** Authored AO-map strength. Kept separate from the live
    * `material.aoMapIntensity` so runtime suppression (when realtime SSAO wins
@@ -159,8 +161,7 @@ export class GeometryMesh
   /** When true, the baked AO map is suppressed at render time (SSAO is driving
    * AO instead). Runtime-only — never serialized. */
   private _aoSuppressed = false;
-  /** res:// path of the albedo map, kept for serialization (the Texture itself
-   * is loaded async by the loader / editor viewport sync). */
+  /** res:// path of the albedo map, kept for serialization. */
   private _mapSrc = '';
   /** Authored material family; decides what is built and what round-trips. */
   private _materialType: GeometryMaterialType;
@@ -227,12 +228,29 @@ export class GeometryMesh
     this._material = material;
     this._aoMapSrc = typeof mat.aoMap === 'string' ? mat.aoMap : '';
     this._mapSrc = typeof mat.map === 'string' ? mat.map : '';
+    // 3D material textures keep mipmaps and must never be atlased.
+    const options = { atlas: false };
+    this.files = new NodeFiles(this, {
+      map: picture({
+        path: () => this._mapSrc || null,
+        show: texture => this.setMap(texture),
+        options,
+      }),
+      aoMap: picture({
+        path: () => this._aoMapSrc || null,
+        show: texture => this.setAOMap(texture),
+        options,
+      }),
+    });
 
     for (const entry of mat.effects ?? []) {
       if (entry && typeof entry.type === 'string') {
         this.attachEffect(entry.type, { enabled: entry.enabled, params: entry.params });
       }
     }
+
+    // Last: `mesh.castShadow = false` from a script reaches the child mesh, as the Inspector's does.
+    installReactiveSchemaProperties(this, GeometryMesh.getPropertySchema);
   }
 
   protected override disposeResources(): void {
@@ -374,6 +392,7 @@ export class GeometryMesh
    * a mesh with no AO pays no extra attribute cost.
    */
   setAOMap(texture: Texture | null): void {
+    this.files.shown('aoMap');
     const mat = this._colorMaterial;
     if (!mat) {
       return;
@@ -412,12 +431,16 @@ export class GeometryMesh
     }
   }
 
-  /** res:// path of the baked AO map, or '' when none. Set by the AO baker. */
+  /**
+   * res:// path of the baked AO map, or '' when none. Set by the AO baker; another path assigned in
+   * a running scene loads at once.
+   */
   get aoMapSrc(): string {
     return this._aoMapSrc;
   }
   set aoMapSrc(value: string) {
     this._aoMapSrc = typeof value === 'string' ? value : '';
+    this.refreshFiles();
   }
 
   /**
@@ -426,6 +449,7 @@ export class GeometryMesh
    * separately in `_mapSrc` for serialization.
    */
   setMap(texture: Texture | null): void {
+    this.files.shown('map');
     const mat = this._colorMaterial;
     if (!mat) {
       return;
@@ -437,21 +461,21 @@ export class GeometryMesh
     mat.needsUpdate = true;
   }
 
-  /**
-   * Update the authored albedo-map path from an inspector resource value
-   * (`{ type: 'texture', url }` or a plain string). The Texture is loaded by the
-   * editor viewport sync / scene loader, mirroring Sprite3D's texture ref.
-   */
+  /** {@link mapSrc} from an inspector resource value (`{ type: 'texture', url }` or a string). */
   setMapResource(value: unknown): void {
-    this._mapSrc = readResourceUrl(value);
+    this.mapSrc = readResourceUrl(value);
   }
 
-  /** res:// path of the albedo map, or '' when none. */
+  /**
+   * res:// path of the albedo map, or '' when none. Assign another in a running scene and it loads
+   * at once; until it is there the mesh keeps the look it has.
+   */
   get mapSrc(): string {
     return this._mapSrc;
   }
   set mapSrc(value: string) {
     this._mapSrc = typeof value === 'string' ? value : '';
+    this.refreshFiles();
   }
 
   // ---------------------------------------------------------------------------

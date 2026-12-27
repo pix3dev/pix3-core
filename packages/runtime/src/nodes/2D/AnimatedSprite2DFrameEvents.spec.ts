@@ -31,6 +31,13 @@ function makeSprite(): AnimatedSprite2D {
           },
         ],
       },
+      {
+        name: 'jump',
+        fps: 10,
+        loop: false,
+        playbackMode: 'normal',
+        frames: [{ textureIndex: 0 }, { textureIndex: 1 }, { textureIndex: 2 }],
+      },
     ],
   });
   sprite.setAnimationResource(resource);
@@ -58,6 +65,17 @@ describe('AnimatedSprite2D frame events', () => {
     sprite.tick(0.1); // -> 1 (footstep only)
     sprite.tick(0.1); // -> 2 (footstep + beat with no args)
     expect(beats).toEqual([[]]);
+  });
+
+  it.each([0.1, 0.2, 0.5])('a handler that plays another clip ends a tick of %d s', dt => {
+    const sprite = makeSprite();
+    const calls: unknown[] = [];
+    sprite.connect('footstep', {}, side => {
+      calls.push(side);
+      sprite.play('jump', { restart: true });
+    });
+    sprite.tick(dt);
+    expect([calls, sprite.currentClip, sprite.currentFrame]).toEqual([['left'], 'jump', 0]);
   });
 
   it('does NOT emit when the frame is changed via the setter (inspector scrub)', () => {

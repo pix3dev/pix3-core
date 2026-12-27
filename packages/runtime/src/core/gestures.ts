@@ -144,10 +144,14 @@ export class GestureTracker {
         this.presses.delete(event.pointerId);
         continue;
       }
-      const dx = event.x - press.x;
-      const dy = event.y - press.y;
+      // Where the finger went down, in the units of now: the pixel ratio may change under it.
+      const scale = event.unitsPerCssPx || press.scale;
+      const downX = (press.x / press.scale) * scale;
+      const downY = (press.y / press.scale) * scale;
+      const dx = event.x - downX;
+      const dy = event.y - downY;
       // In CSS px, so a threshold means the same at any device pixel ratio.
-      const travel = Math.hypot(dx, dy) / press.scale;
+      const travel = Math.hypot(dx, dy) / scale;
       if (claimed(event.pointerId)) press.ui = true;
       if (!press.swiped && travel >= this.swipeMinPx) {
         press.swiped = true;
@@ -161,7 +165,7 @@ export class GestureTracker {
           // Input y grows downward; world y up — a finger moving up the screen is `up`.
           direction:
             Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up',
-          from: world(press.x, press.y),
+          from: world(downX, downY),
           to: world(event.x, event.y),
         });
       }
@@ -170,7 +174,7 @@ export class GestureTracker {
         const quick =
           now - press.at <= this.maxTapMs || this.frame - press.frame <= this.maxTapFrames;
         if (!press.swiped && !press.ui && travel <= this.tapSlopPx && quick) {
-          out.push({ type: 'tap', pointerId: event.pointerId, at: world(press.x, press.y) });
+          out.push({ type: 'tap', pointerId: event.pointerId, at: world(downX, downY) });
         }
       }
     }

@@ -53,11 +53,11 @@ export class ColorRect2D extends Node2D {
     installReactiveSchemaProperties(this, ColorRect2D.getPropertySchema);
   }
 
-  /** A visible modal backdrop consumes pointers inside its transformed rectangle. */
+  /** A modal backdrop consumes pointers inside its transformed rectangle, where it shows. */
   blocksPointerAt(screenX: number, screenY: number): boolean {
     if (!this.blocksPointerInput || !this.isVisibleInTree()) return false;
     const point = this.screenPointToWorld(screenX, screenY, this.tmpPointerWorld);
-    if (!point) return false;
+    if (!point || this.isClippedAt(point)) return false;
     this.updateWorldMatrix(true, false);
     this.worldToLocal(this.pointerLocal.set(point.x, point.y, 0));
     return (

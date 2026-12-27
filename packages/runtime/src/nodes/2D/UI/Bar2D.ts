@@ -11,10 +11,12 @@ import type { PropertySchema } from '../../../fw/property-schema';
 import { installReactiveSchemaProperties } from '../../../fw/reactive-schema-properties';
 import { coerceTextureResource, type TextureResourceRef } from '../../../core/TextureResource';
 import { configure2DTexture } from '../../../core/configure-2d-texture';
+import { NodeFiles, picture, type NodeFile } from '../../../core/node-files';
 import { getNaturalTextureSize } from '../../../core/texture-natural-size';
 import {
   buildSkinGeometry,
   normalizeSliceBorder,
+  sameSliceBorder,
   type SliceBorder2D,
 } from '../../../core/nine-slice-skin';
 
@@ -59,7 +61,7 @@ export class Bar2D extends UIControl2D {
   /**
    * Skin slots. A set slot replaces the corresponding flat colour with the sprite
    * (material colour goes white, like `Button2D` does for its state skins). The
-   * actual `Texture` objects arrive post-construction from the SceneLoader.
+   * pictures load by themselves (see `NodeBase.loadFiles`).
    */
   textureTrough: TextureResourceRef | null;
   textureFill: TextureResourceRef | null;
@@ -69,6 +71,11 @@ export class Bar2D extends UIControl2D {
    */
   sliceBorder: SliceBorder2D;
 
+  protected override files: NodeFiles;
+  /** The insets the skin is cut with now: {@link tick} compares. */
+  private cutBorder: SliceBorder2D;
+  /** The {@link borderWidth} the frame is drawn with now. */
+  private drawnBorderWidth = 0;
   private backgroundMesh: Mesh;
   private barMesh: Mesh;
   private borderMesh: Mesh | null = null;
@@ -105,6 +112,7 @@ export class Bar2D extends UIControl2D {
     this.textureTrough = coerceTextureResource(props.textureTrough ?? null);
     this.textureFill = coerceTextureResource(props.textureFill ?? null);
     this.sliceBorder = normalizeSliceBorder(props.sliceBorder);
+    this.cutBorder = { ...this.sliceBorder };
 
     // Create background (trough). Built through the slot helper so an authored
     // sliceBorder cuts a patch from the first frame, not only after a texture lands.
@@ -115,7 +123,7 @@ export class Bar2D extends UIControl2D {
       opacity: 1.0,
       depthTest: false,
     });
-    this.registerSkinMaterial(this.backgroundMaterial);
+    this.registerOpacityMaterial(this.backgroundMaterial);
     this.backgroundMesh = new Mesh(this.backgroundGeometry, this.backgroundMaterial);
     this.backgroundMesh.renderOrder = 999;
     this.add(this.backgroundMesh);
@@ -133,6 +141,11 @@ export class Bar2D extends UIControl2D {
     this.barMesh.renderOrder = 1000;
     this.barMesh.position.z = 0.1;
     this.add(this.barMesh);
+
+    this.files = new NodeFiles(this, {
+      trough: this.slotFile('trough', this.backgroundMesh),
+      fill: this.slotFile('fill', this.barMesh),
+    });
 
     // Create border if enabled
     if (this.showBorder) {
@@ -160,12 +173,14 @@ export class Bar2D extends UIControl2D {
     });
     this.registerOpacityMaterial(this.borderMaterial, 1);
     this.borderMesh = new Mesh(this.borderGeometry, this.borderMaterial);
-    this.borderMesh.renderOrder = 998;
+    // Just below the trough as it is now: the runner renumbers the meshes every frame, from 0.
+    this.borderMesh.renderOrder = this.backgroundMesh.renderOrder - 0.5;
     this.borderMesh.position.z = -0.1;
     this.add(this.borderMesh);
   }
 
   private buildBorderGeometry(): PlaneGeometry {
+    this.drawnBorderWidth = this.borderWidth;
     return new PlaneGeometry(this.width + this.borderWidth * 2, this.height + this.borderWidth * 2);
   }
 
@@ -181,6 +196,13 @@ export class Bar2D extends UIControl2D {
     return false;
   }
 
+  /** After the scripts: `bar.borderWidth = 5` and `bar.sliceBorder.left = 14` run no setter. */
+  override tick(dt: number): void {
+    super.tick(dt);
+    if (!sameSliceBorder(this.cutBorder, this.sliceBorder)) this.rebuildTroughGeometry();
+    if (this.borderMesh && this.drawnBorderWidth !== this.borderWidth) this.rebuildBorderGeometry();
+  }
+
   /**
    * Set the bar's value (clamped to min/max range)
    */
@@ -194,7 +216,8 @@ export class Bar2D extends UIControl2D {
   }
 
   private updateBarVisuals(): void {
-    const normalized = (this.value - this.minValue) / (this.maxValue - this.minValue);
+    const range = this.maxValue - this.minValue;
+    const normalized = range === 0 ? 0 : (this.value - this.minValue) / range;
     const filledWidth = Math.max(0, this.width * normalized);
 
     // Update bar geometry. With a 9-slice border the fill is re-CUT at the new
@@ -222,6 +245,7 @@ export class Bar2D extends UIControl2D {
 
   /** Re-cut the trough (and the fill, via updateBarVisuals) after a size/border change. */
   private rebuildTroughGeometry(): void {
+    this.cutBorder = { ...this.sliceBorder };
     this.backgroundGeometry.dispose();
     this.backgroundGeometry = this.buildSlotGeometry('trough', this.width, this.height);
     this.backgroundMesh.geometry = this.backgroundGeometry;
@@ -236,9 +260,8 @@ export class Bar2D extends UIControl2D {
   }
 
   /**
-   * Assign the loaded `Texture` for one skin slot (called by the SceneLoader after
-   * loading, mirroring `Button2D.setStateTexture`). Passing null clears the slot
-   * and the control falls back to its flat colour.
+   * Show a loaded `Texture` in one skin slot, like `Button2D.setStateTexture`. Null
+   * clears the slot and the control falls back to its flat colour.
    */
   setSlotTexture(slot: Bar2DTextureSlot, texture: Texture | null): void {
     if (texture) {
@@ -246,6 +269,7 @@ export class Bar2D extends UIControl2D {
       configure2DTexture(texture);
     }
     this.slotTextures[slot] = texture;
+    this.files.shown(slot);
 
     const natural =
       texture?.image !== undefined && texture.image !== null
@@ -276,24 +300,29 @@ export class Bar2D extends UIControl2D {
     this.rebuildTroughGeometry();
   }
 
-  /** The authored path that should be loaded for a slot, or null. */
+  private slotFile(slot: Bar2DTextureSlot, mesh: Mesh): NodeFile {
+    return picture({
+      path: () => this.getSlotTexturePath(slot),
+      show: texture => this.setSlotTexture(slot, texture),
+      mesh,
+    });
+  }
+
+  /** The path that should be loaded for a slot, or null. The trough also takes {@link texturePath}. */
   getSlotTexturePath(slot: Bar2DTextureSlot): string | null {
-    return slot === 'trough' ? (this.textureTrough?.url ?? null) : (this.textureFill?.url ?? null);
+    return slot === 'trough'
+      ? (this.textureTrough?.url ?? this.texturePath)
+      : (this.textureFill?.url ?? null);
   }
 
   private setSlotTextureRef(slot: Bar2DTextureSlot, value: unknown): void {
     const ref = coerceTextureResource(value);
-    const previous = this.getSlotTexturePath(slot);
     if (slot === 'trough') {
       this.textureTrough = ref;
     } else {
       this.textureFill = ref;
     }
-    if (previous !== (ref?.url ?? null)) {
-      // The loaded Texture no longer matches the ref; drop it. The SceneLoader
-      // reloads from the ref on the next scene load / play.
-      this.setSlotTexture(slot, null);
-    }
+    this.refreshFiles();
   }
 
   /** Repaint one slot's flat colour, unless a sprite currently covers it. */
@@ -350,6 +379,8 @@ export class Bar2D extends UIControl2D {
           getValue: n => (n as Bar2D).minValue,
           setValue: (n, v) => {
             const bar = n as Bar2D;
+            // A HUD script writes the range every frame: the same one again redraws nothing.
+            if (Number(v) === bar.minValue) return;
             bar.minValue = Number(v);
             if (bar.value < bar.minValue) {
               bar.setValue(bar.minValue);
@@ -364,6 +395,7 @@ export class Bar2D extends UIControl2D {
           getValue: n => (n as Bar2D).maxValue,
           setValue: (n, v) => {
             const bar = n as Bar2D;
+            if (Number(v) === bar.maxValue) return;
             bar.maxValue = Number(v);
             if (bar.value > bar.maxValue) {
               bar.setValue(bar.maxValue);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { Node2D } from '../nodes/Node2D';
 import { Group2D } from '../nodes/2D/Group2D';
 import { ColorRect2D } from '../nodes/2D/ColorRect2D';
 
@@ -77,6 +78,14 @@ describe('Node2D flow layout', () => {
 
     // 8 + 40 + 10 + 40 + 10 + 40 + 8
     expect(box.height).toBeCloseTo(156);
+  });
+
+  it('autoSize on a node without a size of its own stacks from its centre and ends', () => {
+    const node = new Node2D({ id: 'column', flow: { enabled: true, gap: 10, autoSize: true } });
+    const [a, b] = [row('A', 40), row('B', 40)];
+    node.add(a, b);
+    node.applyFlowLayout();
+    expect([a.position.y, b.position.y]).toEqual([-20, -70]);
   });
 
   it('leaves children where they were authored when the flow is off', () => {

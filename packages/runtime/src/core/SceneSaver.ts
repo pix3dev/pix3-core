@@ -380,9 +380,7 @@ export class SceneSaver {
         delete props.scrollbarTrackTexture;
       }
     } else if (node instanceof Sprite2D) {
-      if (node.texture) {
-        props.texture = { ...node.texture };
-      }
+      this.serializeTexture(props, node.texture);
       if (node.textureKey) {
         props.textureKey = node.textureKey;
       } else {
@@ -413,9 +411,7 @@ export class SceneSaver {
         props.effects = spriteFx;
       }
     } else if (node instanceof TiledSprite2D) {
-      if (node.texture) {
-        props.texture = { ...node.texture };
-      }
+      this.serializeTexture(props, node.texture);
       props.patchMode = node.patchMode;
       props.width = node.width;
       props.height = node.height;
@@ -751,18 +747,14 @@ export class SceneSaver {
       props.castShadow = inst.castShadow;
       props.receiveShadow = inst.receiveShadow;
     } else if (node instanceof Sprite3D) {
-      if (node.texture) {
-        props.texture = { ...node.texture };
-      }
+      this.serializeTexture(props, node.texture);
       props.width = node.width;
       props.height = node.height;
       props.color = node.color;
       props.billboard = node.billboard;
       props.billboardRoll = node.billboardRoll;
     } else if (node instanceof Particles3D) {
-      if (node.texture) {
-        props.texture = { ...node.texture };
-      }
+      this.serializeTexture(props, node.texture);
       props.emitterShape = node.emitterShape;
       props.emitterRadius = node.emitterRadius;
       props.emitterBoxSize = [node.emitterBoxSize.x, node.emitterBoxSize.y, node.emitterBoxSize.z];
@@ -987,6 +979,12 @@ export class SceneSaver {
     } else {
       delete props[key];
     }
+  }
+
+  /** The picture of a sprite, which an older file spells `texturePath`: a cleared one drops both. */
+  private serializeTexture(props: Record<string, unknown>, ref: TextureResourceRef | null): void {
+    this.serializeTextureRef(props, 'texture', ref);
+    if (!ref) delete props.texturePath;
   }
 
   /**

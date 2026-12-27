@@ -1,9 +1,13 @@
-import { Mesh, MeshBasicMaterial, PlaneGeometry, CanvasTexture, Vector2 } from 'three';
+import { Mesh, MeshBasicMaterial, PlaneGeometry, CanvasTexture, Texture, Vector2 } from 'three';
 import { UIControl2D, type UIControl2DProps } from './UIControl2D';
 import { configure2DTexture } from '../../../core/configure-2d-texture';
+import { NodeFiles, picture } from '../../../core/node-files';
 import type { PropertySchema } from '../../../fw/property-schema';
 import type { InteractionDescriptor } from '../../../fw/interactive';
-import { installReactiveSchemaProperties } from '../../../fw/reactive-schema-properties';
+import {
+  assignWithoutSchemaRefresh,
+  installReactiveSchemaProperties,
+} from '../../../fw/reactive-schema-properties';
 
 export interface InventorySlot2DProps extends UIControl2DProps {
   width?: number;
@@ -20,7 +24,8 @@ export interface InventorySlot2DProps extends UIControl2DProps {
 
 /**
  * An inventory slot control for displaying items, typically in inventory/shop UIs.
- * Can display a quantity number and support selection/click events.
+ * Can display a quantity number and support selection/click events. Its picture (`texturePath`)
+ * replaces the flat backdrop; the border is a frame around `width` x `height`, like `Bar2D`'s.
  *
  * Pointer handling runs through the shared `UIControl2D` funnel, which means: the slot emits the
  * lifecycle signals (`pointerdown`/`pressed`/`pointerup`/`released`/`click`), tracks hover, honours
@@ -45,14 +50,15 @@ export class InventorySlot2D extends UIControl2D {
   selectedAction: string;
   selected: boolean = false;
 
+  protected override files: NodeFiles;
   private slotMesh: Mesh;
   private slotMaterial: MeshBasicMaterial;
-  private borderMesh: Mesh | null = null;
-  private borderMaterial: MeshBasicMaterial | null = null;
+  private borderMesh: Mesh;
+  private borderMaterial: MeshBasicMaterial;
   private quantityMesh: Mesh | null = null;
   private quantityTexture: CanvasTexture | null = null;
   private slotGeometry: PlaneGeometry;
-  private borderGeometry: PlaneGeometry | null = null;
+  private borderGeometry: PlaneGeometry;
 
   constructor(props: InventorySlot2DProps) {
     super(props, 'InventorySlot2D');
@@ -68,6 +74,20 @@ export class InventorySlot2D extends UIControl2D {
     this.selectionColor = props.selectionColor ?? '#ffff00';
     this.selectedAction = props.selectedAction ?? 'SlotSelected';
 
+    // The border is a larger quad BEHIND the backdrop, so only its edge shows.
+    this.borderGeometry = this.buildBorderGeometry();
+    this.borderMaterial = new MeshBasicMaterial({
+      color: this.borderColor,
+      transparent: true,
+      opacity: 1.0,
+      depthTest: false,
+    });
+    this.registerOpacityMaterial(this.borderMaterial, 1);
+    this.borderMesh = new Mesh(this.borderGeometry, this.borderMaterial);
+    this.borderMesh.renderOrder = 998;
+    this.borderMesh.position.z = -0.1;
+    this.add(this.borderMesh);
+
     // Create slot backdrop
     this.slotGeometry = new PlaneGeometry(this.width, this.height);
     this.slotMaterial = new MeshBasicMaterial({
@@ -76,13 +96,18 @@ export class InventorySlot2D extends UIControl2D {
       opacity: 1.0,
       depthTest: false,
     });
-    this.registerSkinMaterial(this.slotMaterial);
+    this.registerOpacityMaterial(this.slotMaterial);
     this.slotMesh = new Mesh(this.slotGeometry, this.slotMaterial);
     this.slotMesh.renderOrder = 999;
     this.add(this.slotMesh);
 
-    // Create border
-    this.createBorder();
+    this.files = new NodeFiles(this, {
+      texture: picture({
+        path: () => this.texturePath,
+        show: texture => this.showPicture(texture),
+        mesh: this.slotMesh,
+      }),
+    });
 
     // Create quantity display
     if (this.showQuantity && this.quantity > 0) {
@@ -94,20 +119,27 @@ export class InventorySlot2D extends UIControl2D {
     installReactiveSchemaProperties(this, InventorySlot2D.getPropertySchema);
   }
 
-  private createBorder(): void {
-    this.borderGeometry = new PlaneGeometry(this.width, this.height);
-    this.borderMaterial = new MeshBasicMaterial({
-      color: this.borderColor,
-      transparent: true,
-      opacity: 1.0,
-      depthTest: false,
-      wireframe: false,
-    });
-    this.registerOpacityMaterial(this.borderMaterial, 1);
-    this.borderMesh = new Mesh(this.borderGeometry, this.borderMaterial);
-    this.borderMesh.renderOrder = 1000;
-    this.borderMesh.position.z = 0.1;
-    this.add(this.borderMesh);
+  private buildBorderGeometry(): PlaneGeometry {
+    return new PlaneGeometry(this.width + this.borderWidth * 2, this.height + this.borderWidth * 2);
+  }
+
+  private rebuildGeometry(): void {
+    this.slotGeometry.dispose();
+    this.slotGeometry = new PlaneGeometry(this.width, this.height);
+    this.slotMesh.geometry = this.slotGeometry;
+    this.borderGeometry.dispose();
+    this.borderGeometry = this.buildBorderGeometry();
+    this.borderMesh.geometry = this.borderGeometry;
+  }
+
+  private showPicture(texture: Texture | null): void {
+    if (texture) {
+      // sRGB + mipmaps disabled (see configure2DTexture for the why).
+      configure2DTexture(texture);
+    }
+    this.slotMaterial.map = texture;
+    this.slotMaterial.needsUpdate = true;
+    this.updateSlotVisuals();
   }
 
   private createQuantityTexture(): CanvasTexture {
@@ -229,22 +261,19 @@ export class InventorySlot2D extends UIControl2D {
    * Set quantity of items in slot
    */
   setQuantity(qty: number): void {
-    this.quantity = Math.max(0, qty);
+    const quantity = Math.max(0, qty);
+    if (quantity === this.quantity) {
+      return; // an update loop writes the same count every frame: nothing to repaint
+    }
+    assignWithoutSchemaRefresh(this, 'quantity', quantity);
     this.updateQuantityDisplay();
   }
 
   private updateSlotVisuals(): void {
-    if (this.selected) {
-      this.slotMaterial.color.setStyle(this.selectionColor);
-      if (this.borderMaterial) {
-        this.borderMaterial.color.setStyle(this.selectionColor);
-      }
-    } else {
-      this.slotMaterial.color.setStyle(this.backdropColor);
-      if (this.borderMaterial) {
-        this.borderMaterial.color.setStyle(this.borderColor);
-      }
-    }
+    // A picture shows in its own colours; selecting the slot tints it as it does the flat backdrop.
+    const resting = this.slotMaterial.map ? '#ffffff' : this.backdropColor;
+    this.slotMaterial.color.setStyle(this.selected ? this.selectionColor : resting);
+    this.borderMaterial.color.setStyle(this.selected ? this.selectionColor : this.borderColor);
   }
 
   static getPropertySchema(): PropertySchema {
@@ -262,14 +291,7 @@ export class InventorySlot2D extends UIControl2D {
           setValue: (n, v) => {
             const slot = n as InventorySlot2D;
             slot.width = Number(v);
-            slot.slotGeometry.dispose();
-            slot.slotGeometry = new PlaneGeometry(slot.width, slot.height);
-            slot.slotMesh.geometry = slot.slotGeometry;
-            if (slot.borderGeometry) {
-              slot.borderGeometry.dispose();
-              slot.borderGeometry = new PlaneGeometry(slot.width, slot.height);
-              if (slot.borderMesh) slot.borderMesh.geometry = slot.borderGeometry;
-            }
+            slot.rebuildGeometry();
           },
         },
         {
@@ -280,14 +302,7 @@ export class InventorySlot2D extends UIControl2D {
           setValue: (n, v) => {
             const slot = n as InventorySlot2D;
             slot.height = Number(v);
-            slot.slotGeometry.dispose();
-            slot.slotGeometry = new PlaneGeometry(slot.width, slot.height);
-            slot.slotMesh.geometry = slot.slotGeometry;
-            if (slot.borderGeometry) {
-              slot.borderGeometry.dispose();
-              slot.borderGeometry = new PlaneGeometry(slot.width, slot.height);
-              if (slot.borderMesh) slot.borderMesh.geometry = slot.borderGeometry;
-            }
+            slot.rebuildGeometry();
           },
         },
         {
@@ -318,9 +333,7 @@ export class InventorySlot2D extends UIControl2D {
           setValue: (n, v) => {
             const slot = n as InventorySlot2D;
             slot.backdropColor = String(v);
-            if (!slot.selected) {
-              slot.slotMaterial.color.setStyle(slot.backdropColor);
-            }
+            slot.updateSlotVisuals();
           },
         },
         {
@@ -331,9 +344,7 @@ export class InventorySlot2D extends UIControl2D {
           setValue: (n, v) => {
             const slot = n as InventorySlot2D;
             slot.borderColor = String(v);
-            if (!slot.selected && slot.borderMaterial) {
-              slot.borderMaterial.color.setStyle(slot.borderColor);
-            }
+            slot.updateSlotVisuals();
           },
         },
         {
@@ -342,7 +353,9 @@ export class InventorySlot2D extends UIControl2D {
           ui: { label: 'Selection Color', group: 'Slot' },
           getValue: n => (n as InventorySlot2D).selectionColor,
           setValue: (n, v) => {
-            (n as InventorySlot2D).selectionColor = String(v);
+            const slot = n as InventorySlot2D;
+            slot.selectionColor = String(v);
+            slot.updateSlotVisuals();
           },
         },
         {

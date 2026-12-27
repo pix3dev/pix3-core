@@ -1,12 +1,20 @@
-import { Mesh, MeshBasicMaterial, PlaneGeometry, type Texture, Vector2, Vector3 } from 'three';
+import {
+  Mesh,
+  MeshBasicMaterial,
+  type Object3D,
+  PlaneGeometry,
+  type Texture,
+  Vector2,
+  Vector3,
+} from 'three';
 
 import { Group2D, type Group2DProps } from '../Group2D';
-import { ChildClip2D } from '../../../core/child-clip-2d';
-import { Node2D } from '../../Node2D';
+import { Node2D, type Node2DLayoutSize, type Node2DSafeInsets } from '../../Node2D';
 import type { InputService } from '../../../core/InputService';
 import { OVERLAY_2D_FLAG } from '../../../core/render-order-2d';
 import { coerceTextureResource, type TextureResourceRef } from '../../../core/TextureResource';
 import { configure2DTexture } from '../../../core/configure-2d-texture';
+import { NodeFiles, picture } from '../../../core/node-files';
 import type { PropertySchema } from '../../../fw/property-schema';
 import {
   readNumberArg,
@@ -66,6 +74,14 @@ interface DrivingPointer {
   down: boolean;
 }
 
+/** What the list knows of a row: its place in the content, and how much of the scroll is on it. */
+interface RowPlace {
+  readonly base: Vector3;
+  offset: number;
+  /** Taken off the list since. Put back where it stood it is still that row; elsewhere, a new one. */
+  left: boolean;
+}
+
 export class ScrollContainer2D extends Group2D implements Interactive {
   dragScrollEnabled: boolean;
   wheelScrollEnabled: boolean;
@@ -82,6 +98,7 @@ export class ScrollContainer2D extends Group2D implements Interactive {
   scrollbarThumbTexture: TextureResourceRef | null;
   scrollbarTrackTexture: TextureResourceRef | null;
 
+  protected override files: NodeFiles;
   private _scrollY: number;
   private readonly tmpWorldPos = new Vector3();
   private readonly tmpWorldScale = new Vector3();
@@ -92,11 +109,11 @@ export class ScrollContainer2D extends Group2D implements Interactive {
    * {@link SEMANTIC_POINTER_ID} while a scripted gesture is running.
    */
   private ownedPointerId: number | null = null;
-  private readonly viewportClip = new ChildClip2D();
-  private readonly childBasePositions = new Map<string, Vector3>();
+  private readonly places = new WeakMap<Node2D, RowPlace>();
   private dragMode: PointerDragMode = null;
   private pointerStartedInside = false;
   private pointerWasDown = false;
+  /** The scroll the rows are to carry; 0 while a layout pass places them. */
   private lastAppliedScrollY = 0;
   private lastPointerWorldY = 0;
   private pointerDownWorldY = 0;
@@ -169,6 +186,18 @@ export class ScrollContainer2D extends Group2D implements Interactive {
     this.thumbMesh.name = `${this.name}-ScrollbarThumb`;
     this.add(this.thumbMesh);
 
+    // No meshes named here: the scrollbar's own code decides when the two are visible.
+    this.files = new NodeFiles(this, {
+      thumb: picture({
+        path: () => this.scrollbarThumbTexture?.url ?? null,
+        show: texture => this.setScrollbarThumbTexture(texture),
+      }),
+      track: picture({
+        path: () => this.scrollbarTrackTexture?.url ?? null,
+        show: texture => this.setScrollbarTrackTexture(texture),
+      }),
+    });
+
     // Last: most scrollbar props self-heal via the per-tick syncScrollbarVisuals(), but that only
     // runs inside the game loop — this makes script writes apply the schema's clamps and repaint
     // the materials immediately (and outside play mode at all).
@@ -198,12 +227,13 @@ export class ScrollContainer2D extends Group2D implements Interactive {
     this.syncScrollbarVisuals();
   }
 
-  /** Assign the loaded thumb Texture (called by SceneLoader after loading). */
+  /** Show a loaded Texture on the thumb; null takes it off. */
   setScrollbarThumbTexture(texture: Texture | null): void {
     if (texture) {
       // sRGB + mipmaps disabled (see configure2DTexture for the why).
       configure2DTexture(texture);
     }
+    this.files.shown('thumb');
     this.thumbMaterial.map = texture;
     // The flat-color thumb rides at 0.92 base opacity; a texture wants to show
     // its own alpha, so force full opacity while textured and restore on clear.
@@ -211,11 +241,12 @@ export class ScrollContainer2D extends Group2D implements Interactive {
     this.thumbMaterial.needsUpdate = true;
   }
 
-  /** Assign the loaded track Texture (called by SceneLoader after loading). */
+  /** Show a loaded Texture on the track; null takes it off. */
   setScrollbarTrackTexture(texture: Texture | null): void {
     if (texture) {
       configure2DTexture(texture);
     }
+    this.files.shown('track');
     this.trackMaterial.map = texture;
     // The flat-color track sits at 0.18 base opacity, which would render a
     // texture nearly invisible; force full opacity while textured.
@@ -223,45 +254,15 @@ export class ScrollContainer2D extends Group2D implements Interactive {
     this.trackMaterial.needsUpdate = true;
   }
 
-  private setScrollbarThumbTextureRef(value: unknown): void {
-    const ref = coerceTextureResource(value);
-    const changed = this.scrollbarThumbTexture?.url !== ref?.url;
-    this.scrollbarThumbTexture = ref;
-    // The node has no asset loader; a new ref is loaded by SceneLoader on the
-    // next scene load / play. Only clearing can be reflected immediately.
-    if (changed && !ref) {
-      this.setScrollbarThumbTexture(null);
-    }
-  }
-
-  private setScrollbarTrackTextureRef(value: unknown): void {
-    const ref = coerceTextureResource(value);
-    const changed = this.scrollbarTrackTexture?.url !== ref?.url;
-    this.scrollbarTrackTexture = ref;
-    if (changed && !ref) {
-      this.setScrollbarTrackTexture(null);
-    }
-  }
-
   /**
    * True while this container is running a drag (content or thumb) — and therefore while every
    * descendant control is gated off, **for every finger, not just the one doing the scrolling**
-   * (`UIControl2D.isPointerAllowedByAncestorScrollContainers` asks this without naming a pointer).
+   * (`UIControl2D.isUnderScrollingList` asks this without naming a pointer).
    * That is deliberate and matches every native scroller: while a list is being flicked, a second
    * finger landing on a row inside it must not activate the row.
    */
   hasActivePointerCapture(): boolean {
     return this.dragMode !== null;
-  }
-
-  isPointInViewportBounds(worldPoint: Vector2): boolean {
-    this.getWorldPosition(this.tmpWorldPos);
-    this.getWorldScale(this.tmpWorldScale);
-    const halfWidth = (this.width * Math.abs(this.tmpWorldScale.x)) / 2;
-    const halfHeight = (this.height * Math.abs(this.tmpWorldScale.y)) / 2;
-    const dx = Math.abs(worldPoint.x - this.tmpWorldPos.x);
-    const dy = Math.abs(worldPoint.y - this.tmpWorldPos.y);
-    return dx <= halfWidth && dy <= halfHeight;
   }
 
   getContentNode(): Node2D | null {
@@ -291,9 +292,52 @@ export class ScrollContainer2D extends Group2D implements Interactive {
   override tick(dt: number): void {
     this.updatePointerAndScroll(dt);
     this.applyScrollOffset();
-    this.applyClippingPlanes();
     this.syncScrollbarVisuals();
     super.tick(dt);
+    // Last: the rows added in the children's ticks stand in their place before the render.
+    for (const child of this.getScrollableChildren()) this.placeOf(child);
+  }
+
+  override add(...children: Object3D[]): this {
+    // A row added again (brought to the front) is taken out on the way: that is no leaving.
+    const rows = children.filter(child => child.parent === this);
+    const places = rows.flatMap(row => this.places.get(row as Node2D) ?? []);
+    const left = places.map(place => place.left);
+    super.add(...children);
+    places.forEach((place, index) => (place.left = left[index]));
+    return this;
+  }
+
+  override remove(...children: Object3D[]): this {
+    for (const child of children) {
+      const place = this.places.get(child as Node2D);
+      if (place) place.left = true;
+    }
+    return super.remove(...children);
+  }
+
+  /** The rows, not the scrollbar: that one is cut by an outer clip only. */
+  override clipsChild(child: object): boolean {
+    return child instanceof Node2D && super.clipsChild(child);
+  }
+
+  /** A list always clips its rows, whatever `clipChildren` says. */
+  protected override childrenToClip(): Node2D[] {
+    return this.getScrollableChildren();
+  }
+
+  override applyAnchoredLayoutRecursive(
+    referenceCurrentSize: Node2DLayoutSize,
+    referenceAuthoredSize?: Node2DLayoutSize,
+    safeInsets?: Node2DSafeInsets
+  ): void {
+    this.placeRows(() =>
+      super.applyAnchoredLayoutRecursive(referenceCurrentSize, referenceAuthoredSize, safeInsets)
+    );
+  }
+
+  override reflowAnchoredChildren(): void {
+    this.placeRows(() => super.reflowAnchoredChildren());
   }
 
   /** The synthetic finger a semantic scroll interaction is currently driving, in world units. */
@@ -571,7 +615,9 @@ export class ScrollContainer2D extends Group2D implements Interactive {
           getValue: (node: unknown) =>
             (node as ScrollContainer2D).scrollbarThumbTexture ?? { type: 'texture', url: '' },
           setValue: (node: unknown, value: unknown) => {
-            (node as ScrollContainer2D).setScrollbarThumbTextureRef(value);
+            const container = node as ScrollContainer2D;
+            container.scrollbarThumbTexture = coerceTextureResource(value);
+            container.refreshFiles();
           },
         },
         {
@@ -586,7 +632,9 @@ export class ScrollContainer2D extends Group2D implements Interactive {
           getValue: (node: unknown) =>
             (node as ScrollContainer2D).scrollbarTrackTexture ?? { type: 'texture', url: '' },
           setValue: (node: unknown, value: unknown) => {
-            (node as ScrollContainer2D).setScrollbarTrackTextureRef(value);
+            const container = node as ScrollContainer2D;
+            container.scrollbarTrackTexture = coerceTextureResource(value);
+            container.refreshFiles();
           },
         },
       ],
@@ -596,14 +644,6 @@ export class ScrollContainer2D extends Group2D implements Interactive {
         Scrollbar: { label: 'Scrollbar', expanded: true },
       },
     };
-  }
-
-  protected override disposeResources(): void {
-    this.clearClippingPlanes();
-    this.trackGeometry.dispose();
-    this.thumbGeometry.dispose();
-    this.trackMaterial.dispose();
-    this.thumbMaterial.dispose();
   }
 
   private updatePointerAndScroll(dt: number): void {
@@ -855,48 +895,93 @@ export class ScrollContainer2D extends Group2D implements Interactive {
     }
 
     for (const child of scrollableChildren) {
-      const basePosition = this.syncChildBasePosition(child);
-      child.position.set(basePosition.x, basePosition.y + clampedScrollY, basePosition.z);
+      const place = this.placeOf(child);
+      place.offset = this.isBackground(child) ? 0 : clampedScrollY;
+      child.position.set(place.base.x, place.base.y + place.offset, place.base.z);
     }
 
     this.lastAppliedScrollY = clampedScrollY;
   }
 
-  private syncChildBasePosition(child: Node2D): Vector3 {
-    const existingPosition = this.childBasePositions.get(child.nodeId);
-    if (!existingPosition) {
-      const nextBasePosition = child.position.clone();
-      this.childBasePositions.set(child.nodeId, nextBasePosition);
-      return nextBasePosition;
-    }
-
-    const expectedY = existingPosition.y + this.lastAppliedScrollY;
-    if (
-      !ScrollContainer2D.areClose(child.position.x, existingPosition.x) ||
-      !ScrollContainer2D.areClose(child.position.z, existingPosition.z) ||
-      !ScrollContainer2D.areClose(child.position.y, expectedY)
-    ) {
-      existingPosition.set(
-        child.position.x,
-        child.position.y - this.lastAppliedScrollY,
-        child.position.z
-      );
-    }
-
-    return existingPosition;
+  /**
+   * Stretched over the window's height and no taller than it: a plate behind the rows, with nothing
+   * to scroll to. It stays where the layout puts it.
+   */
+  private isBackground(child: Node2D): boolean {
+    if (!child.layoutEnabled || child.verticalAlign !== 'stretch') return false;
+    if (this.flow.enabled && this.flow.direction === 'vertical') return false; // a row of the column
+    return child.getCurrentLayoutSize().height <= this.height + 0.001;
   }
 
-  private applyClippingPlanes(): void {
-    const scrollableChildren = this.getScrollableChildren();
-    if (scrollableChildren.length === 0) {
-      this.clearClippingPlanes();
+  override getChildOffsetY(child: Node2D): number {
+    return this.knownPlace(child)?.offset ?? 0;
+  }
+
+  /**
+   * Run a layout pass on places without the scroll: the offset comes off the rows the pass places
+   * (this container's flow, or their own anchors) and goes back on after. The pass follows the tick
+   * that applied the offset, and would wipe it. Rows placed by hand are not touched.
+   */
+  private placeRows(place: () => void): void {
+    const scroll = this.lastAppliedScrollY;
+    if (scroll === 0) {
+      place();
       return;
     }
-    this.viewportClip.apply(this, this.width, this.height, scrollableChildren);
+    const rows = this.getScrollableChildren().filter(
+      row => (this.flow.enabled || row.layoutEnabled) && !this.isBackground(row)
+    );
+    for (const row of rows) this.carry(row, 0);
+    // The rows carry none while the pass runs: a size it gives this container lays them out again.
+    this.lastAppliedScrollY = 0;
+    place();
+    for (const row of rows) {
+      this.placeOf(row);
+      this.carry(row, scroll);
+    }
+    this.lastAppliedScrollY = scroll;
   }
 
-  private clearClippingPlanes(): void {
-    this.viewportClip.clear();
+  /** Put `offset` of the scroll on a row the list knows, in place of what it carries. */
+  private carry(row: Node2D, offset: number): void {
+    const place = this.knownPlace(row);
+    if (!place) return;
+    row.position.y += offset - place.offset;
+    place.offset = offset;
+  }
+
+  /** The place of a row; undefined for one the list has not seen, or that came back elsewhere. */
+  private knownPlace(child: Node2D): RowPlace | undefined {
+    const place = this.places.get(child);
+    return place?.left && !ScrollContainer2D.standsAt(child, place) ? undefined : place;
+  }
+
+  /**
+   * The place of a row, up to date with where it stands. A row put into the list gives its place in
+   * the content, without the scroll; one that is in it and was moved, by its script or by the
+   * layout, stands where it shows.
+   */
+  private placeOf(child: Node2D): RowPlace {
+    let place = this.knownPlace(child);
+    if (!place) {
+      place = { base: child.position.clone(), offset: 0, left: false };
+      this.places.set(child, place);
+      // Beside the scrolled rows at once: the next look here would take the gap for a move.
+      this.carry(child, this.isBackground(child) ? 0 : this.lastAppliedScrollY);
+    } else if (!ScrollContainer2D.standsAt(child, place)) {
+      const { x, y, z } = child.position;
+      place.base.set(x, y - place.offset, z);
+    }
+    place.left = false;
+    return place;
+  }
+
+  private static standsAt({ position }: Node2D, { base, offset }: RowPlace): boolean {
+    return (
+      ScrollContainer2D.areClose(position.x, base.x) &&
+      ScrollContainer2D.areClose(position.y, base.y + offset) &&
+      ScrollContainer2D.areClose(position.z, base.z)
+    );
   }
 
   private syncScrollbarVisuals(): void {
@@ -957,10 +1042,10 @@ export class ScrollContainer2D extends Group2D implements Interactive {
     let maxY = Number.NEGATIVE_INFINITY;
 
     for (const child of scrollableChildren) {
-      const basePosition = this.syncChildBasePosition(child);
+      const { base } = this.placeOf(child);
       const extents = this.getChildVerticalExtents(child);
-      minY = Math.min(minY, basePosition.y + extents.minY);
-      maxY = Math.max(maxY, basePosition.y + extents.maxY);
+      minY = Math.min(minY, base.y + extents.minY);
+      maxY = Math.max(maxY, base.y + extents.maxY);
     }
 
     if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {

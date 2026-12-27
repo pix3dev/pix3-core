@@ -68,7 +68,7 @@ static getPropertySchema(): PropertySchema {
 // String → text input
 { name: 'texturePath', type: 'string', ui: { label: 'Texture', group: 'Rendering' },
   getValue: (n) => (n as Sprite2D).texturePath ?? '',
-  setValue: (n, v) => { (n as Sprite2D).texturePath = String(v) || null; } }
+  setValue: (n, v) => { (n as Sprite2D).texturePath = String(v ?? '') || null; } }
 ```
 
 `defineProperty(...)` / `defineGroup(...)` in `property-schema.ts` are typed builders for the
@@ -169,9 +169,9 @@ Two rules:
   subclass's fields exist. A leaf's merged schema already covers inherited properties.
 
 `reactive-schema-coverage.spec.ts` fails if a node type the `SceneLoader` can build never calls it,
-so forgetting is caught rather than shipped. What the mechanism cannot fix: mutating a `readonly`
-vector in place (`sprite.tileOffset.x += dt`) never assigns the property, so nothing runs — expose a
-method for those.
+so forgetting is caught rather than shipped. What the mechanism cannot see: a vector mutated in
+place (`sprite.tileOffset.x += dt`) assigns nothing, so no setter runs. Compare it in `tick()` with
+what was last built from it, as `TiledSprite2D` does, or expose a method.
 
 ## The funnel rule (the one fragile spot)
 

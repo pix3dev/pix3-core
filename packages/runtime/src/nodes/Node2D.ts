@@ -529,7 +529,9 @@ export class Node2D extends NodeBase {
    * parent, whose rects the margins just produced) they stay as they are.
    */
   captureAuthoredLayoutRectFromCurrent(rederiveMargins = false): void {
-    this.authoredLayoutPosition.set(this.position.x, this.position.y);
+    const parent = this.parent instanceof Node2D ? this.parent : null;
+    const y = this.position.y - (parent?.getChildOffsetY(this) ?? 0);
+    this.authoredLayoutPosition.set(this.position.x, y);
     const currentSize = this.getCurrentLayoutSize();
     if (currentSize.width > 0 && currentSize.height > 0) {
       this.authoredLayoutSize.set(currentSize.width, currentSize.height);
@@ -537,14 +539,14 @@ export class Node2D extends NodeBase {
     }
     if (!rederiveMargins) return;
     for (const side of NODE2D_MARGIN_SIDES) delete this.layoutMargins[side];
-    if (!this._layoutEnabled || !(this.parent instanceof Node2D)) return;
-    const reference = this.normalizeReferenceSize(this.parent.getCurrentLayoutSize());
+    if (!this._layoutEnabled || !parent) return;
+    const reference = this.normalizeReferenceSize(parent.getCurrentLayoutSize());
     for (const axis of ['x', 'y'] as const) {
       const mode = this.layoutAxisMode(axis);
       if (mode === 'none' || this.flowOwnsAxis(axis)) continue;
       const [lo, hi] = AXIS_SIDES[axis];
       const derived = Node2D.deriveMargins(
-        axis === 'x' ? this.position.x : this.position.y,
+        axis === 'x' ? this.position.x : y,
         axis === 'x' ? currentSize.width : currentSize.height,
         axis === 'x' ? reference.width : reference.height
       );
@@ -552,6 +554,11 @@ export class Node2D extends NodeBase {
       if (mode !== 'lo') this.layoutMargins[hi] = derived.hi;
     }
     this.syncLayoutProperties();
+  }
+
+  /** What this node adds to the `y` of `child` on top of the child's own place: a list's scroll. */
+  getChildOffsetY(_child: Node2D): number {
+    return 0;
   }
 
   /** Drop the stored margins the current alignment does not keep. */
@@ -705,6 +712,32 @@ export class Node2D extends NodeBase {
     return target;
   }
 
+  /**
+   * Which of two nodes is drawn over the other, by overlay band and then z: above 0 this one, below
+   * 0 the other. At 0 the tree decides: the later one, a child after its parent.
+   */
+  comparePaintOrder(other: Node2D): number {
+    const bands = Number(this.isInOverlayBand()) - Number(other.isInOverlayBand());
+    return bands || this.effectiveZIndex - other.effectiveZIndex;
+  }
+
+  /**
+   * Whether this node's children show at a world point, by the rect it clips them to; null when it
+   * clips none (a scroll viewport and a `Group2D` with `clipChildren` do).
+   */
+  showsChildrenAt(_worldPoint: Vector2): boolean | null {
+    return null;
+  }
+
+  /** Whether an ancestor cuts this node away at a world point: the innermost clip, as it draws. */
+  isClippedAt(worldPoint: Vector2): boolean {
+    for (let above = this.parent; above; above = above.parent) {
+      const shows = above instanceof Node2D ? above.showsChildrenAt(worldPoint) : null;
+      if (shows !== null) return !shows;
+    }
+    return false;
+  }
+
   /** True when this node or an ancestor is a CanvasLayer2D (fixed overlay band). */
   protected isInOverlayBand(): boolean {
     let current: Node2D | null = this;
@@ -808,8 +841,10 @@ export class Node2D extends NodeBase {
         ? { width: size.width, height: Math.max(used, 0) }
         : { width: Math.max(used, 0), height: size.height };
       this.setLayoutSizeIfPossible(next);
-      // The children were placed against the OLD span; with a new one their offsets shift.
-      if (next.height !== size.height || next.width !== size.width) {
+      // The children were placed against the OLD span; with a new one their offsets shift. Read
+      // back: a node without a width and a height of its own (a plain Node2D) has none to change.
+      const now = this.getCurrentLayoutSize();
+      if (now.height !== size.height || now.width !== size.width) {
         this.applyFlowLayout();
       }
     }
@@ -819,8 +854,9 @@ export class Node2D extends NodeBase {
   protected setLayoutSizeIfPossible(size: Node2DLayoutSize): void {
     const target = this as unknown as { width?: number; height?: number };
     if (typeof target.width === 'number' && typeof target.height === 'number') {
-      target.width = size.width;
-      target.height = size.height;
+      // Every frame ends here for an `autoSize` flow: a setter rebuilds, so only for a new size.
+      if (target.width !== size.width) target.width = size.width;
+      if (target.height !== size.height) target.height = size.height;
     }
     this.authoredLayoutSize.set(size.width, size.height);
   }
@@ -928,15 +964,15 @@ export class Node2D extends NodeBase {
    * Whether a point in **input/screen units** (`InputService.pointerPosition`, a `pointerEvents`
    * entry) lies inside this node's box: its current `width` × `height` centred on its origin,
    * through its whole transform, the overlay band or a Camera2D alike — the test a UI control
-   * makes, for any 2D node (a tooltip's icon, a sprite you drag). False while hidden in the tree
-   * or without a size.
+   * makes, for any 2D node (a tooltip's icon, a sprite you drag). False while hidden in the tree,
+   * where a scroll viewport or a `clipChildren` group above cuts it away, or without a size.
    */
   containsScreenPoint(screenX: number, screenY: number): boolean {
     if (!this.isVisibleInTree()) return false;
     const { width, height } = this.getCurrentLayoutSize();
     if (!(width > 0) || !(height > 0)) return false;
     const point = this.screenPointToWorld(screenX, screenY, Node2D.scratchContains);
-    if (!point) return false;
+    if (!point || this.isClippedAt(point)) return false;
     this.updateWorldMatrix(true, false);
     const local = this.worldToLocal(Node2D.scratchLocal.set(point.x, point.y, 0));
     return Math.abs(local.x) <= width / 2 && Math.abs(local.y) <= height / 2;
@@ -1239,29 +1275,41 @@ export class Node2D extends NodeBase {
     return null;
   }
 
+  /**
+   * The authored size of one axis, which the layout starts from. Undefined while it is not known: a
+   * Sprite2D without a size takes its picture's, and one that a script made gets it only later.
+   */
+  private authoredAxisSize(axis: LayoutAxis): number | undefined {
+    const key = axis === 'x' ? 'width' : 'height';
+    if (!this.hasAuthoredLayoutSize && key in this) {
+      return Node2D.toFiniteNumber((this as unknown as Record<string, unknown>)[key]);
+    }
+    return axis === 'x' ? this.authoredLayoutSize.x : this.authoredLayoutSize.y;
+  }
+
   private applyAnchoredLayout(
     referenceCurrentSize: Node2DLayoutSize,
     referenceAuthoredSize?: Node2DLayoutSize
   ): void {
     this.ensureAuthoredLayoutSize();
 
-    const authoredSize = this.getAuthoredLayoutSize();
     const authoredReference = this.normalizeReferenceSize(
       referenceAuthoredSize ?? referenceCurrentSize
     );
     const currentReference = this.normalizeReferenceSize(referenceCurrentSize);
     // A derived margin is kept only under a 2D parent: a root's reference is the viewport, which
     // the editor and the game pass differently (design size vs. screen), so a root keeps resolving
-    // from its authored rect every pass, as it always did.
-    const store = this.parent instanceof Node2D;
+    // from its authored rect every pass, as it always did. A parent of unknown size gives no margin
+    // worth keeping either.
+    const parent = this.parent instanceof Node2D ? this.parent : null;
     const resolve = (axis: LayoutAxis, placedSize?: number) =>
       this.resolveAxisLayout(
         axis,
         axis === 'x' ? currentReference.width : currentReference.height,
         axis === 'x' ? authoredReference.width : authoredReference.height,
         axis === 'x' ? this.authoredLayoutPosition.x : this.authoredLayoutPosition.y,
-        axis === 'x' ? authoredSize.width : authoredSize.height,
-        store,
+        this.authoredAxisSize(axis),
+        parent?.authoredAxisSize(axis) !== undefined,
         placedSize
       );
 
@@ -1272,8 +1320,8 @@ export class Node2D extends NodeBase {
     const square = this.squareSizeKey() !== null;
     const stretchX = square && this.stretchesAxis('x');
     const stretchY = square && this.stretchesAxis('y');
-    let horizontal: { center: number; size: number };
-    let vertical: { center: number; size: number };
+    let horizontal: { center: number; size: number | undefined };
+    let vertical: { center: number; size: number | undefined };
     if (stretchX && !stretchY) {
       horizontal = resolve('x');
       vertical = resolve('y', horizontal.size);
@@ -1286,7 +1334,16 @@ export class Node2D extends NodeBase {
     }
 
     this.position.set(horizontal.center, vertical.center, this.position.z);
-    this.applyCurrentLayoutSize(horizontal.size, vertical.size);
+    const { size: width } = horizontal;
+    const { size: height } = vertical;
+    if (width !== undefined && height !== undefined) {
+      this.applyCurrentLayoutSize(width, height);
+      return;
+    }
+    // An axis still unknown is left alone: written now, its picture could not give it a size later.
+    const own = this as unknown as { width?: number; height?: number };
+    if (width !== undefined && own.width !== width) own.width = width;
+    if (height !== undefined && own.height !== height) own.height = height;
   }
 
   private normalizeReferenceSize(size: Node2DLayoutSize): Node2DLayoutSize {
@@ -1301,55 +1358,78 @@ export class Node2D extends NodeBase {
    * the authored rect against the authored reference — a legacy file), resolved against the
    * current reference. A centred axis, and the main axis of a parent flow, keep the authored rect.
    * `placedSize` (a square's side, set by its stretched axis) places a non-stretched axis instead
-   * of the authored size; a missing margin is still derived from the authored rect.
+   * of the authored size; a missing margin is still derived from the authored rect. An unknown
+   * `authoredSize` counts as 0 for the place, stays unknown in the result unless the margins give
+   * the size, and no margin derived from it is kept.
    */
   private resolveAxisLayout(
     axis: LayoutAxis,
     currentReference: number,
     authoredReference: number,
     authoredCenter: number,
-    authoredSize: number,
+    authoredSize: number | undefined,
     store: boolean,
     placedSize?: number
-  ): { center: number; size: number } {
-    const safeSize = Math.max(0, authoredSize);
+  ): { center: number; size: number | undefined } {
+    const known = authoredSize !== undefined;
+    const safeSize = Math.max(0, authoredSize ?? 0);
     const placed = placedSize === undefined ? safeSize : Math.max(0, placedSize);
+    const size = known ? placed : undefined;
     const mode = this.layoutAxisMode(axis);
-    if (mode === 'none' || this.flowOwnsAxis(axis)) return { center: authoredCenter, size: placed };
+    if (mode === 'none' || this.flowOwnsAxis(axis)) return { center: authoredCenter, size };
 
     const [loSide, hiSide] = AXIS_SIDES[axis];
     let lo = this.layoutMargins[loSide];
     let hi = this.layoutMargins[hiSide];
-    if ((mode !== 'hi' && lo === undefined) || (mode !== 'lo' && hi === undefined)) {
+    const derives = (mode !== 'hi' && lo === undefined) || (mode !== 'lo' && hi === undefined);
+    if (derives) {
       const derived = Node2D.deriveMargins(authoredCenter, safeSize, authoredReference);
       if (mode !== 'hi' && lo === undefined) {
         lo = derived.lo;
-        if (store) this.layoutMargins[loSide] = lo;
+        if (store && known) this.layoutMargins[loSide] = lo;
       }
       if (mode !== 'lo' && hi === undefined) {
         hi = derived.hi;
-        if (store) this.layoutMargins[hiSide] = hi;
+        if (store && known) this.layoutMargins[hiSide] = hi;
       }
     }
 
     switch (mode) {
       case 'lo': {
         const edge = -currentReference / 2 + (lo as number);
-        return { center: edge + placed / 2, size: placed };
+        return { center: edge + placed / 2, size };
       }
       case 'hi': {
         const edge = currentReference / 2 - (hi as number);
-        return { center: edge - placed / 2, size: placed };
+        return { center: edge - placed / 2, size };
       }
       default: {
         const loEdge = -currentReference / 2 + (lo as number);
         const hiEdge = currentReference / 2 - (hi as number);
-        return { center: (loEdge + hiEdge) / 2, size: Math.max(1, hiEdge - loEdge) };
+        const span = Math.max(1, hiEdge - loEdge);
+        return { center: (loEdge + hiEdge) / 2, size: known || !derives ? span : undefined };
       }
     }
   }
 
+  /**
+   * Give the node the size its layout came to, through the schema like an inspector edit. The pass
+   * runs every frame and a size setter rebuilds geometry or repaints a caption, so a size the node
+   * already has is not set again: a still screen must stay still for the paint policy's `onChange`.
+   */
   private applyCurrentLayoutSize(width: number, height: number): void {
+    const has = this as unknown as Record<string, unknown>;
+    const square = this.squareSizeKey();
+    if (
+      square === 'size'
+        ? has.size === Math.max(width, height)
+        : square === 'radius'
+          ? has.radius === Math.min(width, height) / 2
+          : has.width === width && has.height === height
+    ) {
+      return;
+    }
+
     const schema = getNodePropertySchema(this);
     const widthProp = getPropertyDefinition(schema, 'width');
     const heightProp = getPropertyDefinition(schema, 'height');

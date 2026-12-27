@@ -3,6 +3,8 @@ import { Object3D } from 'three';
 
 import { AssetLoader } from '../AssetLoader';
 import { ResourceManager } from '../ResourceManager';
+import type { SceneService } from '../SceneService';
+import { NodeBase } from '../../nodes/NodeBase';
 import { SpineSkeleton2D } from '../../nodes/2D/SpineSkeleton2D';
 import { getNodePropertySchema } from '../../fw/property-schema-utils';
 import { parseSpineAtlasPageNames, resolveSpinePagePath } from './SpineAsset';
@@ -254,6 +256,27 @@ describe('SpineSkeleton2D playback', () => {
     );
   });
 
+  it('in a running scene loads the skeleton it names, once for paths assigned in one go', async () => {
+    const load = vi.spyOn(assetLoader, 'loadSpineAsset');
+    const root = new NodeBase({ id: 'root' });
+    root.scene = { getAssetLoader: () => assetLoader } as unknown as SceneService;
+    const node = new SpineSkeleton2D({ id: 'hero' });
+    root.adoptChild(node);
+
+    node.skeletonPath = REQUEST.skeletonPath;
+    node.atlasPath = REQUEST.atlasPath;
+    await vi.waitFor(() => expect(node.isLoaded).toBe(true));
+    expect(load).toHaveBeenCalledTimes(1);
+
+    node.skeletonPath = 'res://spine/other.json';
+    node.atlasPath = 'res://spine/other.atlas';
+    await node.loadFiles();
+    expect(load).toHaveBeenCalledTimes(2);
+
+    node.skeletonPath = null;
+    expect(node.isLoaded).toBe(false);
+  });
+
   it('starts the authored animation and exposes the skeleton catalogue', async () => {
     const node = new SpineSkeleton2D({
       id: 'hero',
@@ -368,6 +391,26 @@ describe('SpineSkeleton2D playback', () => {
     stub.calls.length = 0;
     node.tick(0.016);
     expect(stub.calls.filter(call => call.startsWith('update:'))).toEqual([]);
+  });
+
+  it('stands still while another skeleton is on its way: the clock is for that one', async () => {
+    const root = new NodeBase({ id: 'root' });
+    root.scene = { getAssetLoader: () => assetLoader } as unknown as SceneService;
+    const node = new SpineSkeleton2D({ id: 'hero', ...REQUEST, animation: 'idle' });
+    root.adoptChild(node);
+    await vi.waitFor(() => expect(node.isLoaded).toBe(true));
+    const updates = (): string[] => stub.calls.filter(call => call.startsWith('update:'));
+
+    stub.calls.length = 0;
+    node.skeletonPath = 'res://spine/boss.json';
+    node.tick(1);
+    expect(updates()).toEqual([]);
+
+    const first = node.getView();
+    await vi.waitFor(() => expect(node.getView()).not.toBe(first));
+    stub.calls.length = 0;
+    node.tick(0.5);
+    expect(updates()).toEqual(['update:0.5']);
   });
 
   it('holds the first frame in the editor by default and rewinds on demand', async () => {

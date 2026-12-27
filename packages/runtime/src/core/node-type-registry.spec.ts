@@ -11,7 +11,7 @@ import {
 /** The `case` labels of `SceneLoader.createNodeFromDefinition`'s switch, read from source. */
 const loaderCaseLabels = (): string[] => {
   const source = readFileSync(`${process.cwd()}/packages/runtime/src/core/SceneLoader.ts`, 'utf8');
-  const start = source.indexOf('async createNodeFromDefinition');
+  const start = source.indexOf('  createNodeFromDefinition(');
   expect(start, 'createNodeFromDefinition not found in SceneLoader').toBeGreaterThan(-1);
   // The switch ends at its `default:` arm — the method calls other loaders by name before that,
   // so anchoring on a callee name would cut the body short.

@@ -152,9 +152,6 @@ export class MergeStaticBehavior extends Script {
     };
   }
 
-  /** Present so the runner queues {@link onReady} (it only readies components that start). */
-  onStart(): void {}
-
   onReady(): void {
     if (this.node) this.lastResult = mergeStatic(this.node, mergeStaticOptionsOf(this.config));
   }

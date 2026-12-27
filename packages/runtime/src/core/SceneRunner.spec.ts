@@ -691,7 +691,164 @@ describe('SceneRunner scene transitions (loadAndStartScene)', () => {
     runner.stop();
   });
 
-  it('repaints the captions a project font registered after they drew (core-tests/game8)', async () => {
+  it('tells a script its screen from the first onStart: CSS pixels, and the units of a pointer', async () => {
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1 as unknown as number);
+    const renderer = createRendererStub(320, 160);
+    const canvas = renderer.domElement;
+    canvas.width = 640; // two pixels a point, as on a phone
+    canvas.height = 320;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 160));
+    const runner = new SceneRunner(
+      createSceneManagerStub(),
+      renderer,
+      new AudioService(),
+      new AssetLoader(new ResourceManager('/'), new AudioService())
+    );
+    const seen: unknown[] = [];
+    class ScreenScript extends Script {
+      override onStart(): void {
+        seen.push(this.scene?.getViewportSize(), this.input?.width, this.input?.unitsPerCssPx);
+      }
+    }
+    const rootNode = new NodeBase({ id: 'runtime-root', name: 'Runtime Root' });
+    rootNode.addComponent(new ScreenScript('screen', 'ScreenScript'));
+
+    await (runner as unknown as { runGraph: (graph: SceneGraph) => Promise<void> }).runGraph({
+      version: '1.0.0',
+      metadata: {},
+      rootNodes: [rootNode],
+      nodeMap: new Map([[rootNode.nodeId, rootNode]]),
+    });
+
+    expect(seen).toEqual([{ width: 320, height: 160 }, 640, 2]);
+    runner.stop();
+  });
+
+  it('tells a viewport listener how much of the design it has after setDesignFit', async () => {
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1 as unknown as number);
+    const runner = new SceneRunner(
+      createSceneManagerStub(),
+      createRendererStub(375, 667),
+      new AudioService(),
+      new AssetLoader(new ResourceManager('/'), new AudioService()),
+      { width: 1920, height: 1080 }
+    );
+    const widths: number[] = [];
+    class Hud extends Script {
+      override onStart(): void {
+        const scene = this.scene!;
+        scene.setDesignFit({ orientation: 'adaptive' });
+        scene.onViewportChanged(() => widths.push(Math.round(scene.getLogicalCameraSize().width)));
+      }
+    }
+    const hud = new Hud('hud', 'Hud');
+    const rootNode = new NodeBase({ id: 'runtime-root', name: 'Runtime Root' });
+    rootNode.addComponent(hud);
+    const internals = runner as unknown as {
+      runGraph: (graph: SceneGraph) => Promise<void>;
+      render: () => void;
+    };
+
+    // The screen was known before `onStart`; the design's turn to it shows on the first frame.
+    await internals.runGraph({
+      version: '1.0.0',
+      metadata: {},
+      rootNodes: [rootNode],
+      nodeMap: new Map([[rootNode.nodeId, rootNode]]),
+    });
+    expect(widths).toEqual([1920, 1080]);
+
+    hud.scene!.setDesignFit({ minScale: 0.45 });
+    internals.render();
+    internals.render();
+    expect(widths).toEqual([1920, 1080, 833]);
+    runner.stop();
+  });
+
+  it('keeps the size it had while the page hides the canvas', async () => {
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1 as unknown as number);
+    let observed: ResizeObserverCallback = () => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          observed = callback;
+        }
+        observe(): void {}
+        disconnect(): void {}
+      }
+    );
+    const renderer = createRendererStub(320, 160);
+    const canvas = renderer.domElement;
+    const runner = new SceneRunner(
+      createSceneManagerStub(),
+      renderer,
+      new AudioService(),
+      new AssetLoader(new ResourceManager('/'), new AudioService()),
+      { width: 1920, height: 1080 }
+    );
+    const seen: unknown[] = [];
+    class Screen extends Script {
+      private off: () => void = () => {};
+      override onStart(): void {
+        const scene = this.scene!;
+        this.off = scene.onViewportChanged(({ width, height }) =>
+          seen.push([width, height, Math.round(scene.getLogicalCameraSize().width)])
+        );
+      }
+      override onDetach(): void {
+        this.off();
+      }
+    }
+    const internals = runner as unknown as {
+      runGraph: (graph: SceneGraph) => Promise<void>;
+      render: () => void;
+    };
+    const start = (id: string): Promise<void> => {
+      const root = new NodeBase({ id, name: id });
+      root.addComponent(new Screen(`${id}-screen`, 'Screen'));
+      const nodeMap = new Map([[id, root]]);
+      return internals.runGraph({ version: '1.0.0', metadata: {}, rootNodes: [root], nodeMap });
+    };
+    await start('menu');
+    expect(seen.splice(0)).toEqual([[320, 160, 2160]]);
+
+    // The renderer gives the drawing buffer the size of the box: none, while `display: none` is on.
+    const box = (width: number, height: number, reported = true): void => {
+      Object.defineProperty(canvas, 'clientWidth', { value: width, configurable: true });
+      Object.defineProperty(canvas, 'clientHeight', { value: height, configurable: true });
+      canvas.width = width;
+      canvas.height = height;
+      const entry = { contentRect: new DOMRect(0, 0, width, height) } as ResizeObserverEntry;
+      if (reported) observed([entry], undefined as unknown as ResizeObserver);
+      internals.render();
+    };
+    box(480, 160, false); // an observer that has not reported, or never does (a test's DOM)
+    box(320, 160);
+    box(0, 0);
+    box(160, 160);
+    expect(seen.splice(0)).toEqual([
+      [480, 160, 3240],
+      [320, 160, 2160],
+      [160, 160, 1920],
+    ]);
+
+    // A scene that starts meanwhile is told the size there was, and lays itself out for it.
+    box(0, 0);
+    await start('level');
+    box(160, 160);
+    expect(seen.splice(0)).toEqual([[160, 160, 1920]]);
+
+    // Reading the box forces a layout: a running scene waits for the observer, a new one asks.
+    box(480, 160, false);
+    expect(seen).toEqual([]);
+    await start('end');
+    expect(seen).toEqual([[480, 160, 3240]]);
+    runner.stop();
+    vi.unstubAllGlobals();
+  });
+
+  it("repaints the captions for a font that landed after they drew: the project's (core-tests/game8), the page's own", async () => {
     vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1 as unknown as number);
     const globals = globalThis as unknown as { FontFace?: unknown };
     const savedFontFace = globals.FontFace;
@@ -700,7 +857,8 @@ describe('SceneRunner scene transitions (loadAndStartScene)', () => {
         return Promise.resolve(this);
       }
     };
-    Object.defineProperty(document, 'fonts', { configurable: true, value: { add: () => {} } });
+    const fonts = Object.assign(new EventTarget(), { add: () => {} });
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
     const resources = new ResourceManager('/');
     vi.spyOn(resources, 'readBlob').mockResolvedValue(new Blob([new Uint8Array([1])]));
     const runner = new SceneRunner(
@@ -731,9 +889,14 @@ describe('SceneRunner scene transitions (loadAndStartScene)', () => {
         ]),
       });
       expect(repaint).toHaveBeenCalledTimes(1);
+      fonts.dispatchEvent(new Event('loadingdone')); // an `@font-face` of the page's CSS
+      expect(repaint).toHaveBeenCalledTimes(2);
       runner.stop();
+      fonts.dispatchEvent(new Event('loadingdone'));
+      expect(repaint).toHaveBeenCalledTimes(2);
     } finally {
       globals.FontFace = savedFontFace;
+      Reflect.deleteProperty(document, 'fonts');
       resetProjectFontRegistry();
     }
   });

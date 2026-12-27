@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { SceneService } from '../core/SceneService';
 import { NodeBase } from './NodeBase';
 
 const makeNode = (id: string, name: string): NodeBase => new NodeBase({ id, name });
@@ -26,6 +27,25 @@ const buildTree = () => {
 
   return { root, ui, panel, title, world };
 };
+
+describe('NodeBase in a running scene', () => {
+  it('tells a node class of the game that it joined, with the scene at hand', () => {
+    const joined: string[] = [];
+    class Gem extends NodeBase {
+      protected override onSceneAttached(scene: SceneService): void {
+        joined.push(`${this.nodeId}: ${this.scene === scene}`);
+      }
+    }
+    const root = makeNode('root', 'Root');
+    root.adoptChild(new Gem({ id: 'early' }));
+    expect(joined).toEqual([]);
+    root.scene = {} as SceneService;
+    root.adoptChild(new Gem({ id: 'late' }));
+    expect(joined).toEqual(['early: true', 'late: true']);
+    root.scene = undefined;
+    expect(joined).toHaveLength(2);
+  });
+});
 
 describe('NodeBase addressing', () => {
   it('finds descendants by id', () => {

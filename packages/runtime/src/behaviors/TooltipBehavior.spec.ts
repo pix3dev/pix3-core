@@ -6,7 +6,8 @@ import type { SceneService } from '../core/SceneService';
 import { CanvasLayer2D } from '../nodes/2D/CanvasLayer2D';
 import { ColorRect2D } from '../nodes/2D/ColorRect2D';
 import { Label2D } from '../nodes/2D/UI/Label2D';
-import type { Group2D } from '../nodes/2D/Group2D';
+import { Button2D } from '../nodes/2D/UI/Button2D';
+import { Group2D } from '../nodes/2D/Group2D';
 import { TooltipBehavior } from './TooltipBehavior';
 
 /**
@@ -66,7 +67,7 @@ describe('core:Tooltip', () => {
       for (const tip of tips) tip.onUpdate(1 / 60);
     }
   };
-  const view = () => layer.children.find(c => c.name === 'Tooltip') as Group2D | undefined;
+  const view = () => layer.getObjectByName('Tooltip') as Group2D | undefined;
   const shownText = () => {
     const v = view();
     if (!v?.visible) return null;
@@ -113,6 +114,7 @@ describe('core:Tooltip', () => {
       get frame() {
         return frame;
       },
+      getRootNodes: () => [layer],
     } as unknown as SceneService;
     tips = [];
   });
@@ -149,6 +151,96 @@ describe('core:Tooltip', () => {
     move(150, 100);
     run(20);
     expect(shownText()).toBe('The button on it');
+  });
+
+  it('of two on different z levels the upper one speaks, wherever it is in the tree', () => {
+    icon('badge', 0, 0, 'The badge').rect.zIndex = 5;
+    icon('panel', 0, 0, 'The panel');
+    move(150, 100);
+    run(20);
+    expect(shownText()).toBe('The badge');
+  });
+
+  it('keeps quiet under an open dialog, whose own tooltips speak', () => {
+    const { rect } = icon('coins', 0, 0, 'Coins');
+    const dialog = new CanvasLayer2D({ id: 'dialog', width: 300, height: 200 });
+    layer.adoptChild(dialog);
+    // A wall is one at any opacity: what it stops is the pointer.
+    const wall = new ColorRect2D({ id: 'wall', width: 300, height: 200, opacity: 0 });
+    dialog.adoptChild(wall);
+    wall.input = input;
+    move(150, 100);
+    run(20);
+    expect(shownText()).toBe('Coins'); // only drawn over it
+
+    wall.blocksPointerInput = true;
+    run(20);
+    expect(shownText()).toBeNull();
+
+    rect.zIndex = 1; // a guide's marker, lifted over the dialog
+    run(20);
+    expect(shownText()).toBe('Coins');
+    rect.zIndex = 0;
+
+    dialog.adoptChild(icon('price', 0, 0, 'The price').rect);
+    run(20);
+    expect(shownText()).toBe('The price');
+
+    dialog.visible = false;
+    run(20);
+    expect(shownText()).toBe('Coins');
+  });
+
+  it('a control painted over the node takes the mouse from it, a disabled one too', () => {
+    icon('map', 0, 0, 'The map');
+    const button = new Button2D({ id: 'play', width: 80, height: 40, enabled: false });
+    layer.adoptChild(button);
+    button.input = input;
+    move(150, 100);
+    run(20);
+    expect(shownText()).toBeNull();
+
+    button.opacity = 0; // faded out: nothing to point at
+    run(20);
+    expect(shownText()).toBe('The map');
+  });
+
+  it('what the node holds itself does not cover it', () => {
+    const { rect } = icon('card', 0, 0, 'The card');
+    const buy = new Button2D({ id: 'buy', width: 40, height: 20 });
+    rect.adoptChild(buy);
+    buy.input = input;
+    move(150, 100);
+    run(20);
+    expect(shownText()).toBe('The card');
+  });
+
+  it('speaks only where a clipping group shows the node', () => {
+    const shelf = new Group2D({ id: 'shelf', width: 100, height: 40, clipChildren: true });
+    layer.adoptChild(shelf);
+    const { rect } = icon('item', 40, 0, 'An item'); // spans x 10…70, the shelf ends at 50
+    shelf.adoptChild(rect);
+    move(150 + 60, 100);
+    run(20);
+    expect(shownText()).toBeNull();
+    move(150 + 40, 100);
+    run(20);
+    expect(shownText()).toBe('An item');
+  });
+
+  it('a wall cut away by a clipping group covers nothing there', () => {
+    icon('coins', 0, 0, 'Coins'); // spans x -30…30
+    const list = new Group2D({ id: 'list', width: 40, height: 200, clipChildren: true });
+    const row = new ColorRect2D({ id: 'row', width: 200, height: 40, blocksPointerInput: true });
+    layer.adoptChild(list);
+    list.adoptChild(row);
+    row.input = input;
+    move(150 + 10, 100);
+    run(20);
+    expect(shownText()).toBeNull();
+    move(150 + 25, 100);
+    run(20);
+    expect(shownText()).toBe('Coins');
   });
 
   it('hides on a press, and a touch (no hover move) never opens one', () => {
