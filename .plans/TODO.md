@@ -164,11 +164,13 @@ first:
   proof and no known failure. Judge every stamp the page reports by the file table, with
   `isEditorModule` asked after the re-import (a helper no longer imported keeps its old stamp), and
   reload the stale modules before asking again; then look at it in a real tab.
-- **The Windows CI run sometimes ends without a word** (seen in 4 of 40 runs since October: 9f81c95,
-  e482a60, ef008c9, cd4445b): code 1 in the middle of `npm test`, no failed test, no summary; ef008c9
-  passed on a rerun. The likely way (read): vitest leaves at once on an unhandled rejection of its own
-  process, and Windows drops what was written last. `vitest.config.ts` writes at once there now, so
-  the next one should name its cause: start from it.
+- **Ask for Node 24.16 or newer.** Node 24.15.0 on Windows can die on any outgoing connection, without
+  a word (its libuv, fixed in 24.16.0: nodejs/node#62561). It fits the Windows CI runs that broke off
+  silently: six in the middle of `npm test` since October (in five a spec with real connections was
+  running), one in `npm ci`. `.nvmrc` is past it, and the CI log now keeps the real exit code, should
+  one break off again. What we promise still says 24.15: `engines` in the root, `packages/cli` and
+  `packages/create-pix3`, `README.md`, `claude-plugin/skills/new-project/SKILL.md`, `AGENTS.md` of
+  pix3dev/pix3. Raise them together, with a release.
 - **Record mode**: the contact sheet decodes in software, because a Windows laptop's hardware decoder
   gave a green frame; the cut (`export` with `from` / `to`, `preview`) still decodes in hardware. Step
   through a cut on such a machine first.

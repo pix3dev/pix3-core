@@ -1,15 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import { resolve } from 'node:path';
 
-// Windows writes to a pipe later, and vitest exits as soon as something fails inside it: four CI runs
-// of forty ended there with code 1 and not a word. Written at once, the reason stays in the log.
-if (process.platform === 'win32') {
-  for (const stream of [process.stdout, process.stderr]) {
-    const { _handle } = stream as { _handle?: { setBlocking?: (blocking: boolean) => void } };
-    _handle?.setBlocking?.(true);
-  }
-}
-
 export default defineConfig({
   test: {
     environment: 'happy-dom',

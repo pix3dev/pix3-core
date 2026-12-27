@@ -12,8 +12,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        # PowerShell started with -Command (the runner's way) reports a crash of any kind as exit
+        # code 1; with -File the log keeps the code Windows gave.
+        shell: ${{ matrix.os == 'windows-latest' && 'pwsh -File {0}' || 'bash' }}
     steps:
       - uses: actions/checkout@v7
+      # Never 24.15.0: on Windows it can die on any outgoing connection, without a word
+      # (nodejs/node#62561, fixed in 24.16.0).
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
