@@ -310,6 +310,10 @@ export class ScrollContainer2D extends Group2D implements Interactive {
 
   /** three's way to take a node over where it shows: the scroll is in its position already. */
   override attach(object: Object3D): this {
+    // A list that all its rows left for a while takes them back at the scroll it stands at.
+    if (!this.hasScrollableChildren() && this.places.has(object as Node2D)) {
+      this.lastAppliedScrollY = this._scrollY;
+    }
     super.attach(object);
     if (object instanceof Node2D) {
       const { x, y, z } = object.position;

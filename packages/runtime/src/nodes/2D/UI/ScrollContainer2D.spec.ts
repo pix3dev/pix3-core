@@ -746,6 +746,29 @@ describe('ScrollContainer2D with rows placed by the layout', () => {
     }
   });
 
+  it('attach() keeps the rows where they show when all of them were out for some frames', () => {
+    const screenRoot = new Group2D({ id: 'screen', width: 1000, height: 500 });
+    const overlay = new Group2D({ id: 'overlay' });
+    const { list, rows } = flowList({ flow: { enabled: false } });
+    screenRoot.add(list, overlay);
+    rows.forEach((each, i) => (each.position.y = places[i]));
+    frame(screenRoot);
+    list.scrollY = 60;
+    frame(screenRoot);
+    // A shuffle: over the clip, trade places, and back.
+    rows.forEach(each => overlay.attach(each));
+    frame(screenRoot);
+    const shuffled = [...places].reverse();
+    rows.forEach((each, i) => (each.position.y = shuffled[i] + 60));
+    frame(screenRoot);
+    rows.forEach(each => list.attach(each));
+    for (const scroll of [60, 60, 100, 0]) {
+      list.scrollY = scroll;
+      frame(screenRoot);
+      expect(ys(rows)).toEqual(shuffled.map(y => y + scroll));
+    }
+  });
+
   it('a row anchored right after it is put into a scrolled list stands among the others', () => {
     const list = new ScrollContainer2D({ id: 'list', width: 200, height: 100 });
     const top = { enabled: true, horizontalAlign: 'left', verticalAlign: 'top' } as const;
