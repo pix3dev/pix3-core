@@ -664,7 +664,8 @@ class SceneChecker {
       return;
     }
     const { files } = this.env.project;
-    if (mayStartPaths && startsPaths(resTree(files), target)) return;
+    const start = reference.trim().endsWith('/') ? `${target}/` : target;
+    if (mayStartPaths && startsPaths(resTree(files), start)) return;
     const caseMatch = files.find(file => file.toLowerCase() === target.toLowerCase());
     const problem = !files.some(file => file.startsWith(`${target}/`))
       ? 'does not exist in the project'

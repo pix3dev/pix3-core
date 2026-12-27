@@ -173,6 +173,14 @@ describe('scanProject (plan §B.6 item 1)', () => {
         "const mission = (n: number) => `res://missions/${String(n).padStart(2, '0')}.txt`;",
         "const intro = (n: number) => 'res://intro/' + pad(String(n), 2) + '.txt';",
         "const rule = (n: number) => 'res://rules/pages' + '/' + n + '.txt';",
+        "const scroll = (n: number) => 'res://scrolls' + '/' + n + '.txt';",
+        "const twice = (n: number) => 'res://twice/' + '/' + n;",
+        // Named on its own as well: its texts ship all the same.
+        "const MISSIONS = 'res://missions';",
+        // A name that goes on is not the directory called like its start.
+        "const world = (w: string) => `res://worlds/world${w}` + '/tile-' + 1 + '.png';",
+        // No licence, for all its name.
+        "const popup = (kind: string) => 'res://popups/' + kind + '.png';",
         // The full name of a file: what follows makes no other name of it.
         "const fresh = 'res://fresh/a.png' + '?v=1';",
       ].join('\n'),
@@ -215,6 +223,13 @@ describe('scanProject (plan §B.6 item 1)', () => {
       'story/one.md': 'Once',
       'rules/pages/1.txt': 'Once',
       'rules/draft.png': 'not in the directory the path goes on in',
+      'scrolls/1.txt': 'Once',
+      'scrolls/back.png': '1',
+      'twice/1.png': '1',
+      'worlds/world/tile-1.png': '1',
+      'worlds/world2/tile-1.png': '1',
+      'popups/notice.png': '1',
+      'popups/LICENSE.html': 'CC0',
       'fresh/a.png': '1',
       'fresh/b.png': 'nobody names it',
     });
@@ -238,8 +253,11 @@ describe('scanProject (plan §B.6 item 1)', () => {
       'levels/level-1.txt',
       'missions/01.txt',
       'plus/1.svg',
+      'popups/notice.png',
       'rules/pages/1.txt',
       'scenes/main.pix3scene',
+      'scrolls/1.txt',
+      'scrolls/back.png',
       'sheets/v2.1.png',
       'small/1.png',
       'sprites/npc/1.png',
@@ -248,8 +266,11 @@ describe('scanProject (plan §B.6 item 1)', () => {
       'template/1.png',
       'tiles/hex/plain.png',
       'tiles/hex1.png',
+      'twice/1.png',
       'v1.2/1.png',
       'world/1.png',
+      'worlds/world/tile-1.png',
+      'worlds/world2/tile-1.png',
       'yaml/1.png',
     ]);
     expect(scan.warnings).toEqual([]);
@@ -267,6 +288,7 @@ describe('scanProject (plan §B.6 item 1)', () => {
         "const LEVELS = 'res://data/levels';",
         // One level up is another directory, not the one the script names.
         "const nested = (name: string) => 'res://sprites/none/' + name;",
+        "const apart = (name: string) => 'res://sprites/away' + '/' + name + '.png';",
         "const inRoot = (kind: number) => 'res://cell-' + kind + '.png';",
         'const inRootToo = (kind: number) => `res://tile-${kind}.png`;',
       ].join('\n'),
@@ -287,6 +309,7 @@ describe('scanProject (plan §B.6 item 1)', () => {
         'lost/',
         'nowhere',
         'planned/ (.md and .txt notes only, which do not ship)',
+        'sprites/away/',
         'sprites/none/',
         'tile-',
       ].map(path => `Referenced resource not found: res://${path}`)

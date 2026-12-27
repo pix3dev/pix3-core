@@ -14,14 +14,14 @@ export const NOT_A_SOURCE = /\.(?:spec|test)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$|^packa
 const hasFileExtension = (path: string): boolean => /\.[a-zA-Z0-9]+$/.test(path);
 
 /**
- * A note kept beside the art (`sprites/SOURCES.md`, a licence) — AGENTS.md asks for one — or a
- * file with no extension (`.DS_Store`). A directory a script reaches by a path it builds ships its
- * images, not its paperwork.
+ * A note kept beside the art (`sprites/SOURCES.md`, a licence, not `notice.png`) — AGENTS.md asks
+ * for one — or a file with no extension (`.DS_Store`). A directory a script reaches by a path it
+ * builds ships its images, not its paperwork.
  */
 export const isArtNote = (resPath: string): boolean =>
   !hasFileExtension(resPath) ||
   /\.(md|txt)$/i.test(resPath) ||
-  /(^|\/)(LICEN[CS]E|NOTICE|COPYING)[^/]*$/i.test(resPath);
+  /(^|\/)(LICEN[CS]E|NOTICE|COPYING)[^/]*\.(html?|pdf|rtf)$/i.test(resPath);
 
 export interface ResTree {
   readonly files: ReadonlySet<string>;
@@ -49,17 +49,21 @@ export const resTree = (paths: Iterable<string>): ResTree => {
 
 /**
  * Whether a path is one a script can go on building from: a directory that ships, or the start of
- * the names in one (`res://sprites/cell-`). `sprites/card` beside `sprites/cards/` or
- * `sprites/card.png` is neither, but a slip.
+ * the names in one (`res://sprites/cell-`, and with `man-red/body.png` there `res://sprites/man-`).
+ * `sprites/card` beside `sprites/cards/` or `sprites/card.png` is neither, but a slip.
  */
-export const startsPaths = ({ files, directories }: ResTree, path: string): boolean =>
-  directories.has(path) ||
-  (path.includes('/') &&
-    !hasFileExtension(path) &&
-    [...files].some(
-      file =>
-        file.startsWith(path) && /^[^./][^/]*$/.test(file.slice(path.length)) && !isArtNote(file)
-    ));
+export const startsPaths = ({ files, directories }: ResTree, path: string): boolean => {
+  if (directories.has(path.replace(/\/$/, ''))) return true;
+  if (!path.includes('/') || hasFileExtension(path)) return false;
+  const rests = [...files]
+    .filter(file => file.startsWith(path) && !isArtNote(file))
+    .map(file => file.slice(path.length));
+  if (rests.some(rest => /^\.[^./]+$/.test(rest))) return false; // it only lacks its extension
+  const endsInADash = /[-_]$/.test(path);
+  return rests.some(
+    rest => !rest.startsWith('.') && (endsInADash || /^\d/.test(rest) || !rest.includes('/'))
+  );
+};
 
 export interface ResMention {
   /** Without the scheme, up to a quote, a space, `,` or `;`. */
@@ -130,7 +134,7 @@ const writtenTextExtension = (text: string, { start, end }: ResMention): string 
   return /^[^;,]*?(\.(?:txt|md))['"`]/i.exec(written)?.[1];
 };
 
-/** `'res://sprites/npc' + '/' + name`: the path goes on inside. */
+/** What follows `'res://sprites/npc` in `'res://sprites/npc' + '/' + name`. */
 const GOES_INSIDE = /^['"`]\s*\+\s*['"`]\//;
 
 export interface NamedResources {
@@ -145,18 +149,20 @@ export const namedResources = (text: string, tree: ResTree): NamedResources => {
   const paths: string[] = [];
   const nowhere: string[] = [];
   for (const mention of resMentions(text)) {
-    const { path, literal } = mention;
+    const { path, whole } = mention;
     const isFile = tree.files.has(path);
     const onDisk = isFile || tree.directories.has(path);
-    // The name ends here, whatever follows it.
-    const whole = mention.whole || GOES_INSIDE.test(text.slice(mention.end, mention.end + 80));
     if (onDisk || namesFile(mention)) {
       paths.push(path);
       // To the full name of a file a script adds a query or words, no other name.
       if (whole || (isFile && hasFileExtension(path))) continue;
     }
     const isValue = isPathValue(text, mention);
-    if (!(isValue || literal !== path) || HINT_PATH.test(literal)) continue;
+    const isBuilt = mention.literal !== path;
+    if (!(isValue || isBuilt) || HINT_PATH.test(mention.literal)) continue;
+    // `'res://sprites/npc' + '/' + name` is `'res://sprites/npc/' + name`.
+    const goesInside = !isBuilt && GOES_INSIDE.test(text.slice(mention.end, mention.end + 80));
+    const literal = goesInside ? path.replace(/\/?$/, '/') : mention.literal;
     // A directory of notes alone is no start of a name in the one above it.
     const holdsNotes = whole && [...tree.files].some(file => file.startsWith(`${literal}/`));
     // Never the root, which is the whole project.

@@ -620,6 +620,9 @@ describe('level 1: references and prefabs', () => {
           // Or the start of the names there; not with the extension forgotten, nor in the root.
           '      - type: user:Cards',
           '        config: { prefix: res://sprites/cards/c-, bare: res://sprites/cards/a, root: res://c- }',
+          // Of directories as well; what ends in a slash is one, not the start of `coin-gold.png`.
+          '      - type: user:Cards',
+          '        config: { men: res://men/man-, levels: res://men/level, moved: res://men/coin/ }',
           '  - id: u',
           '    type: Sprite2D',
           '    properties:',
@@ -627,7 +630,11 @@ describe('level 1: references and prefabs', () => {
         ].join('\n') + '\n'
       ),
       'sprites/cards/a.png': PNG,
+      'sprites/cards/a-big.png': PNG,
       'sprites/cards/c-1.png': PNG,
+      'men/man-red/body.png': PNG,
+      'men/level1/back.png': PNG,
+      'men/coin-gold.png': PNG,
       'c-1.png': PNG,
       'levels/1.txt': '#..#',
     });
@@ -641,6 +648,7 @@ describe('level 1: references and prefabs', () => {
       'root[1].components[2].config.typo',
       'root[1].components[3].config.bare',
       'root[1].components[3].config.root',
+      'root[1].components[4].config.moved',
       'root[2].properties.texture',
     ]);
     expect(missing[1].fix).toBe('the file is res://sprites/Coin.png (case differs)');

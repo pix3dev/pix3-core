@@ -377,6 +377,7 @@ export const scanProject = async (options: ScanOptions): Promise<ProjectScan> =>
       // fall through
     }
     const inside = resPath.replace(/\/?$/, '/');
+    if ([...assets].some(path => path.startsWith(inside) && resFiles.has(path))) continue;
     const holdsNotes = [...resFiles].some(file => file.startsWith(inside));
     warnings.push(
       `Referenced resource not found: res://${resPath}` +
