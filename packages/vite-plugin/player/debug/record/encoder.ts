@@ -1,4 +1,4 @@
-import type { AudioCodec, InputVideoTrack, Input } from 'mediabunny';
+import type { AudioCodec, Input, InputVideoTrack, VideoSinkDecoderOptions } from 'mediabunny';
 
 import { AUDIO_BITRATE, PREVIEW, previewBitrate, videoBitrate, type Size } from './presets';
 
@@ -164,6 +164,19 @@ export const cutTake = async (
   return { blob, size: { width, height }, fps: cutFps, cut: { from, to }, audio };
 };
 
+/**
+ * A decoder that writes into ordinary memory, where the browser has one: a picture of the hardware's
+ * may be drawn before it is written, and a frame of the sheet came out green.
+ */
+const steadyDecoder = async (
+  mb: typeof import('mediabunny'),
+  track: InputVideoTrack
+): Promise<VideoSinkDecoderOptions> => {
+  const config = await track.getDecoderConfig();
+  const software = { hardwareAcceleration: 'prefer-software' } as const;
+  return config && (await mb.canDecodeVideo('avc', { ...config, ...software })) ? software : {};
+};
+
 const SHEET_FRAMES = 8;
 const SHEET_HEIGHT = 480;
 
@@ -184,7 +197,8 @@ export const sheetOf = async (take: Blob, cut: Partial<Cut>): Promise<Blob> => {
   const g = canvas.getContext('2d');
   if (!g) throw new Error('no 2D canvas for the sheet');
   g.font = '600 16px sans-serif';
-  const sink = new mb.CanvasSink(track, { width, height, fit: 'fill' });
+  const decoderOptions = await steadyDecoder(mb, track);
+  const sink = new mb.CanvasSink(track, { width, height, fit: 'fill', decoderOptions });
   const times = Array.from(
     { length: SHEET_FRAMES },
     (_, i) => from + ((to - from) * (i + 0.5)) / SHEET_FRAMES
