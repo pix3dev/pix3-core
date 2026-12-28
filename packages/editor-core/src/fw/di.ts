@@ -147,7 +147,7 @@ import 'reflect-metadata';
 export function inject<T>(serviceType?: Constructor<T>) {
   return function (target: object, propertyKey: string | symbol) {
     // If no explicit type, use reflect-metadata to get the property type
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // oxlint-disable-next-line typescript/no-explicit-any
     const type = serviceType || (Reflect as any).getMetadata('design:type', target, propertyKey);
     if (!type) {
       throw new Error(

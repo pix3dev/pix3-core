@@ -79,6 +79,7 @@ jobs:
 
       - run: npm ci
       - run: npm run lint
+      - run: npm run format:check
       - run: npm run type-check
       - run: npm test
       # The full check (pack, scan, a scratch 2D project on the tarballs: install, check, smoke,

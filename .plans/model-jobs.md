@@ -198,7 +198,7 @@ Skyways: одно задание на один префаб через весь 
   никаких `git stash/checkout/reset`, не откатывать чужое, точечные правки в общих файлах
   (`usage.ts`, `index.ts`, `render/command.ts`, `kit.spec.ts`, docs, kit).
 - Без коммитов, пока владелец не попросит.
-- Проверка: `npm run lint`, `npm run type-check`, `npx vitest run` по затронутым пакетам,
+- Проверка: `npm run lint`, `npm run format:check`, `npm run type-check`, `npx vitest run` по затронутым пакетам,
   `npm run knip`, сборка CLI (`prepack`-шаги), kit.
 
 ## Ревью плана (2026-11-16)

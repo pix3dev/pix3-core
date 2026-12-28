@@ -282,7 +282,7 @@ export class EditorHostConnection {
         this.sendState();
       },
     };
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    // oxlint-disable-next-line typescript/no-this-alias
     const connection = this;
     this.writer = {
       get id() {

@@ -256,11 +256,11 @@ export class GeometryMesh
   protected override disposeResources(): void {
     try {
       this._geometry?.dispose();
-      // eslint-disable-next-line no-empty
+      // oxlint-disable-next-line no-empty
     } catch {}
     try {
       (this._material as unknown as { dispose?: () => void })?.dispose?.();
-      // eslint-disable-next-line no-empty
+      // oxlint-disable-next-line no-empty
     } catch {}
   }
 
@@ -342,7 +342,7 @@ export class GeometryMesh
     material.needsUpdate = true;
     try {
       (previous as unknown as { dispose?: () => void })?.dispose?.();
-      // eslint-disable-next-line no-empty
+      // oxlint-disable-next-line no-empty
     } catch {}
   }
 
@@ -368,7 +368,7 @@ export class GeometryMesh
     }
     try {
       old?.dispose();
-      // eslint-disable-next-line no-empty
+      // oxlint-disable-next-line no-empty
     } catch {}
   }
 

@@ -61,7 +61,7 @@ describe('clip CRUD', () => {
     const copy = duplicateClip(set, 'walk');
     expect(copy?.name).toBe('walk-2');
     expect(copy?.tracks[0].id).not.toBe(track?.id);
-    expect((copy?.tracks[0] as PropertyTrack).keys).toHaveLength(1);
+    expect((copy?.tracks[0] as PropertyTrack | undefined)?.keys).toHaveLength(1);
   });
 
   it('deletes clips', () => {

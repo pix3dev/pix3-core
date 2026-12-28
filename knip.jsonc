@@ -1,5 +1,5 @@
 // `npm run knip`: unused files, exports, dependencies across the workspaces. Entry points are what
-// a package publishes or a script runs; knip's vitest/vite/eslint/typescript plugins add the specs,
+// a package publishes or a script runs; knip's vitest/vite/oxlint/typescript plugins add the specs,
 // configs and setup files on their own. Every ignore below says why knip cannot see the use.
 //
 // `npm run knip:prod` (`knip --production`): the same graph without specs, so code that only a

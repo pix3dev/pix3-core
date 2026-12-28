@@ -8,6 +8,9 @@
             "DOM",
             "DOM.Iterable"
         ],
+        // Named for Oxlint: its TypeScript 7 does not load `@types` packages by itself, and without
+        // Node's types the promise rules miss every dropped `node:fs` promise.
+        "types": ["node"],
         "skipLibCheck": true,
         "moduleResolution": "bundler",
         "allowImportingTsExtensions": true,

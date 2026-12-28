@@ -160,4 +160,4 @@ sibling is 1500 lines of unscoped Light-DOM globals, one of which was styling
       a `checked` predicate if it is a toggle.
 - [ ] Inspector controls reuse the primitives; icon-only ones have `title` +
       `aria-label`.
-- [ ] `npm run type-check` and `npm run lint` are clean for the touched files.
+- [ ] `npm run type-check`, `npm run lint` and `npm run format:check` are clean for the touched files.

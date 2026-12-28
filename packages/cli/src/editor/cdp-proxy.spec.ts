@@ -317,7 +317,7 @@ describe('two clients on one pipe', () => {
     const page = await connect(port, `/pix3/page/${editor.id}`);
     const evaluated = await page.send('Runtime.evaluate', { expression: 'document.title' });
     expect(evaluated.sessionId).toBeUndefined();
-    const ran = (evaluated.result?.result as { value: { session: string } }).value.session;
+    const ran = (evaluated.result!.result as { value: { session: string } }).value.session;
     expect(chrome.sessions.get(ran)?.targetId).toBe(editor.id);
     const browser = await connect(port);
     await browser.send('Target.closeTarget', { targetId: editor.id });

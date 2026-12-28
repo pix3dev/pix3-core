@@ -1,0 +1,129 @@
+{
+  // `npm run lint`: Oxlint, with the type-aware rules run by `oxlint-tsgolint` (its own TypeScript 7;
+  // `npm run type-check` stays on the repo's `typescript`). It finds the nearest `tsconfig.json` of
+  // each file by itself; a tsconfig has to name its global `types`, since TypeScript 7 no longer loads
+  // every `@types` package, and a type it cannot find silences the type-aware rules.
+  // Formatting is Prettier's alone: `npm run format:check`.
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  // Every rule is named below, so an Oxlint update cannot switch one on or off. The set is ESLint's
+  // and typescript-eslint's `recommended`, which this repo was held to before the move to Oxlint, minus:
+  // - `no-unused-private-class-members`: Oxlint applies it to TypeScript's `private` too and does not
+  //   see a use through a cast (`(component as FadeBehavior).setDelay(…)`). `noUnusedLocals` covers
+  //   both kinds;
+  // - `getter-return`: Oxlint does not run it on TypeScript files.
+  "categories": { "correctness": "off" },
+  "options": { "typeAware": true, "reportUnusedDisableDirectives": "warn" },
+  // Template payloads are TypeScript that compiles against the runtime in a generated project, not
+  // against this repo.
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "packages/create-pix3/templates/*/files/**"],
+  "rules": {
+    "constructor-super": "error",
+    "for-direction": "error",
+    "no-array-constructor": "error",
+    "no-async-promise-executor": "error",
+    "no-case-declarations": "error",
+    "no-class-assign": "error",
+    "no-compare-neg-zero": "error",
+    "no-cond-assign": "error",
+    "no-const-assign": "error",
+    "no-constant-binary-expression": "error",
+    "no-constant-condition": "error",
+    "no-control-regex": "error",
+    "no-debugger": "error",
+    "no-delete-var": "error",
+    "no-dupe-class-members": "error",
+    "no-dupe-else-if": "error",
+    "no-dupe-keys": "error",
+    "no-duplicate-case": "error",
+    "no-empty": "error",
+    "no-empty-character-class": "error",
+    "no-empty-pattern": "error",
+    "no-empty-static-block": "error",
+    "no-ex-assign": "error",
+    "no-extra-boolean-cast": "error",
+    "no-fallthrough": "error",
+    "no-func-assign": "error",
+    "no-global-assign": "error",
+    "no-import-assign": "error",
+    "no-invalid-regexp": "error",
+    "no-irregular-whitespace": ["error", { "skipTemplates": false, "skipRegExps": false }],
+    "no-loss-of-precision": "error",
+    "no-misleading-character-class": "error",
+    "no-new-native-nonconstructor": "error",
+    "no-nonoctal-decimal-escape": "error",
+    "no-obj-calls": "error",
+    "no-prototype-builtins": "error",
+    "no-regex-spaces": "error",
+    "no-self-assign": "error",
+    "no-setter-return": "error",
+    "no-shadow-restricted-names": "error",
+    "no-sparse-arrays": "error",
+    "no-this-before-super": "error",
+    "no-unexpected-multiline": "error",
+    "no-unreachable": "error",
+    "no-unsafe-finally": "error",
+    "no-unsafe-negation": "error",
+    "no-unsafe-optional-chaining": "error",
+    "no-unused-expressions": "error",
+    "no-unused-labels": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "reportVarsOnlyUsedAsTypes": true
+      }
+    ],
+    "no-useless-backreference": "error",
+    "no-useless-catch": "error",
+    "no-useless-escape": "error",
+    "no-with": "error",
+    "require-yield": "error",
+    "use-isnan": "error",
+    "valid-typeof": "error",
+
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-duplicate-enum-values": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-explicit-any": "warn",
+    "typescript/no-extra-non-null-assertion": "error",
+    "typescript/no-misused-new": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-non-null-asserted-optional-chain": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-unsafe-declaration-merging": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/prefer-as-const": "error",
+    "typescript/prefer-namespace-keyword": "error",
+    "typescript/triple-slash-reference": "error",
+
+    // A tree walk that seeds its cursor with `this` is the idiom throughout the node classes
+    // (`getNodeByPath`, ancestor lookups), and a closure that captures the instance needs a name.
+    // Neither is the bug this rule exists to catch, so name the ones we mean rather than
+    // sprinkling disable comments.
+    "typescript/no-this-alias": [
+      "error",
+      {
+        "allowDestructuring": true,
+        "allowedNames": ["current", "root", "node", "runner", "lastContext"]
+      }
+    ],
+
+    // Type-aware promise rules.
+    //
+    // `no-floating-promises` is the one that earns its keep: a promise nobody holds is an error that
+    // vanishes, and in this app it does not even vanish quietly — the editor and the player both
+    // surface `unhandledrejection`, so a dropped rejection reports itself as a phantom runtime error
+    // with no context. Marking a deliberate fire-and-forget with `void` is the whole cost.
+    //
+    // `checksVoidReturn: false` on `no-misused-promises`: an `async` handler passed to
+    // `addEventListener` or a Lit `@click` is the normal idiom here, and flagging it would produce
+    // hundreds of findings about a pattern that is fine.
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": ["error", { "checksVoidReturn": false }],
+    "typescript/await-thenable": "error"
+  }
+}

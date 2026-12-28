@@ -176,7 +176,7 @@ root:
     expect(loader.resolvePendingComponents(graph.rootNodes)).toBe(1);
     const hud = graph.nodeMap.get('hud');
     expect(hud?.components).toHaveLength(1);
-    expect((hud?.components[0] as GameRules).lives).toBe(7);
+    expect((hud?.components[0] as GameRules | undefined)?.lives).toBe(7);
   });
 
   /**

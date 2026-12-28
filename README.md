@@ -97,6 +97,7 @@ Node 24 (`.nvmrc`).
 npm install
 npm test
 npm run lint
+npm run format:check
 npm run type-check
 ```
 
@@ -134,7 +135,7 @@ It runs `npm pack` for every package into a temp dir (each `prepack` builds what
 git push origin main v2.0.0-alpha.N
 ```
 
-`.github/workflows/publish.yml` (npm Trusted Publishing, OIDC: no token, provenance attached by npm) checks that the tag equals the root version, runs `npm ci`, lint, type-check, tests and the full `npm run release:check`, then `npm publish` for each package in dependency order — a prerelease to the package's `publishConfig.tag`, a plain `X.Y.Z` to `latest`. A version already on npm is skipped, so re-running a failed run finishes the publish. Actions → "Publish" → Run workflow is a dry run (`npm publish --dry-run`) unless it runs on a `v*` tag with `dry_run` off. On npmjs.com every package's trusted publisher must be repository `pix3dev/pix3-core`, workflow `publish.yml`, environment `npm` (the GitHub environment `npm` can carry a required reviewer).
+`.github/workflows/publish.yml` (npm Trusted Publishing, OIDC: no token, provenance attached by npm) checks that the tag equals the root version, runs `npm ci`, lint, format:check, type-check, tests and the full `npm run release:check`, then `npm publish` for each package in dependency order — a prerelease to the package's `publishConfig.tag`, a plain `X.Y.Z` to `latest`. A version already on npm is skipped, so re-running a failed run finishes the publish. Actions → "Publish" → Run workflow is a dry run (`npm publish --dry-run`) unless it runs on a `v*` tag with `dry_run` off. On npmjs.com every package's trusted publisher must be repository `pix3dev/pix3-core`, workflow `publish.yml`, environment `npm` (the GitHub environment `npm` can carry a required reviewer).
 
 By hand instead, in dependency order, from a logged-in npm account with 2FA and publish rights on the `@pix3` scope (and on `create-pix3`):
 

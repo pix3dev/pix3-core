@@ -337,7 +337,7 @@ describe('build: html (single file)', () => {
       expect(sizes.compress.enabled).toBe(true);
       if (sizes.compress.enabled) {
         expect(sizes.compress.bundleBytes).toBe(Buffer.byteLength(code, 'utf8'));
-        expect(sizes.compress.base64Bytes).toBe((payload?.[1] as string).length);
+        expect(sizes.compress.base64Bytes).toBe((payload?.[1] as string | undefined)?.length);
         expect(sizes.compress.ratio).toBeLessThan(0.4);
         expect(sizes.compress.savedBytes).toBeGreaterThan(plainBytes * 0.5);
       }

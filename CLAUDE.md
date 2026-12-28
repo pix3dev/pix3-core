@@ -106,9 +106,10 @@ Every doc below is bigger than the answer to any single task. **Locate the ancho
 ## Commands
 
 ```bash
-npm run verify         # what CI runs: lint, type-check, test, release:check --pack-only — before every push (AGENTS.md rule 14)
+npm run verify         # what CI runs: lint, format:check, type-check, test, release:check --pack-only — before every push (AGENTS.md rule 14)
 npm test               # vitest: every package's specs (happy-dom; Node specs opt in per file)
-npm run lint           # eslint over runtime, cli, vite-plugin, editor-core
+npm run lint           # oxlint (.oxlintrc.jsonc, type-aware through oxlint-tsgolint) over runtime, cli, vite-plugin, editor-core
+npm run format:check   # prettier over the same sources (`npm run format` rewrites); not part of lint
 npm run type-check     # tsc per package
 npm run build -w packages/editor-core   # prebuilt editor → dist/ (+ check-dist)
 npm run knip           # unused files / exports / dependencies over the workspaces (knip.jsonc; must stay empty)
@@ -203,7 +204,7 @@ The `ViewportRenderService` rAF loop does **not** paint every frame. A frame ren
 
 ## Conventions worth flagging
 
-- **No `any`.** ESLint flags it (`@typescript-eslint/no-explicit-any: warn`); `strict`, `noUnusedLocals/Parameters`, `noUncheckedSideEffectImports` are all on. Prefix intentionally-unused vars/args with `_`.
+- **No `any`.** Oxlint flags it (`typescript/no-explicit-any: warn`); `strict`, `noUnusedLocals/Parameters`, `noUncheckedSideEffectImports` are all on. Prefix intentionally-unused vars/args with `_`.
 - **Lit components** extend `ComponentBase` from `@/fw`, default to Light DOM, and split styles into a sibling `[component].ts.css` (imported directly for Light DOM, or `?raw` for Shadow DOM).
 - **Theming** via CSS custom properties — accent is `--pix3-accent-color` (#ffcf33) / `--pix3-accent-rgb`; avoid hardcoded colors.
 - **Icons are vector, never emoji.** Every icon/affordance (buttons, status glyphs, list markers) renders through `IconService` (`@/services/editor/IconService`) — inject it and call `getIcon(name, IconSize.SMALL|MEDIUM|LARGE)`, which returns an inline `currentColor` SVG (Feather names + custom SVGs registered there). Do **not** paste emoji (📎 🔑 ✕ ✓ 📄) or Unicode symbol glyphs (↻ ● ⏸) into templates as UI icons — they ignore the theme, render inconsistently across platforms, and don't scale. If the icon you need isn't in Feather, register a custom SVG in `IconService.registerCustomIcons()` rather than reaching for a glyph. (Emoji are fine only inside user-authored _content_ — chat text, asset names — never chrome.) See the `pix3-ui-conventions` skill.

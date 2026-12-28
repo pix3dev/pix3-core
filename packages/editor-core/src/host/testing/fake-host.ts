@@ -108,7 +108,7 @@ export class FakeHost implements EditorHost {
         await this.put(path, encode(data));
     })();
     // The file API below is a plain object whose methods need the fake's maps.
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    // oxlint-disable-next-line typescript/no-this-alias
     const host = this;
     this.files = {
       async read(path) {

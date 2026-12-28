@@ -1101,7 +1101,7 @@ export class ViewportRendererService {
    */
   private resetOrbitInternalState(): void {
     if (!this.orbitControls) return;
-    const oc = this.orbitControls as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const oc = this.orbitControls as any; // oxlint-disable-line typescript/no-explicit-any
     oc.state = -1; // _STATE.NONE
     if (oc._pointers) oc._pointers.length = 0;
     if (oc._pointerPositions) {
