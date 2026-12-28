@@ -101,7 +101,7 @@ npm run format:check
 npm run type-check
 ```
 
-CI runs these checks and the package scan on Linux, Windows and macOS. For changes to the scene
+CI runs these checks and the package scan on Linux and Windows. For changes to the scene
 writer, also run `npm run test:corpus` (requires the sibling `../DeepCore` checkout, or pass a
 project directory with `npm run test:corpus -- <dir>`).
 
