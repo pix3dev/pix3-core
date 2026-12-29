@@ -341,3 +341,113 @@ root:
           width: 160
           height: 160
         children: []
+      # The window of the conversation in dialogues/fire.json. core:DialogueBox finds its parts by
+      # their names; how they look is up to you.
+      - id: dialogue
+        type: Group2D
+        name: Dialogue
+        properties:
+          width: 1500
+          height: 300
+          layout:
+            enabled: true
+            horizontalAlign: center
+            verticalAlign: bottom
+            bottom: 48
+            safeArea: true
+        components:
+          - id: dialogue-box
+            type: core:DialogueBox
+            enabled: true
+            config: { text: Text, speaker: Name, portrait: Portrait, answers: Answers }
+        children:
+          - id: dialogue-back
+            type: ColorRect2D
+            name: Back
+            properties:
+              width: 1500
+              height: 300
+              color: "#10182b"
+              opacity: 0.88
+            children: []
+          - id: dialogue-portrait
+            type: Sprite2D
+            name: Portrait
+            properties:
+              transform: { position: [-610, 0], scale: [1, 1], rotation: 0 }
+              texture: res://sprites/bob.svg
+              width: 200
+              height: 200
+            children: []
+          - id: dialogue-name
+            type: Label2D
+            name: Name
+            properties:
+              transform: { position: [120, 88], scale: [1, 1], rotation: 0 }
+              width: 1160
+              height: 48
+              labelFontSize: 34
+              labelFontWeight: 700
+              labelColor: "#ffd76a"
+              labelAlign: left
+            children: []
+          - id: dialogue-text
+            type: Label2D
+            name: Text
+            properties:
+              transform: { position: [120, -26], scale: [1, 1], rotation: 0 }
+              width: 1160
+              height: 160
+              labelFontSize: 42
+              labelColor: "#ffffff"
+              labelAlign: left
+              labelVAlign: top
+              typewriterSpeed: 45
+            children: []
+          - id: dialogue-answers
+            type: Group2D
+            name: Answers
+            properties:
+              transform: { position: [0, 330], scale: [1, 1], rotation: 0 }
+              width: 760
+              height: 260
+            children:
+              - id: answer-1
+                type: Button2D
+                name: Answer 1
+                properties:
+                  transform: { position: [0, 92], scale: [1, 1], rotation: 0 }
+                  width: 760
+                  height: 76
+                  backgroundColor: "#24314f"
+                  hoverColor: "#324571"
+                  pressedColor: "#1a243b"
+                  labelFontSize: 32
+                  labelColor: "#ffffff"
+                children: []
+              - id: answer-2
+                type: Button2D
+                name: Answer 2
+                properties:
+                  transform: { position: [0, 0], scale: [1, 1], rotation: 0 }
+                  width: 760
+                  height: 76
+                  backgroundColor: "#24314f"
+                  hoverColor: "#324571"
+                  pressedColor: "#1a243b"
+                  labelFontSize: 32
+                  labelColor: "#ffffff"
+                children: []
+              - id: answer-3
+                type: Button2D
+                name: Answer 3
+                properties:
+                  transform: { position: [0, -92], scale: [1, 1], rotation: 0 }
+                  width: 760
+                  height: 76
+                  backgroundColor: "#24314f"
+                  hoverColor: "#324571"
+                  pressedColor: "#1a243b"
+                  labelFontSize: 32
+                  labelColor: "#ffffff"
+                children: []

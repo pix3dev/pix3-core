@@ -183,6 +183,7 @@ effect. Registered in
 | `core:CharacterVisual2D`   | `variant + state → clip` on an `AnimatedSprite2D` with clips named `<variant>.<state>`; `playState`/`setVariant`, `state-finished`          |
 | `core:PlaySound`           | Play a sound when a node signal fires                                                                                                       |
 | `core:Subtitles`           | Write the subtitles of spoken lines into this `Label2D` instead of the standard box (§4 "Lines, voices and subtitles")                      |
+| `core:DialogueBox`         | Window of a conversation (`scene.dialogue`): words, name, portrait and answer buttons below its node (§4 "Conversations")                   |
 | `core:SfxOnSignal`         | Play a **procedural** (asset-free) sound preset when a node signal fires — see §4 "Procedural SFX"                                          |
 | `core:BurstOnSignal`       | Spawn a one-shot 2D particle burst at this node when a signal fires (juice)                                                                 |
 | `core:FreeOnSignal`        | `queueFree` this node when a signal fires on it (e.g. `animation-finished`), after an optional delay — one-shot VFX lifecycle               |
@@ -255,6 +256,19 @@ without a recording lasts as long as it takes to read, so lay the scene out firs
 `scene.subtitles.enabled = false` is the player's choice in the settings (kept in the save),
 `scene.subtitles.addView(fn)` or `core:Subtitles` on a `Label2D` is a look of your own. A whole
 scene to copy from: `npm create pix3 -- --template story`. Spec → "Spoken lines, shots and subtitles".
+
+### Conversations (`scene.dialogue`, `core:DialogueBox`)
+
+Talk that waits for the player: a file `dialogues/<name>.json` of nodes with `lines`
+(`{ speaker, line, if? }`), answers `choices` (`{ line, next?, if?, event? }`), `next`, `event` and
+`cutscene` (`<node>/<clip>`). Lines are the same locale keys as in a cutscene, voices included; the
+portrait is `cast.<speaker>` in the table's `sprites`. **Use:**
+`await this.scene.dialogue.start('res://dialogues/gate.json', { conditions: { hasKey: () => … }, onEvent: e => … }).done`.
+`if` and `event` are names only: the game answers and keeps the state. **Look:** `core:DialogueBox`
+on a node with a `Label2D` called `Text`, and if wanted `Name`, `Portrait`, `Answers` (a node of
+buttons); or a window of your own with `scene.dialogue.onChange(run => …)`. The player's input keeps
+reaching the game: stop your hero while `scene.dialogue.active`. Working one: the `story` template.
+Spec → "Conversations".
 
 ### 2D camera & layers
 

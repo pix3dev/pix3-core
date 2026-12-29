@@ -105,9 +105,16 @@ export const checkCutscenes = (
   plan: LocalizationPlan | null,
   tables: LoadedLocales,
   scenes: ReadonlyMap<string, ParsedYaml>
-): { diagnostics: Diagnostic[]; lineKeys: LabelKeyUse[] } => {
+): {
+  diagnostics: Diagnostic[];
+  lineKeys: LabelKeyUse[];
+  speakers: LabelKeyUse[];
+  clipNames: Set<string>;
+} => {
   const diagnostics: Diagnostic[] = [];
   const lineKeys: LabelKeyUse[] = [];
+  const speakers: LabelKeyUse[] = [];
+  const clipNames = new Set<string>();
   let localizations: ReturnType<typeof localizationsOf> | null = null;
   let brain: boolean | null = null;
 
@@ -141,14 +148,13 @@ export const checkCutscenes = (
               ...['animations', 'clips', clipIndex, 'tracks', trackIndex, 'keys', keyIndex],
             ];
             if (track.kind === 'dialogue' && textOf(key.line)) {
-              const path = [...keyAt, 'line'];
-              lineKeys.push({
-                file,
-                key: textOf(key.line),
-                nodeId,
-                path: formatPath(path),
-                line: parsed.lineOf(path),
-              });
+              const use = (name: 'line' | 'speaker'): LabelKeyUse => {
+                const path = [...keyAt, name];
+                const line = parsed.lineOf(path);
+                return { file, key: textOf(key[name]), nodeId, path: formatPath(path), line };
+              };
+              lineKeys.push(use('line'));
+              if (textOf(key.speaker)) speakers.push(use('speaker'));
             }
             if (track.kind === 'shot') {
               shots += 1;
@@ -177,6 +183,7 @@ export const checkCutscenes = (
       }
 
       clips.forEach((clip, clipIndex) => {
+        clipNames.add(clip.name);
         const clipAt: DocPath = [...at, 'animations', 'clips', clipIndex];
         const cut = new Map<string, string[]>();
         localizations ??= localizationsOf(plan, tables);
@@ -214,5 +221,5 @@ export const checkCutscenes = (
       });
     }
   }
-  return { diagnostics, lineKeys };
+  return { diagnostics, lineKeys, speakers, clipNames };
 };

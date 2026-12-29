@@ -31,7 +31,7 @@ import { formatPath, isRecord, parseYamlWithLines, type DocPath } from './yaml-d
 export const ANIMATION_EXTENSION = '.pix3anim';
 
 /** 1-based line of `path` in a JSON text (JSON is YAML), when it parses as YAML too. */
-const lineFinder = (text: string): ((path: DocPath) => number | undefined) => {
+export const lineFinder = (text: string): ((path: DocPath) => number | undefined) => {
   const parsed = parseYamlWithLines(text);
   return 'errors' in parsed ? () => undefined : path => parsed.lineOf(path);
 };
@@ -693,7 +693,7 @@ export const checkSpriteKeys = (
 };
 
 /**
- * Lines with no text: the subtitle shows the key. `uses` are the lines of the clips; a recording in
+ * Lines with no text: the player reads the key. `uses` are the lines of the clips and conversations; a recording in
  * a table is a line too, whoever says it.
  */
 export const checkLineKeys = (
@@ -720,8 +720,33 @@ export const checkLineKeys = (
         nodeId,
         path,
         line,
-        message: `The line "${key}" has no text in ${tablesNamed(plan)}: its subtitle shows "${key}".`,
+        message: `The line "${key}" has no text in ${tablesNamed(plan)}: the player reads "${key}".`,
         fix: `add "${key}": "<what is said>" to "strings" of ${localeTablePath(plan.defaultLocale)} (and the other locales)`,
+      })
+    );
+};
+
+/** Speakers with no name in the tables (`cast.<speaker>`): the player reads their id. */
+export const checkSpeakers = (
+  plan: LocalizationPlan,
+  tables: LoadedLocales,
+  uses: readonly LabelKeyUse[]
+): Diagnostic[] => {
+  const has = lookup(plan, tables, 'strings');
+  if (!has) return [];
+  const first = new Map<string, LabelKeyUse>();
+  for (const use of uses) if (!first.has(use.key)) first.set(use.key, use);
+  return [...first.values()]
+    .filter(({ key }) => !has(`cast.${key}`))
+    .map(({ file, key, nodeId, path, line }) =>
+      diagnostic({
+        code: 'W_SPEAKER_NAME',
+        file,
+        nodeId,
+        path,
+        line,
+        message: `The speaker "${key}" has no name in ${tablesNamed(plan)}: the player reads "${key}".`,
+        fix: `add "cast.${key}": "<name>" to "strings" of ${localeTablePath(plan.defaultLocale)} (and the other locales)`,
       })
     );
 };

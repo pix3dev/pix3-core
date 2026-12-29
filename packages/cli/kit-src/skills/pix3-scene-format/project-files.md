@@ -266,6 +266,53 @@ Lines, voices, subtitles, cuts and movement are one clip of a `core:AnimationPla
    does so on an open page (`.list()` has the lines at their times). The human has the same in the
    overlay's **Cutscenes** tab, and edits lines, shots and anchors in the editor's Animation panel.
 
+## Add a conversation
+
+Talk that waits for the player, with answers. The `story` starter has a working one too
+(`dialogues/fire.json`, the node `Dialogue` of its scene, `scripts/Intro.ts`).
+
+1. **The file** `dialogues/<name>.json`. Lines are locale keys, speakers short ids, as in a cutscene:
+
+   ```json
+   {
+     "start": "hello",
+     "nodes": {
+       "hello": {
+         "lines": [{ "speaker": "bob", "line": "gate.closed" }],
+         "choices": [
+           { "line": "gate.have-key", "next": "open", "if": "hasKey", "event": "giveKey" },
+           { "line": "gate.leave" }
+         ]
+       },
+       "open": { "lines": [{ "speaker": "bob", "line": "gate.welcome" }] }
+     }
+   }
+   ```
+
+   A node does its `event`, plays its `cutscene` (`"<node>/<clip>"`), says its `lines`, offers its
+   `choices`; without any it goes on to `next`. No `next` is the end. Lines take an `if` too.
+2. **Texts** in every locale's `strings`, names as `cast.<speaker>`; portraits as `cast.<speaker>` in
+   `sprites`; recordings in `voices`.
+3. **The window**: `core:DialogueBox` on a `Group2D` of the HUD with a `Label2D` named `Text`
+   (`typewriterSpeed` types the words) and, if wanted, `Name` (`Label2D`), `Portrait` (`Sprite2D`)
+   and `Answers` (a node with as many `Button2D` as a node has answers). Leave room for the longest
+   text of the longest language.
+4. **Start it** from a script. The game keeps the state; the file only asks and tells by names:
+
+   ```ts
+   await this.scene.dialogue.start('res://dialogues/gate.json', {
+     conditions: { hasKey: () => this.keys > 0 },
+     onEvent: event => {
+       if (event === 'giveKey') this.keys -= 1;
+     },
+   }).done;
+   ```
+
+   Write the path as a literal: that is how the build knows to ship the file. Input still reaches
+   the game: stand still while `scene.dialogue.active`.
+5. `pix3 check` (`E_DIALOGUE`, `W_DIALOGUE_UNREACHABLE`, `E_LOCALE_KEY`, `W_SPEAKER_NAME`), then go
+   through every answer on the page, with each condition both ways.
+
 ## `pix3project.yaml`
 
 The manifest. Change a key only when the human asks for that setting (or a recipe above says

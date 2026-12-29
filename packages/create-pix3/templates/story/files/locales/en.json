@@ -10,9 +10,20 @@
     "intro.promised": "I said I would.",
     "intro.found": "And did you find it?",
     "intro.look": "Look up.",
-    "intro.beautiful": "It is beautiful."
+    "intro.beautiful": "It is beautiful.",
+    "fire.ask": "Well? Ask me.",
+    "fire.what": "What is it?",
+    "fire.may-wish": "May I make a wish?",
+    "fire.enough": "Nothing. Let us just sit.",
+    "fire.first": "The first star of the winter.",
+    "fire.every": "You say that every year.",
+    "fire.heard": "Look, it blinked. It heard me.",
+    "fire.warm": "Then move closer. It is warm here."
   },
-  "sprites": {},
+  "sprites": {
+    "cast.ann": "res://sprites/ann.svg",
+    "cast.bob": "res://sprites/bob.svg"
+  },
   "voices": {
     "intro.back": {
       "file": "res://audio/voice/back.wav",

@@ -34,6 +34,7 @@ import {
   checkAnimationFile,
   checkLabelKeys,
   checkLineKeys,
+  checkSpeakers,
   checkLocaleParity,
   checkLocaleTables,
   checkScriptKeys,
@@ -46,6 +47,7 @@ import { checkManifestExport } from './manifest-export.ts';
 import { checkStorageNamespace } from './storage-namespace.ts';
 import type { ParsedYaml } from './yaml-doc.ts';
 import { checkCutscenes } from './cutscenes.ts';
+import { checkDialogues } from './dialogues.ts';
 import { checkPixels } from './pixels.ts';
 
 export interface ValidateOptions {
@@ -283,7 +285,11 @@ export const validateProject = async (options: ValidateOptions): Promise<Validat
     tables?.tables ?? new Map(),
     parsedScenes
   );
-  diagnostics.push(...cutscenes.diagnostics);
+  // Files of their own that name clips of any scene: on whole-project runs, as the tables.
+  const dialogues = wholeProject
+    ? checkDialogues(project, cutscenes.clipNames)
+    : { diagnostics: [], lineKeys: [], speakers: [] };
+  diagnostics.push(...cutscenes.diagnostics, ...dialogues.diagnostics);
   if (localization && tables) {
     // The tables themselves (with the images their `sprites` name) and the keys the scripts pass
     // on whole-project runs (as W_UNUSED_ASSET); the keys of the scenes checked on every run.
@@ -296,7 +302,13 @@ export const validateProject = async (options: ValidateOptions): Promise<Validat
     const labelKeys = all.flatMap(result => result.labelKeys);
     diagnostics.push(...checkLabelKeys(localization, tables.tables, labelKeys));
     diagnostics.push(
-      ...checkLineKeys(localization, tables.tables, cutscenes.lineKeys, wholeProject)
+      ...checkLineKeys(
+        localization,
+        tables.tables,
+        [...cutscenes.lineKeys, ...dialogues.lineKeys],
+        wholeProject
+      ),
+      ...checkSpeakers(localization, tables.tables, [...cutscenes.speakers, ...dialogues.speakers])
     );
     const spriteKeys = all.flatMap(result => result.spriteKeys);
     diagnostics.push(...checkSpriteKeys(localization, tables.tables, spriteKeys));

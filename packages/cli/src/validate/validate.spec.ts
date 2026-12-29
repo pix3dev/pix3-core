@@ -1935,10 +1935,44 @@ describe('level 1: cutscenes', () => {
       ],
     };
     const report = await check({
-      'locales/en.json': locale({ a: 'One', b: 'Two' }),
+      'locales/en.json': locale({ a: 'One', b: 'Two', 'cast.ann': 'Ann' }),
       'scenes/a.pix3scene': cutscene(clip),
     });
     expect(report.diagnostics).toEqual([]);
+  });
+
+  it('conversations: links, nodes nobody comes to, clips, texts and names', async () => {
+    const talk = {
+      nodes: {
+        a: { lines: [{ line: 'a', speaker: 'ann' }], choices: [{ line: 'lost', next: 'c' }] },
+        b: { cutscene: 'stage/outro' },
+      },
+    };
+    const files = {
+      'locales/en.json': locale({ a: 'One' }),
+      'scenes/a.pix3scene': cutscene({}),
+      'dialogues/bad.json': '{',
+      'dialogues/gate.json': JSON.stringify(talk, null, 2),
+    };
+    const report = await check(files);
+    find(report, 'E_DIALOGUE');
+    find(report, 'W_DIALOGUE_UNREACHABLE');
+    find(report, 'W_SPEAKER_NAME');
+    expect(report.diagnostics.map(d => [d.code, d.file, d.path]).sort()).toEqual([
+      ['E_DIALOGUE', 'dialogues/bad.json', undefined],
+      ['E_DIALOGUE', 'dialogues/gate.json', 'nodes.a.choices[0].next'],
+      ['E_DIALOGUE', 'dialogues/gate.json', 'nodes.b.cutscene'],
+      ['E_LOCALE_KEY', 'dialogues/gate.json', 'nodes.a.choices[0].line'],
+      ['W_DIALOGUE_UNREACHABLE', 'dialogues/gate.json', 'nodes.b'],
+      ['W_SPEAKER_NAME', 'dialogues/gate.json', 'nodes.a.lines[0].speaker'],
+    ]);
+    const good = { nodes: { a: { cutscene: 'stage/intro', lines: [{ line: 'a' }] } } };
+    const clean = await check({
+      'locales/en.json': files['locales/en.json'],
+      'scenes/a.pix3scene': files['scenes/a.pix3scene'],
+      'dialogues/gate.json': JSON.stringify(good),
+    });
+    expect(codesOf(clean)).toEqual([]);
   });
 
   it('E_CLIP_SHOT: a camera that is not there, not a virtual one, or nobody to look through it', async () => {

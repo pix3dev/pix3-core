@@ -1,0 +1,27 @@
+{
+  "start": "ask",
+  "nodes": {
+    "ask": {
+      "lines": [{ "speaker": "bob", "line": "fire.ask" }],
+      "choices": [
+        { "line": "fire.what", "next": "star" },
+        { "line": "fire.may-wish", "next": "wish", "if": "mayWish", "event": "wish" },
+        { "line": "fire.enough", "next": "bye" }
+      ]
+    },
+    "star": {
+      "lines": [
+        { "speaker": "bob", "line": "fire.first" },
+        { "speaker": "ann", "line": "fire.every" }
+      ],
+      "next": "ask"
+    },
+    "wish": {
+      "lines": [{ "speaker": "ann", "line": "fire.heard" }],
+      "next": "ask"
+    },
+    "bye": {
+      "lines": [{ "speaker": "bob", "line": "fire.warm" }]
+    }
+  }
+}

@@ -45,7 +45,7 @@ install).
 
 `pix3 new` is what `npm create pix3` runs: the `base` layer of `packages/create-pix3/templates/`
 (package.json, vite.config.ts with `pix3()`, index.html, src/main.ts, tsconfig.json, gitignore,
-README.md) plus the `2d` or `3d` layer (one empty entry scene) or `story` (a 3D scene with voiced lines, subtitles and shots), `{{PROJECT_NAME}}` /
+README.md) plus the `2d` or `3d` layer (one empty entry scene) or `story` (a 3D scene with voiced lines, subtitles, shots and a conversation), `{{PROJECT_NAME}}` /
 `{{PACKAGE_NAME}}` / `{{PIX3_VERSION}}` substituted, `pix3project.yaml` generated (with
 `storage.namespace`: the name as a slug plus four random hex digits — the key of the game's save,
 `pix3:<namespace>:save`), then the agent kit. There are no game mechanics in it. Record: `.plans/done/templates.md`.
@@ -183,7 +183,7 @@ see: the default or fallback locale's table not loading means every `labelKey` s
 | `W_LOCALE_PLURAL_OTHER` | warning | in any table, a plural with neither `<key>.other` nor `<key>`: a count no form covers falls through `trPlural` to the fallback's text or the key |
 | `W_LOCALE_UNTRANSLATED` | warning | another locale's text, past 3 letters (`{param}` tokens not counted), is the default's word for word in two words or more (one word is too often the same: Taxi, Radio), or is in the default locale's script and none of its own (Cyrillic in `en`). A key meant to stay — a brand name — goes in that table's `"$meta": { "sameAsDefault": ["key"] }`; a `sameAsDefault` that is not a list of keys is a `W_LOCALE_JSON`. Text a script draws without `tr()` is not seen |
 | `E_MISSING_LOCALE_SPRITE` | error | an image a table's `sprites` names does not exist — in any locale: the table wins over a node's own texture, so its keyed nodes draw nothing in that locale; an `.svg` gets `E_SVG_*`, on the table at `sprites.<key>` |
-| `E_LOCALE_KEY` | error | a `labelKey` (on a node or an instance), a `line` of a clip's dialogue track or a key of a table's `voices` with no text — the key shows on the screen |
+| `E_LOCALE_KEY` | error | a `labelKey` (on a node or an instance), a `line` of a clip's dialogue track or of a conversation, or a key of a table's `voices` with no text — the key shows on the screen |
 | `E_MISSING_VOICE` | error | a recording a table's `voices` names does not exist — the line is silent |
 | `W_VOICE_SECONDS` | warning | a WAV is more than 0.1 s longer or shorter than the `seconds` its entry says — what is anchored to the line comes too early or too late (other formats are not measured) |
 | `E_CLIP_ANCHOR` | error | a key of a `core:AnimationPlayer` clip, or its `end`, is anchored to a line the clip does not have, or to one that waits for it in a circle |
@@ -191,6 +191,9 @@ see: the default or fallback locale's table not loading means every `labelKey` s
 | `W_CLIP_CUTS_LINE` | warning | a clip is over before one of its lines is, with the locales where it is — give it an `end` on that line |
 | `E_LOCALE_SCRIPT_KEY` | error | a key a script passes as a string literal to `tr` / `setTextKey` / `trPlural` with no text — the game shows the key (`trPlural`: neither `<key>.other` nor `<key>`, its last two steps). Every `.ts`/`.js` of the project but specs, tests and declarations (`*.spec.ts`, `*.test.ts`, `*.d.ts` — the project-script rule's exclusions, `PROJECT_SCRIPT_EXCLUDE_PATTERN`); the same scan as the editor's Localization Scan (`scanScriptLocalizationKeys` in the runtime). A computed key — a variable, an interpolated template — is skipped |
 | `E_LOCALE_SPRITE_KEY` / `W_LOCALE_SPRITE_KEY` | error / warning | a `Sprite2D` `textureKey`, a `Button2D` `stateTextureKeys.<state>` (`texture<State>Key` on an instance) or a script's `trSprite('…')` with no `sprites` entry: an error for a `Sprite2D` with no `texture` of its own (it draws nothing), a warning otherwise (its own texture in every locale; a button keeps its skin; `trSprite` returns null) |
+| `W_SPEAKER_NAME` | warning | a `speaker` of a line has no string `cast.<speaker>` — the id is shown for the name |
+| `E_DIALOGUE` | error | a conversation (`dialogues/**/*.json`) is not JSON or not of the shape, a `next` or `start` names no node, or a `cutscene` names a clip no `core:AnimationPlayer` has. Read with the runtime's own `readConversation` |
+| `W_DIALOGUE_UNREACHABLE` | warning | nothing leads to a node of a conversation from its start |
 
 The tables, their images and the scripts' keys are checked on whole-project runs (as
 `W_UNUSED_ASSET`); the keys a scene sets on every run. Nothing is said about keys when the project

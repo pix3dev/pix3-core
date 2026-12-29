@@ -17,6 +17,7 @@ import { TooltipBehavior } from './TooltipBehavior';
 import { RadialProgressBehavior } from './RadialProgressBehavior';
 import { PlaySoundBehavior } from './PlaySoundBehavior';
 import { SubtitlesBehavior } from './SubtitlesBehavior';
+import { DialogueBoxBehavior } from './DialogueBoxBehavior';
 import { SfxOnSignalBehavior } from './SfxOnSignalBehavior';
 import { BurstOnSignalBehavior } from './BurstOnSignalBehavior';
 import { FreeOnSignalBehavior } from './FreeOnSignalBehavior';
@@ -148,6 +149,16 @@ export function registerBuiltInScripts(registry: ScriptRegistry): void {
     category: 'UI',
     componentClass: SubtitlesBehavior,
     keywords: ['subtitles', 'dialogue', 'voice', 'cutscene', 'captions'],
+  });
+
+  registry.registerComponent({
+    id: 'core:DialogueBox',
+    displayName: 'Dialogue Box',
+    description:
+      'The window of a conversation (scene.dialogue): the words, who says them, the answers',
+    category: 'UI',
+    componentClass: DialogueBoxBehavior,
+    keywords: ['dialogue', 'conversation', 'talk', 'npc', 'answers', 'choices', 'portrait'],
   });
 
   registry.registerComponent({

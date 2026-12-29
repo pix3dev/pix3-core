@@ -247,6 +247,22 @@ export const DIAGNOSTIC_CODES = {
     level: 1,
     summary: 'a clip is over, in some locale, before a line of it has been said',
   },
+  E_DIALOGUE: {
+    severity: 'error',
+    level: 1,
+    summary:
+      'a conversation (dialogues/*.json) does not read, leads to a node that is not there, or plays a clip nobody has',
+  },
+  W_DIALOGUE_UNREACHABLE: {
+    severity: 'warning',
+    level: 1,
+    summary: 'nothing leads to a node of a conversation',
+  },
+  W_SPEAKER_NAME: {
+    severity: 'warning',
+    level: 1,
+    summary: 'who says a line has no name (cast.<speaker>) in the locale table — the id is shown',
+  },
   E_LOCALE_SCRIPT_KEY: {
     severity: 'error',
     level: 1,

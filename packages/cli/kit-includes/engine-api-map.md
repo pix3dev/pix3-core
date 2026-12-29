@@ -77,6 +77,8 @@ the rest. Everything named exists and is exported from `@pix3/runtime`; search t
 - Cutscenes: `scene.cutscene.playCinematic(id, {…})`; lines of a dialogue track show in
   `scene.subtitles` (`enabled`, `current`, `show(line, speaker)`, `addView(fn)`); camera blends via `core:CameraBrain` +
   `VirtualCamera3D`.
+- Conversations with answers: `scene.dialogue.start('res://dialogues/x.json', { conditions, onEvent })`
+  (`active`, `onChange(view)`), drawn by `core:DialogueBox`.
 - Multiplayer: `scene.network`, `scene.netNodes`, `core:NetworkedNode`,
   `core:ReplicatedTransform` (only when the brief says multiplayer).
 

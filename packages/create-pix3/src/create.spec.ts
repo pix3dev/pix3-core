@@ -84,7 +84,12 @@ describe('npm create pix3', () => {
 
   it('--template story: a talking scene with its lines and voices', () => {
     expect(create(['tale', '--template', 'story']).status).toBe(0);
-    for (const file of ['scripts/Intro.ts', 'locales/ru.json', 'audio/voice/back.wav'])
+    for (const file of [
+      'scripts/Intro.ts',
+      'dialogues/fire.json',
+      'locales/ru.json',
+      'audio/voice/back.wav',
+    ])
       expect(existsSync(join(scratch, 'tale', file)), file).toBe(true);
   }, 120_000);
 

@@ -14,6 +14,7 @@ import { JuiceApi } from './JuiceApi';
 import { TweenApi, type TweenEndReason } from './TweenApi';
 import { AudioApi } from './AudioApi';
 import { CutsceneApi } from './CutsceneApi';
+import { DialogueApi } from './DialogueApi';
 import { AppApi } from './AppApi';
 import { HapticsApi } from './HapticsApi';
 import { GameStorage, type StorageOpenOptions } from './GameStorage';
@@ -183,6 +184,7 @@ export class SceneService {
   private inertLocalization: LocalizationService | null = null;
   private cutsceneApi: CutsceneApi | null = null;
   private subtitlesApi: SubtitlesApi | null = null;
+  private dialogueApi: DialogueApi | null = null;
   /** By the clip player that shows it, the last one set at the end. */
   private readonly shots = new Map<object, SceneShot>();
   private gameStorage: GameStorage | null = null;
@@ -516,6 +518,15 @@ export class SceneService {
   }
 
   /**
+   * Conversations with answers, from files `dialogues/<name>.json`; `core:DialogueBox` draws them.
+   * Example: `await this.scene.dialogue.start('res://dialogues/gate.json').done`.
+   */
+  get dialogue(): DialogueApi {
+    this.dialogueApi ??= new DialogueApi(this);
+    return this.dialogueApi;
+  }
+
+  /**
    * @internal The shot of a clip (`core:AnimationPlayer`): its `core:CameraBrain` shows this virtual
    * camera whatever the priorities. The last player to set one has it; when it lets go, the one before.
    */
@@ -530,12 +541,14 @@ export class SceneService {
   }
 
   /**
-   * Hard-stop any active cutscene without lazily creating the API. Called by
+   * Hard-stop any active conversation and cutscene without lazily creating the API. Called by
    * `SceneRunner.stop()` early in teardown so the director's rAF handles, DOM
    * bars, skip listeners and input lock are released while the graph is still
    * live.
    */
   cancelActiveCutscene(): void {
+    // First: a conversation goes on when its cutscene ends.
+    this.dialogueApi?.clear();
     this.cutsceneApi?.stopAll('stopped');
     this.subtitlesApi?.clear();
     this.shots.clear();

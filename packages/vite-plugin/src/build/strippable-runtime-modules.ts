@@ -104,6 +104,10 @@ export const STRIPPABLE_RUNTIME_MODULES: readonly StrippableRuntimeModule[] = [
     keepWhenMentioned: ['SubtitlesBehavior', 'core:Subtitles'],
   },
   {
+    modulePath: 'behaviors/DialogueBoxBehavior',
+    keepWhenMentioned: ['DialogueBoxBehavior', 'core:DialogueBox'],
+  },
+  {
     modulePath: 'behaviors/SfxOnSignalBehavior',
     keepWhenMentioned: ['SfxOnSignalBehavior', 'core:SfxOnSignal'],
   },
@@ -211,7 +215,21 @@ export const STRIPPABLE_RUNTIME_MODULES: readonly StrippableRuntimeModule[] = [
   {
     modulePath: 'core/CutsceneApi',
     keepWhenMentioned: ['cutscene', 'CutsceneApi'],
+    // A conversation (`core/DialogueApi`, by the names `core/conversation` reads) plays one only when
+    // its file has a `"cutscene"`, and the file is one of the sources read for names.
+    lazyValueImporters: ['core/SceneService', 'core/DialogueApi', 'core/conversation'],
+  },
+  // `scene.dialogue`: a conversation that plays a cutscene says so in its file (`"cutscene"`).
+  {
+    modulePath: 'core/DialogueApi',
+    keepWhenMentioned: ['dialogue', 'DialogueApi', 'core:DialogueBox'],
+    importers: ['behaviors/DialogueBoxBehavior'],
     lazyValueImporters: ['core/SceneService'],
+  },
+  {
+    modulePath: 'core/conversation',
+    keepWhenMentioned: ['readConversation'],
+    importers: ['core/DialogueApi'],
   },
   {
     modulePath: 'behaviors/CameraBrainBehavior',

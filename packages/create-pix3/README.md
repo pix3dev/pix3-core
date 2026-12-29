@@ -33,7 +33,8 @@ npm run build   # dist/index.html, one self-contained file
     one empty `files/scenes/main.pix3scene` (2D: a stretched `Group2D` root, a background and `design-area` — the design size, centred in
     the screen's safe area, where the HUD and the game go;
     3D: camera, key light, ambient);
-  - `story/` — the scene, `scripts/Intro.ts` (a tap plays the cutscene), `locales/en.json` with the
+  - `story/` — the scene, `scripts/Intro.ts` (a tap plays the cutscene, then the
+    conversation `dialogues/fire.json`), `locales/en.json` with the
     `voices` and `locales/ru.json`, `audio/voice/*.wav` (mumbled stand-ins, 40 KB together).
 
   Placeholders: `{{PROJECT_NAME}}`, `{{PACKAGE_NAME}}` (npm-safe slug), `{{PIX3_VERSION}}` (the
