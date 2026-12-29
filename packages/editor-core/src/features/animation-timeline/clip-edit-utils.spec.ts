@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   normalizeKeyframeAnimationSet,
+  readingSeconds,
   type AudioTrack,
+  type DialogueTrack,
   type EventTrack,
   type PropertyTrack,
 } from '@pix3/runtime';
@@ -13,9 +15,15 @@ import {
   deleteClip,
   deleteKeys,
   duplicateClip,
+  editAsPlayed,
+  findTrack,
+  followNearestLine,
+  linesToFollow,
   moveKeys,
   removeTrack,
   renameClip,
+  renameLine,
+  setClipDuration,
   setKeyEasing,
   setTrackEnabled,
   upsertAudioKey,
@@ -188,5 +196,119 @@ describe('keys', () => {
     expect(setKeyEasing(track, 0.5, 'bounceOut')).toBe(true);
     expect(track.keys[1].easing).toBe('bounceOut');
     expect(setKeyEasing(track, 0.42, 'bounceOut')).toBe(false);
+  });
+});
+
+describe('editAsPlayed: keys that go along with spoken lines', () => {
+  // Without locales a line is its own text; "ab" takes `ab` seconds to read.
+  const ab = readingSeconds('ab');
+  const talk = () => {
+    const set = normalizeKeyframeAnimationSet({
+      clips: [
+        {
+          name: 'talk',
+          duration: 9,
+          end: { line: 'cd', edge: 'end', offset: 1 },
+          tracks: [
+            {
+              id: 'lines',
+              kind: 'dialogue',
+              keys: [
+                { time: 1, line: 'ab', speaker: 'ann' },
+                { time: 2, line: 'cd', anchor: { line: 'ab', edge: 'end', offset: 0.5 } },
+              ],
+            },
+            {
+              id: 'cues',
+              kind: 'event',
+              keys: [{ time: 3, signal: 'door', anchor: { line: 'cd', edge: 'start', offset: 0 } }],
+            },
+          ],
+        },
+      ],
+    });
+    const clip = set.clips[0];
+    const lines = findTrack(clip, 'lines') as DialogueTrack;
+    const cues = findTrack(clip, 'cues') as EventTrack;
+    return { clip, lines, cues };
+  };
+  const cd = 1 + ab + 0.5;
+
+  it('an anchored key that is moved keeps its line, at another offset; the rest is as written', () => {
+    const { clip, lines, cues } = talk();
+    editAsPlayed(clip, () => moveKeys(cues, [cd], 0.25));
+    expect(cues.keys[0].anchor).toEqual({ line: 'cd', edge: 'start', offset: 0.25 });
+    expect(lines.keys[1]).toMatchObject({ time: 2, anchor: { offset: 0.5 } });
+    expect(clip).toMatchObject({ duration: 9, end: { offset: 1 } });
+  });
+
+  it('what follows a line moves along with it, moved together with it too', () => {
+    const { clip, lines, cues } = talk();
+    editAsPlayed(clip, () => moveKeys(lines, [1], 1));
+    expect(lines.keys.map(key => key.time)).toEqual([2, 2]);
+    expect(cues.keys[0]).toMatchObject({ time: 3, anchor: { offset: 0 } });
+    editAsPlayed(clip, () => {
+      moveKeys(lines, [cd + 1], 0.25);
+      moveKeys(cues, [cd + 1], 0.25);
+    });
+    expect(lines.keys[1].anchor?.offset).toBe(0.75);
+    expect(cues.keys[0].anchor?.offset).toBe(0);
+  });
+
+  it('without its line a key goes along with what the line went along with, else stays in place', () => {
+    const { clip, lines, cues } = talk();
+    editAsPlayed(clip, () => deleteKeys(lines, [cd]));
+    expect(cues.keys[0].anchor).toEqual({ line: 'ab', edge: 'end', offset: 0.5 });
+    editAsPlayed(clip, () => deleteKeys(lines, [1]));
+    expect(cues.keys[0]).toEqual({ time: Number(cd.toFixed(3)), signal: 'door', args: '' });
+    expect(clip.end).toBeUndefined();
+    expect(clip.duration).toBeCloseTo(cd + ab + 1, 3);
+  });
+
+  it('the length of a clip that ends with a line is the offset from it', () => {
+    const { clip } = talk();
+    editAsPlayed(clip, draft => setClipDuration(draft, cd + ab + 2));
+    expect(clip.end?.offset).toBe(2);
+    expect(clip.duration).toBeCloseTo(cd + ab + 2, 3);
+  });
+
+  it('a key takes the nearest moment before it, never of a line that waits for it', () => {
+    const { clip, lines } = talk();
+    editAsPlayed(clip, draft => {
+      const track = addEventTrack(draft);
+      track.keys.push({ time: 1.4, signal: 'nod', args: '' });
+      expect(followNearestLine(draft, track.keys[0])).toBe(true);
+      expect(linesToFollow(draft, lines.keys[0])).toEqual([]);
+      expect(followNearestLine(draft, lines.keys[0])).toBe(false);
+    });
+    expect(clip.tracks[2].keys[0].anchor).toEqual({ line: 'ab', edge: 'start', offset: 0.4 });
+  });
+
+  it('a renamed line keeps its followers', () => {
+    const { clip, cues } = talk();
+    renameLine(clip, 'lines', cd, 'xyz');
+    expect(cues.keys[0].anchor).toEqual({ line: 'xyz', edge: 'start', offset: 0 });
+    expect(clip.end?.line).toBe('xyz');
+  });
+
+  it('of a line said twice only the one asked for is renamed, and the first keeps the followers', () => {
+    const { clip, lines, cues } = talk();
+    lines.keys.push({ time: 8, line: 'cd', speaker: '' });
+    renameLine(clip, 'lines', 8, 'xyz');
+    expect(lines.keys.map(key => key.line)).toEqual(['ab', 'cd', 'xyz']);
+    expect(cues.keys[0].anchor?.line).toBe('cd');
+  });
+
+  it('a line moved onto the old place of the one after it does not push that one out', () => {
+    const { clip, lines } = talk();
+    editAsPlayed(clip, () => moveKeys(lines, [1], cd - 1));
+    expect(lines.keys.map(key => key.line).sort()).toEqual(['ab', 'cd']);
+  });
+
+  it('lines that wait for each other can be deleted', () => {
+    const { clip, lines, cues } = talk();
+    lines.keys[0].anchor = { line: 'cd', edge: 'end', offset: 0 };
+    editAsPlayed(clip, () => lines.keys.splice(0));
+    expect(cues.keys[0].anchor).toBeUndefined();
   });
 });

@@ -6,7 +6,13 @@
  */
 
 import type { LocalizationService } from '../core/localization/LocalizationService';
-import type { DialogueKeyframe, DialogueTrack, KeyAnchor, KeyframeClip } from './keyframe-types';
+import type {
+  ClipTrack,
+  DialogueKeyframe,
+  DialogueTrack,
+  KeyAnchor,
+  KeyframeClip,
+} from './keyframe-types';
 import { MIN_CLIP_DURATION } from './keyframe-types';
 
 /** A spoken line at its place in the clip. */
@@ -55,60 +61,72 @@ export const hasSpokenTiming = (clip: KeyframeClip): boolean =>
       (track.keys as readonly { anchor?: KeyAnchor }[]).some(key => key.anchor !== undefined)
   );
 
+/** What has a place in time: a key, or the end of a clip. */
+interface Placed {
+  time: number;
+  anchor?: KeyAnchor;
+}
+
+/** The keys lines are anchored to by: a line said twice in a clip, by its first place. */
+export const lineKeysOf = (clip: KeyframeClip): Map<string, DialogueKeyframe> => {
+  const keys = new Map<string, DialogueKeyframe>();
+  for (const track of clip.tracks) {
+    if (!isDialogue(track)) continue;
+    for (const key of track.keys) if (!keys.has(key.line)) keys.set(key.line, key);
+  }
+  return keys;
+};
+
+/** When a key of `clip` happens: its own `time`, or the moment of the line it goes along with. */
+export function keyTimes(
+  clip: KeyframeClip,
+  secondsOf: (line: string) => number,
+  problems: TimelineProblem[] = []
+): (key: Placed) => number {
+  const keys = lineKeysOf(clip);
+  const known = new Map<Placed, number>();
+  const onTheWay = new Set<Placed>();
+
+  const place = (key: Placed): number => {
+    const { anchor } = key;
+    if (!anchor) return key.time;
+    const target = keys.get(anchor.line);
+    if (!target || onTheWay.has(target)) {
+      problems.push({ kind: target ? 'cycle' : 'unknown-line', line: anchor.line });
+      return key.time;
+    }
+    const start = timeOf(target);
+    const moment = anchor.edge === 'end' ? start + secondsOf(anchor.line) : start;
+    return Math.max(0, moment + anchor.offset);
+  };
+  const timeOf = (key: Placed): number => {
+    const before = known.get(key);
+    if (before !== undefined) return before;
+    onTheWay.add(key);
+    const time = place(key);
+    onTheWay.delete(key);
+    known.set(key, time);
+    return time;
+  };
+  return timeOf;
+}
+
 export function resolveClipTimeline(
   clip: KeyframeClip,
   secondsOf: (line: string) => number
 ): ClipTimeline {
   if (!hasSpokenTiming(clip)) return { clip, lines: [], problems: [] };
 
-  // A line said twice in a clip is anchored to by its first place.
-  const keys = new Map<string, DialogueKeyframe>();
-  for (const track of clip.tracks) {
-    if (!isDialogue(track)) continue;
-    for (const key of track.keys) if (!keys.has(key.line)) keys.set(key.line, key);
-  }
-
   const problems: TimelineProblem[] = [];
-  const starts = new Map<DialogueKeyframe, number>();
-  const onTheWay = new Set<DialogueKeyframe>();
-
-  const at = (key: { time: number; anchor?: KeyAnchor }): number => {
-    const { anchor } = key;
-    if (!anchor) return key.time;
-    const target = keys.get(anchor.line);
-    if (!target) {
-      problems.push({ kind: 'unknown-line', line: anchor.line });
-      return key.time;
-    }
-    if (onTheWay.has(target)) {
-      problems.push({ kind: 'cycle', line: anchor.line });
-      return key.time;
-    }
-    const start = startOf(target);
-    const moment = anchor.edge === 'end' ? start + secondsOf(anchor.line) : start;
-    return Math.max(0, moment + anchor.offset);
-  };
-  const startOf = (key: DialogueKeyframe): number => {
-    const known = starts.get(key);
-    if (known !== undefined) return known;
-    onTheWay.add(key);
-    const start = at(key);
-    onTheWay.delete(key);
-    starts.set(key, start);
-    return start;
-  };
-
-  const place = <K extends { time: number; anchor?: KeyAnchor }>(source: readonly K[]): K[] =>
-    source.map(key => ({ ...key, time: at(key) })).sort((a, b) => a.time - b.time);
-
+  const timeOf = keyTimes(clip, secondsOf, problems);
   const lines: TimedLine[] = [];
   const tracks = clip.tracks.map(track => {
-    if (!isDialogue(track)) return { ...track, keys: place<never>(track.keys as never[]) };
-    const placed = track.keys
-      .map(key => ({ ...key, time: startOf(key) }))
+    const keys = (track.keys as Placed[])
+      .map(key => ({ ...key, time: timeOf(key) }))
       .sort((a, b) => a.time - b.time);
-    if (track.enabled) {
-      for (const { line, speaker, time } of placed) {
+    const placed = { ...track, keys } as ClipTrack;
+    if (isDialogue(placed) && placed.enabled) {
+      for (const { line, speaker, time } of placed.keys) {
         lines.push({
           trackId: track.id,
           line,
@@ -118,12 +136,12 @@ export function resolveClipTimeline(
         });
       }
     }
-    return { ...track, keys: placed };
+    return placed;
   });
   lines.sort((a, b) => a.start - b.start);
 
   const duration = clip.end
-    ? Math.max(MIN_CLIP_DURATION, at({ time: clip.duration, anchor: clip.end }))
+    ? Math.max(MIN_CLIP_DURATION, timeOf({ time: clip.duration, anchor: clip.end }))
     : clip.duration;
   return { clip: { ...clip, duration, tracks }, lines, problems };
 }

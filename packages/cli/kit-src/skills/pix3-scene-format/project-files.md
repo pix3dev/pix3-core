@@ -261,7 +261,10 @@ Lines, voices, subtitles, cuts and movement are one clip of a `core:AnimationPla
    settings has a switch for them: `scene.subtitles.enabled`.
 6. `pix3 check` (`E_CLIP_ANCHOR`, `E_CLIP_SHOT`, `E_MISSING_VOICE`, `W_VOICE_SECONDS`,
    `W_CLIP_CUTS_LINE`), then watch it on the page: once to the end, once skipped in the middle of a
-   line. The editor's Animation panel shows lines and shots at their times, but does not play them.
+   line. Not from the start every time: `/?debug&cutscene=<node>/<clip>&from=<line key|seconds>`
+   begins there, and `__PIX3_PLAYER__.debug.cutscene.play('<node>/<clip>', { from, to, repeat })`
+   does so on an open page (`.list()` has the lines at their times). The human has the same in the
+   overlay's **Cutscenes** tab, and edits lines, shots and anchors in the editor's Animation panel.
 
 ## `pix3project.yaml`
 

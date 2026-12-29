@@ -370,7 +370,7 @@ pix3-animation-timeline-panel .atl-lane-text__chip {
   transform: translateY(-50%);
   padding-left: 9px;
   font-size: 0.62rem;
-  color: var(--fg-2);
+  color: var(--fg-1);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -402,10 +402,19 @@ pix3-animation-timeline-panel .atl-key {
   touch-action: none;
 }
 
-/* A key the timeline only shows: it goes along with a spoken line. */
-pix3-animation-timeline-panel .atl-key:disabled {
-  cursor: default;
-  opacity: 0.7;
+/* A key that goes along with a spoken line. */
+pix3-animation-timeline-panel .atl-key--follows {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+pix3-animation-timeline-panel .atl-sound rect {
+  fill: var(--accent-soft);
+}
+
+pix3-animation-timeline-panel .atl-sound path {
+  stroke: var(--accent);
+  stroke-width: 1;
+  opacity: 0.3;
 }
 
 pix3-animation-timeline-panel .atl-key:hover {

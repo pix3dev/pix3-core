@@ -368,6 +368,32 @@ export function createClipBindings(host: NodeBase, clip: KeyframeClip): ClipBind
   return { clip, entries, audioTracks, eventEntries, shotEntries, missingTargets };
 }
 
+/** A shot that is on: its camera since when, and the camera it moves from. */
+export interface ActiveShot {
+  readonly camera: NodeBase;
+  /** Seconds of the move to it. */
+  readonly blend: number;
+  readonly since: number;
+  readonly before: NodeBase | null;
+}
+
+/** The shot the scene is seen through at `time`; null before the first. */
+export function shotAt(binding: ClipBinding, time: number): ActiveShot | null {
+  let shown: ActiveShot | null = null;
+  for (const { track, shots } of binding.shotEntries) {
+    if (!track.enabled) continue;
+    const last = shots.reduce<ActiveShot | null>(
+      (shot, { time: since, camera, blend }) =>
+        since > time || camera === shot?.camera
+          ? shot
+          : { camera, blend, since, before: shot?.camera ?? null },
+      null
+    );
+    shown = last ?? shown;
+  }
+  return shown;
+}
+
 /**
  * Apply all resolved property tracks of the binding at the given time.
  * Disabled tracks and empty tracks are skipped. Audio tracks are not touched

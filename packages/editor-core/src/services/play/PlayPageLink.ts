@@ -54,6 +54,14 @@ export interface PageError {
 
 export type PageAnswer = Record<string, unknown>;
 
+/** A clip the page starts at once, from the middle (`player/debug/cutscenes.ts` in the plugin). */
+export interface CutsceneStart {
+  readonly node: string;
+  readonly clip: string;
+  /** Seconds into the clip. */
+  readonly from: number;
+}
+
 /**
  * A run of the game's page (D1, D5): `<base>?debug&role=…` — `mute` on the agent's page — with the
  * scene and the test run's seed and config (`?run=`) a load starts with.
@@ -62,7 +70,8 @@ export const gamePageUrl = (
   base: string,
   role: PageRole,
   scene: string | null,
-  run: RunOverrides | null = null
+  run: RunOverrides | null = null,
+  cutscene: CutsceneStart | null = null
 ): string => {
   const params = ['debug', `role=${role}`];
   if (role === 'agent') params.push('mute');
@@ -71,6 +80,10 @@ export const gamePageUrl = (
     params.push(`scene=${encodeURIComponent(path)}`);
   }
   if (run) params.push(`run=${encodeURIComponent(JSON.stringify(run))}`);
+  if (cutscene) {
+    const { node, clip, from } = cutscene;
+    params.push(`cutscene=${encodeURIComponent(`${node}/${clip}`)}`, `from=${from}`);
+  }
   return new URL(`${base}?${params.join('&')}`, window.location.origin).href;
 };
 

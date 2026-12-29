@@ -293,7 +293,8 @@ describe('mountDebugOverlay', () => {
     expect(host?.shadowRoot?.querySelector('.title')?.textContent).toBe('Pix3 debug');
     expect(ctx.state.debug?.snapshot()).toMatchObject({ scene: 'scenes/main.pix3scene' });
     expect(ctx.state.debug?.tree()).toEqual({ count: 0, truncated: false, roots: [] });
-    expect(listeners.size).toBe(1);
+    // The session's and the cutscenes'.
+    expect(listeners.size).toBe(2);
 
     host?.shadowRoot?.querySelector<HTMLButtonElement>('[data-action="pause"]')?.click();
     expect(runner.getTimeMode().mode).toBe('manual');

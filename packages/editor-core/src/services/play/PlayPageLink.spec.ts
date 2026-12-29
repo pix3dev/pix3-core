@@ -209,5 +209,9 @@ describe('PlayPageLink', () => {
     expect(gamePageUrl('/game/', 'agent', null, { seed: 8 })).toBe(
       `${window.location.origin}/game/?debug&role=agent&mute&run=${encodeURIComponent('{"seed":8}')}`
     );
+    const start = { node: 'director', clip: 'talk', from: 2.5 };
+    expect(gamePageUrl('/', 'designer', 'res://scenes/a.pix3scene', null, start)).toBe(
+      `${window.location.origin}/?debug&role=designer&scene=scenes%2Fa.pix3scene&cutscene=director%2Ftalk&from=2.5`
+    );
   });
 });

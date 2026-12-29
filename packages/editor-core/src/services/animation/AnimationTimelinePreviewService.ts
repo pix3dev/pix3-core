@@ -24,6 +24,7 @@ import {
   collectAudioKeysInRange,
   collectEventKeysInRange,
   createClipBindings,
+  getActiveLocalization,
   fireEventKey,
   findKeyframeClip,
   normalizeKeyframeAnimationSet,
@@ -32,16 +33,19 @@ import {
   Node2D,
   SceneManager,
   type AudioPlayback,
+  type ClipTimeline,
   type ClipBinding,
   type KeyframeClip,
   type NodeBase,
   type PropertyDefinition,
   type ScriptComponent,
+  type TimedLine,
 } from '@pix3/runtime';
 import { ViewportRendererService } from '@/services/viewport/ViewportRenderService';
 import { OperationService, type OperationEvent } from '@/services/core/OperationService';
 import { FlushService } from '@/services/project/FlushService';
 import { timelineOf } from '@/features/animation-timeline/clip-edit-utils';
+import { ShotLens } from './shot-lens';
 import { UPDATE_ANIMATION_CLIPS_OPERATION_ID } from '@/features/animation-timeline/UpdateAnimationPlayerClipsOperation';
 
 const ALLOWED_OPERATION_IDS = new Set([UPDATE_ANIMATION_CLIPS_OPERATION_ID, 'scene.select-object']);
@@ -70,9 +74,16 @@ interface PreviewSession {
   host: NodeBase;
   component: ScriptComponent;
   binding: ClipBinding;
+  lines: readonly TimedLine[];
   /** Keyed by `${node.nodeId}:${property}`. */
   snapshot: Map<string, SnapshotEntry>;
   time: number;
+}
+
+/** A sound of the preview; `trackId` is the dialogue track that says it, null for an audio key. */
+interface PreviewSound {
+  readonly trackId: string | null;
+  playback: AudioPlayback | null;
 }
 
 export type AnimationPreviewListener = () => void;
@@ -102,7 +113,8 @@ export class AnimationTimelinePreviewService {
   private rafHandle: number | null = null;
   private lastFrameTs: number | null = null;
   private readonly listeners = new Set<AnimationPreviewListener>();
-  private readonly audioHandles = new Set<AudioPlayback>();
+  private readonly sounds = new Set<PreviewSound>();
+  private readonly lens = new ShotLens();
   private disposeOperationListener: (() => void) | null = null;
   private disposeAuthoredGuard: (() => void) | null = null;
 
@@ -159,11 +171,12 @@ export class AnimationTimelinePreviewService {
       host: resolved.host,
       component: resolved.component,
       binding: resolved.binding,
+      lines: resolved.lines,
       snapshot,
       time: Math.min(previousTime ?? 0, resolved.binding.clip.duration),
     };
     this.ensureOperationListener();
-    this.warmUpAudio(resolved.binding.clip);
+    this.warmUpAudio(resolved.binding.clip, resolved.lines);
     this.emit();
     return true;
   }
@@ -176,6 +189,10 @@ export class AnimationTimelinePreviewService {
     }
     session.time = Math.min(Math.max(0, time), session.binding.clip.duration);
     this.applyAtCurrentTime();
+    if (this.playing) {
+      this.stopAudioPlayback();
+      this.soundFromPlayhead(true);
+    }
     this.emit();
   }
 
@@ -189,6 +206,7 @@ export class AnimationTimelinePreviewService {
     }
     this.playing = true;
     this.lastFrameTs = null;
+    this.soundFromPlayhead();
     this.fireTimeWindow(session.time, session.time, true);
     this.rafHandle = requestAnimationFrame(this.onAnimationFrame);
     this.emit();
@@ -233,6 +251,7 @@ export class AnimationTimelinePreviewService {
     session.host = resolved.host;
     session.component = resolved.component;
     session.binding = resolved.binding;
+    session.lines = resolved.lines;
     session.time = Math.min(session.time, resolved.binding.clip.duration);
     // Snapshot properties that were not part of the session yet (new tracks).
     this.captureSnapshot(resolved.binding, session.snapshot);
@@ -253,7 +272,7 @@ export class AnimationTimelinePreviewService {
     nodeId: string,
     componentId: string,
     clipName: string
-  ): { host: NodeBase; component: ScriptComponent; binding: ClipBinding } | null {
+  ): (Pick<ClipTimeline, 'lines'> & Pick<PreviewSession, 'host' | 'component' | 'binding'>) | null {
     const graph = this.sceneManager.getActiveSceneGraph();
     const host = graph?.nodeMap.get(nodeId);
     if (!host) {
@@ -268,7 +287,9 @@ export class AnimationTimelinePreviewService {
     if (!clip) {
       return null;
     }
-    return { host, component, binding: createClipBindings(host, timelineOf(clip).clip) };
+    const timeline = timelineOf(clip);
+    const binding = createClipBindings(host, timeline.clip);
+    return { host, component, binding, lines: timeline.lines };
   }
 
   private captureSnapshot(binding: ClipBinding, snapshot: Map<string, SnapshotEntry>): void {
@@ -316,6 +337,7 @@ export class AnimationTimelinePreviewService {
         });
       }
     }
+    this.viewport.setShotCamera(null);
     this.refreshViewport(session);
   }
 
@@ -325,6 +347,8 @@ export class AnimationTimelinePreviewService {
       return;
     }
     applyClipAtTime(session.binding, session.time);
+    const roots = this.sceneManager.getActiveSceneGraph()?.rootNodes ?? [];
+    this.viewport.setShotCamera(this.lens.at(session.binding, session.time, roots));
     this.refreshViewport(session);
   }
 
@@ -417,8 +441,14 @@ export class AnimationTimelinePreviewService {
         includeStart,
       });
       for (const key of keys) {
-        void this.playAudio(key.audioPath, key.volume);
+        void this.playSound(key.audioPath, { volume: key.volume });
       }
+    }
+    for (const line of session.lines) {
+      const begins = includeStart
+        ? line.start >= from && line.start <= to
+        : line.start > from && line.start <= to;
+      if (begins) this.speak(line);
     }
     for (const entry of session.binding.eventEntries) {
       const keys = collectEventKeysInRange(entry.track, from, to, {
@@ -438,43 +468,87 @@ export class AnimationTimelinePreviewService {
     }
   }
 
-  private async playAudio(path: string, volume: number): Promise<void> {
+  /** What sounds at the playhead, from its middle; `startingHere`: also what begins right here. */
+  private soundFromPlayhead(startingHere = false): void {
+    const { session } = this;
+    if (!session) return;
+    const { time, binding, lines } = session;
+    const begun = (start: number): boolean => start < time || (startingHere && start === time);
+    // The last line begun on a track is the one it says.
+    const said = new Map<string, TimedLine>();
+    for (const line of lines) if (begun(line.start)) said.set(line.trackId, line);
+    for (const line of said.values()) if (line.end > time) this.speak(line, time - line.start);
+    for (const { enabled, keys } of binding.audioTracks) {
+      if (!enabled) continue;
+      const speed = this.getComponentSpeed(session.component) || 1;
+      for (const { time: start, audioPath, volume } of keys) {
+        const offset = (time - start) / speed;
+        if (begun(start)) void this.playSound(audioPath, { volume, offset });
+      }
+    }
+  }
+
+  /** Say a line in place of what its track said before. */
+  private speak({ line, trackId }: TimedLine, offset = 0): void {
+    this.stopAudioPlayback(sound => sound.trackId === trackId);
+    const file = getActiveLocalization()?.trVoice(line)?.file;
+    if (file) void this.playSound(file, { trackId, offset });
+  }
+
+  private async playSound(
+    path: string,
+    {
+      volume,
+      offset = 0,
+      trackId = null,
+    }: { volume?: number; offset?: number; trackId?: string | null }
+  ): Promise<void> {
+    const sound: PreviewSound = { trackId, playback: null };
+    this.sounds.add(sound);
     try {
       const buffer = await this.assetLoader.loadAudio(path);
-      if (!this.playing) {
+      // Silenced while it loaded, or over by the playhead.
+      if (!this.sounds.has(sound) || offset >= buffer.duration) {
+        this.sounds.delete(sound);
         return;
       }
-      const playback = this.audioService.play(buffer, { resourcePath: path, volume });
-      this.audioHandles.add(playback);
-      void playback.ended.finally(() => {
-        this.audioHandles.delete(playback);
+      const speed = this.session ? this.getComponentSpeed(this.session.component) || 1 : 1;
+      sound.playback = this.audioService.play(buffer, {
+        resourcePath: path,
+        volume,
+        offset,
+        // A line is said as fast as its clip goes, as in the game.
+        ...(trackId === null ? {} : { bus: 'voice', playbackRate: speed }),
       });
+      void sound.playback.ended.finally(() => this.sounds.delete(sound));
     } catch (error) {
+      this.sounds.delete(sound);
       console.warn(`[AnimationTimelinePreview] Failed to play audio "${path}":`, error);
     }
   }
 
-  private stopAudioPlayback(): void {
-    for (const playback of this.audioHandles) {
+  private stopAudioPlayback(which: (sound: PreviewSound) => boolean = () => true): void {
+    for (const sound of [...this.sounds]) {
+      if (!which(sound)) continue;
+      this.sounds.delete(sound);
       try {
-        playback.stop();
+        sound.playback?.stop();
       } catch {
         // ignore
       }
     }
-    this.audioHandles.clear();
   }
 
-  private warmUpAudio(clip: KeyframeClip): void {
-    for (const track of clip.tracks) {
-      if (track.kind !== 'audio') {
-        continue;
-      }
-      for (const key of track.keys) {
-        if (key.audioPath.length > 0) {
-          void this.assetLoader.loadAudio(key.audioPath).catch(() => undefined);
-        }
-      }
+  private warmUpAudio(clip: KeyframeClip, lines: readonly TimedLine[]): void {
+    const localization = getActiveLocalization();
+    const files = [
+      ...clip.tracks.flatMap(track =>
+        track.kind === 'audio' ? track.keys.map(key => key.audioPath) : []
+      ),
+      ...lines.map(({ line }) => localization?.trVoice(line)?.file ?? ''),
+    ];
+    for (const file of new Set(files.filter(Boolean))) {
+      void this.assetLoader.loadAudio(file).catch(() => undefined);
     }
   }
 

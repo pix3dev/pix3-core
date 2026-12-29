@@ -1,5 +1,7 @@
 import { openEditor } from '../dev/editor-link';
 import type { EditorRpc, PageInfo } from '../dev/editor-rpc';
+import type { Cutscenes } from './cutscenes';
+import { CutscenesTab } from './cutscenes-tab';
 import { LONG_FRAME_MS, type FrameRing } from './frame-stats';
 import { escapeHtml, row, section } from './markup';
 import type { RecordMode } from './record/record-mode';
@@ -10,10 +12,11 @@ import type { DebugSession, DebugSnapshot } from './session';
 /**
  * The debug overlay's DOM: a panel over the game's top-right corner (collapsed, a chip in the
  * bottom-left one), in a shadow root so the
- * game's CSS cannot reach it (and its CSS cannot reach the game). Three tabs: **Profiler**, whose
+ * game's CSS cannot reach it (and its CSS cannot reach the game). Four tabs: **Profiler**, whose
  * chart repaints at 8 Hz and text at 2 Hz (each text refresh closes an averaging window), from
  * timers rather than the game's frame listener, so a slow page shows a slow overlay instead of a
- * slower game; **Scene** (`scene-tab.ts`), the live object tree, read on demand; and **Record**
+ * slower game; **Scene** (`scene-tab.ts`), the live object tree, read on demand; **Cutscenes**
+ * (`cutscenes-tab.ts`), the scene's clips played from any line; and **Record**
  * (`record/`), the switch that lets an agent record the game. While it is on, the header says so,
  * collapsed too.
  *
@@ -120,6 +123,10 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; max-height: 160p
 select { font: inherit; color: inherit; background: #26262a; border: 1px solid rgba(255,255,255,0.16);
   border-radius: 4px; padding: 1px 4px; }
 .row > a:first-child { color: #4ea1ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cutscenes .line { display: flex; gap: 8px; width: 100%; margin-top: 2px; text-align: left; }
+.cutscenes .line span:first-child { flex: none; min-width: 3em; text-align: right; }
+.tap { position: fixed; inset: 0; z-index: 2147483646; width: 100%; border: none; border-radius: 0;
+  font: 16px/1.4 system-ui, sans-serif; color: #e8e8e8; background: rgba(18,18,20,0.72); }
 .swatch { display: inline-block; width: 8px; height: 8px; margin-right: 4px; vertical-align: -1px; border: 1px solid rgba(255,255,255,0.3); }
 `;
 
@@ -154,7 +161,7 @@ const writeCollapsed = (collapsed: boolean): void => {
   }
 };
 
-type Tab = 'profiler' | 'scene' | 'record';
+type Tab = 'profiler' | 'scene' | 'cutscenes' | 'record';
 
 export class DebugOverlay {
   private readonly host = document.createElement('div');
@@ -168,6 +175,7 @@ export class DebugOverlay {
   private readonly collapseButton: HTMLButtonElement;
   private readonly sceneTab: SceneTab;
   private readonly recordTab: RecordTab;
+  private readonly cutscenesTab: CutscenesTab;
   private readonly rec: HTMLElement;
   private readonly alert: HTMLElement;
   private readonly handoff: HTMLElement;
@@ -178,6 +186,7 @@ export class DebugOverlay {
   constructor(
     private readonly session: DebugSession,
     private readonly record: RecordMode,
+    cutscenes: Cutscenes,
     private readonly editorUrl: string | null = null,
     private readonly rpc: EditorRpc | null = null
   ) {
@@ -201,7 +210,7 @@ export class DebugOverlay {
   <div class="alert" hidden><span></span><button type="button" data-action="show-agent" title="Pause here and copy a message for the agent">Copy for agent</button></div>
   <div class="handoff" hidden></div>
   <div class="body">
-    <nav class="tabs"><button type="button" data-action="tab" data-tab="profiler" aria-pressed="true">Profiler</button><button type="button" data-action="tab" data-tab="scene" aria-pressed="false">Scene</button><button type="button" data-action="tab" data-tab="record" aria-pressed="false">Record</button></nav>
+    <nav class="tabs"><button type="button" data-action="tab" data-tab="profiler" aria-pressed="true">Profiler</button><button type="button" data-action="tab" data-tab="scene" aria-pressed="false">Scene</button><button type="button" data-action="tab" data-tab="cutscenes" aria-pressed="false">Cutscenes</button><button type="button" data-action="tab" data-tab="record" aria-pressed="false">Record</button></nav>
     <div data-pane="profiler">
       <canvas></canvas>
       <div class="legend"><span><i style="background:${COLORS.logic}"></i>logic</span><span><i style="background:${COLORS.render}"></i>render</span><span><i style="background:${COLORS.other}"></i>other</span><span class="muted">lines: 16.7 / 33.3 ms</span></div>
@@ -209,6 +218,7 @@ export class DebugOverlay {
       <section><button type="button" data-action="reset" title="Reset percentiles, long frames and the program count">Reset stats</button></section>
     </div>
     <div data-pane="scene" hidden></div>
+    <div data-pane="cutscenes" hidden></div>
     <div data-pane="record" hidden></div>
   </div>
 </div>`;
@@ -222,6 +232,7 @@ export class DebugOverlay {
     this.collapseButton = pick('[data-action="collapse"]');
     this.rec = pick('.rec');
     this.recordTab = new RecordTab(record, pick('[data-pane="record"]'));
+    this.cutscenesTab = new CutscenesTab(cutscenes, pick('[data-pane="cutscenes"]'));
     record.onChange = () => this.onRecordChange();
     this.alert = pick('.alert');
     this.handoff = pick('.handoff');
@@ -258,6 +269,22 @@ export class DebugOverlay {
     this.host.remove();
   }
 
+  /** Hold the game until the person touches the page: before that the browser plays no sound. */
+  waitForTap(go: () => void): void {
+    this.session.pause();
+    const cover = document.createElement('button');
+    cover.type = 'button';
+    cover.className = 'tap';
+    cover.textContent = 'Click to play with sound';
+    cover.addEventListener('click', () => {
+      cover.remove();
+      this.session.resume();
+      go();
+      this.render();
+    });
+    this.root.append(cover);
+  }
+
   /** The timer: the chart every tick; every {@link TEXT_EVERY}th, a new window and the text. */
   private tick(): void {
     this.ticks += 1;
@@ -275,6 +302,7 @@ export class DebugOverlay {
   private render(): void {
     const snapshot = this.session.snapshot();
     this.renderHeader(snapshot);
+    this.cutscenesTab.render();
     if (!this.profilerShown()) return;
     drawChart(this.canvas, this.session.ring);
     this.sections.innerHTML = renderSections(snapshot);
@@ -395,8 +423,9 @@ export class DebugOverlay {
     for (const pane of this.root.querySelectorAll<HTMLElement>('[data-pane]')) {
       pane.hidden = pane.getAttribute('data-pane') !== tab;
     }
-    this.panel.classList.toggle('wide', tab === 'scene');
+    this.panel.classList.toggle('wide', tab === 'scene' || tab === 'cutscenes');
     if (tab === 'scene') this.sceneTab.refresh();
+    this.cutscenesTab.show(tab === 'cutscenes');
     this.recordTab.show(tab === 'record');
   }
 

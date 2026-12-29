@@ -28,6 +28,7 @@ import {
   collectEventKeysInRange,
   createClipBindings,
   fireEventKey,
+  shotAt,
   type ClipBinding,
 } from './clip-evaluator';
 import {
@@ -310,6 +311,22 @@ export class AnimationPlayerBehavior extends Script {
     this.soundFromPlayhead();
   }
 
+  /**
+   * Jump ahead as if everything on the way had happened: its events fire, its sounds and lines do
+   * not (for looking at a cutscene from the middle). Back, it is a {@link seek}.
+   */
+  fastForward(time: number): void {
+    const clip = this.getActiveClip();
+    if (!clip || !this.playing) return;
+    const to = Math.min(Math.max(0, time), clip.duration);
+    const binding = this.ensureBinding(clip);
+    if (to > this.time) this.fireEvents(binding, this.time, to, this.pendingStartAudio);
+    // A handler may have ended it.
+    if (!this.playing || this.binding !== binding) return;
+    this.pendingStartAudio = false;
+    this.seek(to);
+  }
+
   /** Jump to a time within the active clip and (by default) apply the pose. */
   seek(time: number, apply = true): void {
     const clip = this.getActiveClip();
@@ -492,13 +509,7 @@ export class AnimationPlayerBehavior extends Script {
   }
 
   private followShot(): void {
-    let shot: { camera: NodeBase; blend: number } | null = null;
-    if (this.playing && this.binding) {
-      for (const { track, shots } of this.binding.shotEntries) {
-        if (!track.enabled) continue;
-        for (const one of shots) if (one.time <= this.time) shot = one;
-      }
-    }
+    const shot = this.playing && this.binding ? shotAt(this.binding, this.time) : null;
     const camera = shot?.camera ?? null;
     if (camera === this.shotCamera) return;
     this.shotCamera = camera;

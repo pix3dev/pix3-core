@@ -71,7 +71,7 @@ describe('animation-timeline-panel — the keyframe drag is a gesture', () => {
 });
 
 describe('animation-timeline-panel — tracks that go along with spoken lines', () => {
-  it('shows their keys at the times they come to and does not let them be edited', async () => {
+  it('shows their keys at the times they come to', async () => {
     const panel = document.createElement('pix3-animation-timeline-panel');
     const after = { line: 'Hello', edge: 'end', offset: 0 };
     const set = normalizeKeyframeAnimationSet({
@@ -104,9 +104,13 @@ describe('animation-timeline-panel — tracks that go along with spoken lines', 
     const seconds = readingSeconds('Hello');
     const keys = [...rows.querySelectorAll<HTMLButtonElement>('.atl-key')];
     expect(
-      keys.map(key => [key.dataset.trackId, Number(key.dataset.keyTime), key.disabled])
+      keys.map(key => [
+        key.dataset.trackId,
+        Number(key.dataset.keyTime),
+        key.classList.contains('atl-key--follows'),
+      ])
     ).toEqual([
-      ['said', 1, true],
+      ['said', 1, false],
       ['cue', 1 + seconds, true],
       ['free', 0.5, false],
     ]);

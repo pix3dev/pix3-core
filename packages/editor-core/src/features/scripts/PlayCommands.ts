@@ -11,6 +11,7 @@ import {
   OPEN_WAIT_MS,
   pageWindowFeatures,
   PlayPageLink,
+  type CutsceneStart,
 } from '@/services/play/PlayPageLink';
 import { FlushService } from '@/services/project/FlushService';
 
@@ -56,14 +57,17 @@ const service = <T>(context: CommandContext, token: new (...args: never[]) => T)
 async function launchPagePlay(
   context: CommandContext,
   scope: 'scene' | 'entry',
-  deps: PlayDependencies
+  deps: PlayDependencies,
+  cutscene: CutsceneStart | null = null
 ): Promise<void> {
   const open = deps.openWindow ?? ((href, name, features) => window.open(href, name, features));
   const link = service(context, PlayPageLink);
   const url = gamePageUrl(
     deps.host.info.base,
     'designer',
-    scope === 'scene' ? activeScenePath(context) : null
+    scope === 'scene' ? activeScenePath(context) : null,
+    null,
+    cutscene
   );
   const features = pageWindowFeatures(context.state.project.manifest?.viewportBaseSize);
   // A second Play while the first window is still loading addresses that window, not a new one.
@@ -131,6 +135,33 @@ export class PlayCommand extends PlayScopeCommand {
     addToMenu: true,
     menuOrder: 110,
   };
+}
+
+/** The Animation panel's "Play in the game": the active scene, with a clip started at the playhead. */
+export class PlayCutsceneCommand extends CommandBase<void, void> {
+  readonly metadata: CommandMetadata = {
+    id: 'game.play-cutscene',
+    title: 'Play Clip in the Game',
+    description: "Run the active scene on the game's page with a clip started from the playhead",
+    keywords: ['play', 'cutscene', 'clip', 'animation'],
+    addToMenu: false,
+  };
+
+  constructor(
+    private readonly deps: PlayDependencies,
+    private readonly cutscene: CutsceneStart
+  ) {
+    super();
+  }
+
+  preconditions(context: CommandContext): CommandPreconditionResult {
+    return needsProject(context);
+  }
+
+  async execute(context: CommandContext): Promise<CommandExecutionResult<void>> {
+    await launchPagePlay(context, 'scene', this.deps, this.cutscene);
+    return { didMutate: false, payload: undefined };
+  }
 }
 
 /** Run → Play Game: the project's entry scene (the full flow, usually a menu first). */

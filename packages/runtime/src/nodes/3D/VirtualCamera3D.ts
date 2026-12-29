@@ -193,6 +193,23 @@ export class VirtualCamera3D extends Node3D {
     this.solveLookAt(dt);
   }
 
+  /**
+   * World pose this camera comes to rest in, its targets where they are now; the node itself stays as
+   * it is. For a preview: no brain solves the cameras of a scene that does not run.
+   */
+  readRestingPose(position: Vector3, quaternion: Quaternion): void {
+    const { authoredQuaternion } = this;
+    const local = { position: this.position.clone(), quaternion: this.quaternion.clone() };
+    this.authoredQuaternion = null;
+    this.solve(Infinity);
+    this.getWorldPosition(position);
+    this.getWorldQuaternion(quaternion);
+    this.authoredQuaternion = authoredQuaternion;
+    this.position.copy(local.position);
+    this.quaternion.copy(local.quaternion);
+    this.updateWorldMatrix(true, true);
+  }
+
   /** World position after the last {@link solve}. */
   getDesiredWorldPosition(out: Vector3): Vector3 {
     return this.getWorldPosition(out);

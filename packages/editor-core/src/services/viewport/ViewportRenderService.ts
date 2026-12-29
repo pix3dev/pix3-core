@@ -203,8 +203,9 @@ export class ViewportRendererService {
   private transformControls?: TransformControls;
   private transformGizmo?: THREE.Object3D;
   private selectedObjects = new Set<THREE.Object3D>();
-  private previewCamera: THREE.Camera | null = null;
   private previewCameraNode: Camera3D | null = null;
+  /** What a clip being previewed is seen through; in the inset, in place of the chosen camera. */
+  private shotCameraNode: Camera3D | null = null;
   /**
    * View ▸ Look Through Camera: the Camera3D the viewport draws and picks through, null when the
    * mode is off or the scene has no camera. Resolved every frame in {@link updateCameraView}.
@@ -2106,6 +2107,11 @@ export class ViewportRendererService {
     }
   }
 
+  /** The camera a previewed clip is seen through (the inset shows it); null: no shot is on. */
+  setShotCamera(camera: Camera3D | null): void {
+    this.shotCameraNode = camera;
+  }
+
   /** Every reason to stop painting: the window lost focus (battery saver). */
   private shouldSuspendRendering(): boolean {
     return this.shouldPauseForWindowFocus();
@@ -2277,14 +2283,16 @@ export class ViewportRendererService {
     }
 
     // Render camera preview inset if a camera is selected (camera view already shows it whole)
-    if (this.previewCamera && !this.cameraViewNode) {
+    const insetNode = this.shotCameraNode ?? this.previewCameraNode;
+    const insetCamera = insetNode?.camera;
+    if (insetCamera && !this.cameraViewNode) {
       // The aspect the game gives the camera on a screen of the design's shape.
       const base = this.getProjectViewportBaseSize();
-      this.previewCameraNode?.updateAspectRatio(base.width / base.height);
+      insetNode.updateAspectRatio(base.width / base.height);
       const savedBackground = this.scene.background;
       this.scene.background = null;
       const pixelRatio = this.renderer.getPixelRatio();
-      const previewAspect = this.getPreviewInsetAspect(this.previewCamera);
+      const previewAspect = this.getPreviewInsetAspect(insetCamera);
       const margin = 16;
       const borderWidth = 2;
       const maxInsetWidth = Math.min(this.viewportSize.width * 0.28, 360);
@@ -2346,11 +2354,11 @@ export class ViewportRendererService {
       this.renderer.clear(true, true, false);
       this.renderer.clearDepth();
 
-      const savedMask = this.previewCamera.layers.mask;
-      this.previewCamera.layers.set(LAYER_3D);
-      this.renderer.render(this.scene, this.previewCamera);
+      const savedMask = insetCamera.layers.mask;
+      insetCamera.layers.set(LAYER_3D);
+      this.renderer.render(this.scene, insetCamera);
 
-      this.previewCamera.layers.mask = savedMask;
+      insetCamera.layers.mask = savedMask;
       this.renderer.setClearColor(savedClearColor, savedClearAlpha);
       this.renderer.setScissorTest(false);
       this.renderer.setViewport(
@@ -3508,7 +3516,6 @@ export class ViewportRendererService {
     const previewNode =
       previewCameraNodeId !== null ? sceneGraph.nodeMap.get(previewCameraNodeId) : undefined;
     this.previewCameraNode = previewNode instanceof Camera3D ? previewNode : null;
-    this.previewCamera = this.previewCameraNode?.camera ?? null;
 
     // Add selection boxes for selected nodes and attach transform controls to the first one
     let firstSelectedNode: Node3D | null = null;

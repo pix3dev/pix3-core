@@ -16,6 +16,7 @@ import { appState } from '@/state';
 
 /** Image files a node can draw (sprite, skin, frame, Spine page, 3D map). */
 const IMAGE_FILE = /\.(?:png|jpe?g|webp|gif|bmp|avif|svg)$/i;
+const AUDIO_FILE = /\.(?:wav|mp3|ogg)$/i;
 
 /**
  * What a settled batch of external changes does to the open editor — the one consumer of
@@ -28,6 +29,7 @@ const IMAGE_FILE = /\.(?:png|jpe?g|webp|gif|bmp|avif|svg)$/i;
  *   baselines (the override base moved);
  * - `pix3project.yaml` is re-read (and the viewport re-filters its 2D textures);
  * - a `locales/<id>.json` goes to `LocalizationEditorService` (its key-level merge, W20);
+ * - a sound decoded before is read again: a line recorded anew is heard and drawn at once;
  * - an image drops the shared `AssetLoader`'s decoded copy and the viewport repaints every node
  *   drawn from it (`ViewportRendererService.invalidateTexture`) — an agent regenerating a sprite
  *   shows up without a reload. Like everything here, held during play and applied on stop.
@@ -80,6 +82,14 @@ export class ExternalReloadService {
       // The viewport evicts too; this covers a page without one (the next play reads fresh bytes).
       this.assetLoader.evictTexture(resource);
       viewport()?.invalidateTexture(resource);
+    }
+    for (const path of [...changed].filter(path => AUDIO_FILE.test(path))) {
+      // Gone is fine: a sound that is not played again needs no new copy.
+      await this.assetLoader.reloadAudio(`res://${path}`).catch(() => undefined);
+    }
+    if ([...changed].some(path => AUDIO_FILE.test(path))) {
+      // The timeline draws the recordings again.
+      appState.localization.revision += 1;
     }
     const locales = [...changed].filter(path => localeOfPath(path) !== null);
     for (const path of locales) await this.localization.applyExternal(path);

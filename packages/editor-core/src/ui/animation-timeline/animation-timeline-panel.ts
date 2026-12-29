@@ -18,15 +18,20 @@ import { svg } from 'lit';
 import { appState } from '@/state';
 import { setGestureInProgress } from '@/state/gesture';
 import {
+  AssetLoader,
   findKeyframeClip,
   fromSchemaValue,
+  getActiveLocalization,
   getNodePropertySchema,
   normalizeKeyframeAnimationSet,
   resolveTrackTarget,
   SceneManager,
+  VirtualCamera3D,
   type AudioTrack,
   type ClipTrack,
+  type DialogueTrack,
   type EventTrack,
+  type KeyAnchor,
   type KeyframeAnimationSet,
   type KeyframeClip,
   type KeyframeEasing,
@@ -36,11 +41,17 @@ import {
   type PropertyKeyframe,
   type PropertyTrack,
   type ScriptComponent,
+  type ShotTrack,
   type TrackValueType,
 } from '@pix3/runtime';
 import { OperationService, type OperationEvent } from '@/services/core/OperationService';
 import { CommandDispatcher } from '@/services/core/CommandDispatcher';
 import { IconService } from '@/services/editor/IconService';
+import { UpdateLocaleEntryCommand } from '@/features/localization/UpdateLocaleEntryCommand';
+import { PlayCutsceneCommand } from '@/features/scripts/PlayCommands';
+import { HostService } from '@/host/HostService';
+import { LocalizationEditorService } from '@/services/localization/LocalizationEditorService';
+import { FlushService } from '@/services/project/FlushService';
 import { AnimationTimelinePreviewService } from '@/services/animation/AnimationTimelinePreviewService';
 import {
   ANIMATION_PLAYER_COMPONENT_TYPE,
@@ -51,16 +62,25 @@ import { AddAnimationPlayerToSelectionCommand } from '@/features/animation-timel
 import {
   addAudioTrack,
   addClip,
+  addDialogueTrack,
   addEventTrack,
   addPropertyTrack,
+  addShotTrack,
   deleteClip,
   deleteKeys,
   duplicateClip,
+  editAsPlayed,
   findTrack,
-  isReadOnlyTrack,
+  followNearestLine,
+  insertKey,
+  keyAt,
+  linesToFollow,
   moveKeys,
+  newLineName,
   removeTrack,
   renameClip,
+  renameLine,
+  secondsOf,
   setClipDuration,
   setClipLoop,
   setKeyEasing,
@@ -84,6 +104,7 @@ import {
 } from './timeline-geometry';
 import { easingLabel } from './easing-curve';
 import { buildLanePreview, keyLabel, PREVIEW_PAD } from './timeline-preview';
+import { Waveforms, waveformPath } from './waveform';
 import { DropdownPortal } from '@/ui/shared/dropdown-portal';
 import { getDroppedAssetResourcePath, hasAssetDragData } from '@/ui/shared/asset-drag-drop';
 import { renderEasingGrid } from '@/ui/shared/pix3-easing-picker';
@@ -127,14 +148,8 @@ interface KeyRef {
 
 interface ClipboardKey {
   trackId: string;
-  kind: 'property' | 'audio' | 'event';
-  time: number;
-  value?: KeyframeValue;
-  easing?: KeyframeEasing;
-  audioPath?: string;
-  volume?: number;
-  signal?: string;
-  args?: string;
+  kind: ClipTrack['kind'];
+  key: ClipTrack['keys'][number];
 }
 
 interface KeyClipboard {
@@ -169,14 +184,22 @@ interface KeysDragState {
   /** Time of the grabbed key (snapping anchor). */
   anchorTime: number;
   lastDelta: number;
-  pendingDelta: number | null;
-  commitInFlight: boolean;
+  /** The write under way. */
+  commit: Promise<void> | null;
   moved: boolean;
   /** The key was already the sole selection before this press (re-click). */
   reopenPopover: boolean;
   popoverTrackId: string;
   popoverKeyTime: number;
 }
+
+const timesByTrack = (selection: readonly KeyRef[]): Map<string, number[]> => {
+  const byTrack = new Map<string, number[]>();
+  for (const { trackId, time } of selection) {
+    byTrack.set(trackId, [...(byTrack.get(trackId) ?? []), time]);
+  }
+  return byTrack;
+};
 
 let dragSessionCounter = 0;
 
@@ -211,6 +234,18 @@ export class AnimationTimelinePanel extends ComponentBase {
   @inject(AnimationTimelinePreviewService)
   private readonly preview!: AnimationTimelinePreviewService;
 
+  @inject(AssetLoader)
+  private readonly assetLoader!: AssetLoader;
+
+  @inject(LocalizationEditorService)
+  private readonly localization!: LocalizationEditorService;
+
+  @inject(HostService)
+  private readonly host!: HostService;
+
+  @inject(FlushService)
+  private readonly flush!: FlushService;
+
   @state() private bound: BoundPlayer | null = null;
   @state() private animationSet: KeyframeAnimationSet | null = null;
   @state() private activeClipName: string | null = null;
@@ -228,6 +263,10 @@ export class AnimationTimelinePanel extends ComponentBase {
   @state() private recording = false;
   @state() private marquee: MarqueeState | null = null;
 
+  private readonly waveforms = new Waveforms(
+    path => this.assetLoader.loadAudio(path),
+    () => this.requestUpdate()
+  );
   private readonly portal = new DropdownPortal({ minWidth: '14rem' });
   private keysDrag: KeysDragState | null = null;
   private keyClipboard: KeyClipboard | null = null;
@@ -264,6 +303,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     this.disposers.push(
       subscribe(appState.localization, () => {
         this.preview.refreshSession();
+        this.waveforms.clear();
         this.requestUpdate();
       })
     );
@@ -493,6 +533,39 @@ export class AnimationTimelinePanel extends ComponentBase {
     );
   }
 
+  /**
+   * Edit the active clip by the times it is shown at ({@link editAsPlayed}). With `previousSet` the
+   * edit starts from that set again (a drag: every step is one move from where it began).
+   */
+  private async editClip(
+    label: string,
+    edit: (clip: KeyframeClip) => void,
+    options?: { coalesceKey?: string; previousSet?: KeyframeAnimationSet }
+  ): Promise<void> {
+    const clipName = this.activeClipName;
+    if (!clipName) {
+      return;
+    }
+    await this.mutateClips(
+      label,
+      draft => {
+        const set = options?.previousSet ? structuredClone(options.previousSet) : draft;
+        const clip = findKeyframeClip(set, clipName);
+        if (clip) {
+          editAsPlayed(clip, edit);
+        }
+        return set;
+      },
+      options
+    );
+  }
+
+  /** How far a key may be moved: a clip that ends with a line has no end of its own. */
+  private get lastKeyTime(): number {
+    const clip = this.activeClip;
+    return clip && !clip.end ? clip.duration : Number.POSITIVE_INFINITY;
+  }
+
   // ---------------------------------------------------------------------
   // Preview / transport
   // ---------------------------------------------------------------------
@@ -523,6 +596,21 @@ export class AnimationTimelinePanel extends ComponentBase {
       this.preview.setTime(this.playhead);
       this.preview.play();
     }
+  }
+
+  /** The clip as the game shows it: its own page, with everything before the playhead done. */
+  private onPlayInGame(): void {
+    const { bound, activeClipName: clip } = this;
+    if (!bound || !clip) {
+      return;
+    }
+    this.preview.stopAndRestore();
+    void this.commandDispatcher.execute(
+      new PlayCutsceneCommand(
+        { host: this.host, flush: this.flush },
+        { node: bound.nodeId, clip, from: Number(this.playhead.toFixed(3)) }
+      )
+    );
   }
 
   private stopPlayback(): void {
@@ -610,11 +698,8 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!clipName || !Number.isFinite(value)) {
       return;
     }
-    await this.mutateClips('Set clip duration', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (clip) {
-        setClipDuration(clip, value);
-      }
+    await this.editClip('Set clip duration', clip => {
+      setClipDuration(clip, value);
     });
   }
 
@@ -625,12 +710,9 @@ export class AnimationTimelinePanel extends ComponentBase {
       return;
     }
     const nextLoop = !clip.loop;
-    await this.mutateClips(nextLoop ? 'Enable clip loop' : 'Disable clip loop', draft => {
-      const draftClip = findKeyframeClip(draft, clipName);
-      if (draftClip) {
-        setClipLoop(draftClip, nextLoop);
-      }
-    });
+    await this.editClip(nextLoop ? 'Enable clip loop' : 'Disable clip loop', draft =>
+      setClipLoop(draft, nextLoop)
+    );
   }
 
   private onZoom(delta: number): void {
@@ -687,7 +769,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     // selection via box-select); otherwise fall back to the first property track.
     const selectedPropertyTrackId = this.selectedKeys
       .map(ref => findTrack(clip, ref.trackId))
-      .find(track => track?.kind === 'property' && !isReadOnlyTrack(track))?.id;
+      .find(track => track?.kind === 'property')?.id;
     const trackId = selectedPropertyTrackId ?? this.firstPropertyTrackId(clip);
     if (!trackId) {
       return;
@@ -701,10 +783,9 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (value === null) {
       return;
     }
-    await this.mutateClips('Add keyframe', draft => {
-      const draftClip = findKeyframeClip(draft, clipName);
-      const draftTrack = draftClip ? findTrack(draftClip, trackId) : null;
-      if (draftTrack && draftTrack.kind === 'property') {
+    await this.editClip('Add keyframe', draft => {
+      const draftTrack = findTrack(draft, trackId);
+      if (draftTrack?.kind === 'property') {
         upsertKey(draftTrack, time, value);
       }
     });
@@ -717,18 +798,8 @@ export class AnimationTimelinePanel extends ComponentBase {
       return;
     }
     const selection = [...this.selectedKeys];
-    await this.mutateClips('Delete keyframes', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (!clip) {
-        return;
-      }
-      const byTrack = new Map<string, number[]>();
-      for (const ref of selection) {
-        const times = byTrack.get(ref.trackId) ?? [];
-        times.push(ref.time);
-        byTrack.set(ref.trackId, times);
-      }
-      for (const [trackId, times] of byTrack) {
+    await this.editClip('Delete keyframes', clip => {
+      for (const [trackId, times] of timesByTrack(selection)) {
         const track = findTrack(clip, trackId);
         if (track) {
           deleteKeys(track, times);
@@ -772,11 +843,7 @@ export class AnimationTimelinePanel extends ComponentBase {
       return;
     }
     const selection = [...this.selectedKeys];
-    await this.mutateClips('Set keyframe easing', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (!clip) {
-        return;
-      }
+    await this.editClip('Set keyframe easing', clip => {
       for (const ref of selection) {
         const track = findTrack(clip, ref.trackId);
         if (track && track.kind === 'property') {
@@ -872,7 +939,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     const time = snapTime(this.playhead, this.snapStep, this.snapEnabled);
     const changes: Array<{ trackId: string; value: KeyframeValue }> = [];
     for (const track of clip.tracks) {
-      if (track.kind !== 'property' || isReadOnlyTrack(track)) {
+      if (track.kind !== 'property') {
         continue;
       }
       const live = this.captureTrackValue(track);
@@ -896,15 +963,11 @@ export class AnimationTimelinePanel extends ComponentBase {
     }
     this.autokeyInFlight = true;
     try {
-      await this.mutateClips(
+      await this.editClip(
         'Record keyframe',
         draft => {
-          const draftClip = findKeyframeClip(draft, clipName);
-          if (!draftClip) {
-            return;
-          }
           for (const change of changes) {
-            const track = findTrack(draftClip, change.trackId);
+            const track = findTrack(draft, change.trackId);
             if (track && track.kind === 'property') {
               upsertKey(track, time, change.value);
             }
@@ -942,9 +1005,7 @@ export class AnimationTimelinePanel extends ComponentBase {
   }
 
   private firstPropertyTrackId(clip: KeyframeClip): string | null {
-    return (
-      clip.tracks.find(track => track.kind === 'property' && !isReadOnlyTrack(track))?.id ?? null
-    );
+    return clip.tracks.find(track => track.kind === 'property')?.id ?? null;
   }
 
   // ---------------------------------------------------------------------
@@ -1024,8 +1085,7 @@ export class AnimationTimelinePanel extends ComponentBase {
       selection: this.selectedKeys.map(k => ({ ...k })),
       anchorTime: keyTime,
       lastDelta: 0,
-      pendingDelta: null,
-      commitInFlight: false,
+      commit: null,
       moved: false,
       reopenPopover,
       popoverTrackId: track.id,
@@ -1049,7 +1109,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     }
     drag.moved = true;
     drag.lastDelta = delta;
-    void this.commitKeysDrag(delta);
+    void this.commitKeysDrag(drag);
   }
 
   private onKeyPointerUp(event: PointerEvent): void {
@@ -1062,11 +1122,18 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (drag.moved) {
       // Selection follows the moved keys — clamp to the clip like moveKeys does,
       // so an over-drag past the clip end doesn't desync (and drop) the selection.
-      const maxTime = this.activeClip?.duration ?? Number.POSITIVE_INFINITY;
+      const maxTime = this.lastKeyTime;
       this.selectedKeys = drag.selection.map(ref => ({
         trackId: ref.trackId,
         time: Math.min(Math.max(0, ref.time + drag.lastDelta), maxTime),
       }));
+      if (event.altKey) {
+        const dropped = this.selectedKeys;
+        void (drag.commit ?? Promise.resolve()).then(() => {
+          this.selectedKeys = dropped;
+          return this.followNearest();
+        });
+      }
       return;
     }
     if (drag.reopenPopover) {
@@ -1080,57 +1147,48 @@ export class AnimationTimelinePanel extends ComponentBase {
     }
   }
 
-  private async commitKeysDrag(delta: number): Promise<void> {
-    const drag = this.keysDrag;
-    const clipName = this.activeClipName;
-    if (!drag || !clipName) {
-      return;
-    }
-    if (drag.commitInFlight) {
-      drag.pendingDelta = delta;
-      return;
-    }
-    drag.commitInFlight = true;
-
-    const previous = drag.previousSet;
-    const selection = drag.selection;
-    await this.mutateClips(
-      'Move keyframes',
-      () => {
-        const next = structuredClone(previous);
-        const clip = findKeyframeClip(next, clipName);
-        if (!clip) {
-          return next;
-        }
-        const byTrack = new Map<string, number[]>();
-        for (const ref of selection) {
-          const times = byTrack.get(ref.trackId) ?? [];
-          times.push(ref.time);
-          byTrack.set(ref.trackId, times);
-        }
-        for (const [trackId, times] of byTrack) {
-          const track = findTrack(clip, trackId);
-          if (track) {
-            moveKeys(track, times, delta, this.activeClip?.duration ?? clip.duration);
-          }
-        }
-        return next;
-      },
-      { coalesceKey: drag.coalesceKey, previousSet: previous }
-    );
-
-    // The drag may have ended while the commit was in flight.
-    const activeDrag = this.keysDrag;
-    if (activeDrag) {
-      activeDrag.commitInFlight = false;
-      if (activeDrag.pendingDelta !== null && activeDrag.pendingDelta !== delta) {
-        const pending = activeDrag.pendingDelta;
-        activeDrag.pendingDelta = null;
-        void this.commitKeysDrag(pending);
-      } else {
-        activeDrag.pendingDelta = null;
+  /** Bring the clip to the drag's last position; while a step is being written, one more follows it. */
+  private commitKeysDrag(drag: KeysDragState): Promise<void> {
+    const step = async (): Promise<void> => {
+      const lastTime = this.lastKeyTime;
+      const { componentId } = this.bound ?? {};
+      const clipName = this.activeClipName;
+      for (let delta = Number.NaN; delta !== drag.lastDelta; ) {
+        // Another clip was picked while the last step was being written.
+        if (this.bound?.componentId !== componentId || this.activeClipName !== clipName) return;
+        delta = drag.lastDelta;
+        await this.editClip(
+          'Move keyframes',
+          clip => {
+            for (const [trackId, times] of timesByTrack(drag.selection)) {
+              const track = findTrack(clip, trackId);
+              if (track) {
+                moveKeys(track, times, delta, lastTime);
+              }
+            }
+          },
+          { coalesceKey: drag.coalesceKey, previousSet: drag.previousSet }
+        );
       }
-    }
+    };
+    drag.commit ??= step().finally(() => {
+      drag.commit = null;
+    });
+    return drag.commit;
+  }
+
+  /** Let the selected keys go along with the nearest line, from where they are. */
+  private async followNearest(): Promise<void> {
+    const selection = [...this.selectedKeys];
+    await this.editClip('Follow a line', clip => {
+      for (const ref of selection) {
+        const track = findTrack(clip, ref.trackId);
+        const key = track && keyAt(track, ref.time);
+        if (key) {
+          followNearestLine(clip, key);
+        }
+      }
+    });
   }
 
   private onLaneDoubleClick(event: MouseEvent, track: ClipTrack): void {
@@ -1140,7 +1198,7 @@ export class AnimationTimelinePanel extends ComponentBase {
 
   /** Godot-style: right-click an empty spot on a property/event lane to insert a key. */
   private onLaneContextMenu(event: MouseEvent, track: ClipTrack): void {
-    if (track.kind !== 'property' && track.kind !== 'event') {
+    if (track.kind === 'audio') {
       return;
     }
     event.preventDefault();
@@ -1157,18 +1215,21 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!clipName) {
       return;
     }
-    if (isReadOnlyTrack(track)) return;
     const time = snapTime(this.laneTimeFromClientX(clientX, lane), this.snapStep, this.snapEnabled);
 
     if (track.kind === 'event') {
-      await this.mutateClips('Add event keyframe', draft => {
-        const clip = findKeyframeClip(draft, clipName);
-        const draftTrack = clip ? findTrack(clip, track.id) : null;
+      await this.editClip('Add event keyframe', clip => {
+        const draftTrack = findTrack(clip, track.id);
         if (draftTrack && draftTrack.kind === 'event') {
           upsertEventKey(draftTrack, time, 'event');
         }
       });
       this.selectedKeys = [{ trackId: track.id, time }];
+      return;
+    }
+
+    if (track.kind === 'dialogue' || track.kind === 'shot') {
+      await this.insertStoryKey(track, time, clientX, lane);
       return;
     }
 
@@ -1179,14 +1240,56 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (value === null) {
       return;
     }
-    await this.mutateClips('Add keyframe', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      const draftTrack = clip ? findTrack(clip, track.id) : null;
+    await this.editClip('Add keyframe', clip => {
+      const draftTrack = findTrack(clip, track.id);
       if (draftTrack && draftTrack.kind === 'property') {
         upsertKey(draftTrack, time, value);
       }
     });
     this.selectedKeys = [{ trackId: track.id, time }];
+  }
+
+  /**
+   * A new line or shot goes along with the nearest line from the start, and its menu opens: what is
+   * said, or which camera looks, is still to be chosen.
+   */
+  private async insertStoryKey(
+    track: DialogueTrack | ShotTrack,
+    time: number,
+    clientX: number,
+    lane: HTMLElement
+  ): Promise<void> {
+    const cameras = this.collectCameraPaths();
+    const shown = track.kind === 'shot' ? track.keys.filter(key => key.time <= time).at(-1) : null;
+    const camera = cameras.find(path => path !== shown?.camera);
+    if (track.kind === 'shot' && !camera) {
+      return;
+    }
+    const written = this.localization.getAllKeys();
+    await this.editClip(track.kind === 'shot' ? 'Add shot' : 'Add line', clip => {
+      const draft = findTrack(clip, track.id);
+      const key =
+        draft?.kind === 'shot'
+          ? { time, camera: camera ?? '', blend: 0 }
+          : { time, line: newLineName(clip, line => written.includes(line)), speaker: '' };
+      if (draft) {
+        insertKey(draft, key as (typeof draft)['keys'][number]);
+        followNearestLine(clip, key);
+      }
+    });
+    this.selectedKeys = [{ trackId: track.id, time }];
+    const y = lane.getBoundingClientRect().bottom;
+    this.openMenu = { kind: 'key', x: clientX, y, trackId: track.id, keyTime: time };
+  }
+
+  /** Paths of the virtual cameras below the player: what a shot can look through. */
+  private collectCameraPaths(): string[] {
+    const host = this.hostNode;
+    return host
+      ? this.collectTargetEntries(host)
+          .filter(({ path }) => resolveTrackTarget(host, path) instanceof VirtualCamera3D)
+          .map(({ path }) => path)
+      : [];
   }
 
   // ---------------------------------------------------------------------
@@ -1254,7 +1357,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     const top = Math.min(marquee.y0, marquee.y1);
     const bottom = Math.max(marquee.y0, marquee.y1);
     const hits: KeyRef[] = [];
-    this.querySelectorAll('.atl-key:not(:disabled)').forEach(element => {
+    this.querySelectorAll('.atl-key').forEach(element => {
       const rect = element.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
@@ -1287,84 +1390,31 @@ export class AnimationTimelinePanel extends ComponentBase {
       return null;
     }
     const items: ClipboardKey[] = [];
-    let minTime = Number.POSITIVE_INFINITY;
-    for (const ref of this.selectedKeys) {
-      const track = findTrack(clip, ref.trackId);
-      if (!track) {
-        continue;
-      }
-      if (track.kind === 'property') {
-        const key = track.keys.find(k => Math.abs(k.time - ref.time) < KEY_TIME_EPSILON);
-        if (!key) {
-          continue;
-        }
-        minTime = Math.min(minTime, key.time);
-        items.push({
-          trackId: track.id,
-          kind: 'property',
-          time: key.time,
-          value: structuredClone(key.value),
-          easing: key.easing,
-        });
-      } else if (track.kind === 'event') {
-        const key = track.keys.find(k => Math.abs(k.time - ref.time) < KEY_TIME_EPSILON);
-        if (!key) {
-          continue;
-        }
-        minTime = Math.min(minTime, key.time);
-        items.push({
-          trackId: track.id,
-          kind: 'event',
-          time: key.time,
-          signal: key.signal,
-          args: key.args,
-        });
-      } else if (track.kind === 'audio') {
-        const key = track.keys.find(k => Math.abs(k.time - ref.time) < KEY_TIME_EPSILON);
-        if (!key) {
-          continue;
-        }
-        minTime = Math.min(minTime, key.time);
-        items.push({
-          trackId: track.id,
-          kind: 'audio',
-          time: key.time,
-          audioPath: key.audioPath,
-          volume: key.volume,
-        });
+    for (const { trackId, time } of this.selectedKeys) {
+      const track = findTrack(clip, trackId);
+      const key = track && keyAt(track, time);
+      if (key) {
+        items.push({ trackId, kind: track.kind, key: structuredClone(key) });
       }
     }
-    return items.length > 0 ? { minTime, items } : null;
+    return items.length > 0
+      ? { minTime: Math.min(...items.map(item => item.key.time)), items }
+      : null;
   }
 
+  /** The copies stand at their own times, whatever the originals went along with. */
   private async pasteKeyData(data: KeyClipboard, targetTime: number): Promise<void> {
-    const clipName = this.activeClipName;
-    if (!clipName) {
-      return;
-    }
-    const offset = targetTime - data.minTime;
     const pasted: KeyRef[] = [];
-    await this.mutateClips('Paste keyframes', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (!clip) {
-        return;
-      }
-      for (const item of data.items) {
-        const track = findTrack(clip, item.trackId);
-        if (!track || isReadOnlyTrack(track)) {
+    await this.editClip('Paste keyframes', clip => {
+      for (const { trackId, kind, key } of data.items) {
+        const track = findTrack(clip, trackId);
+        if (track?.kind !== kind) {
           continue;
         }
-        const time = Math.max(0, item.time + offset);
-        if (track.kind === 'property' && item.kind === 'property' && item.value !== undefined) {
-          upsertKey(track, time, structuredClone(item.value), item.easing);
-          pasted.push({ trackId: track.id, time });
-        } else if (track.kind === 'audio' && item.kind === 'audio' && item.audioPath) {
-          upsertAudioKey(track, time, item.audioPath, item.volume ?? 1);
-          pasted.push({ trackId: track.id, time });
-        } else if (track.kind === 'event' && item.kind === 'event' && item.signal) {
-          upsertEventKey(track, time, item.signal, item.args ?? '');
-          pasted.push({ trackId: track.id, time });
-        }
+        const { anchor: _anchor, ...copy } = structuredClone(key);
+        const time = Math.max(0, key.time + targetTime - data.minTime);
+        insertKey(track, { ...copy, time } as typeof key);
+        pasted.push({ trackId, time });
       }
     });
     if (pasted.length > 0) {
@@ -1418,12 +1468,7 @@ export class AnimationTimelinePanel extends ComponentBase {
   // ---------------------------------------------------------------------
 
   private onLaneDragOver(event: DragEvent, track: ClipTrack): void {
-    if (
-      track.kind !== 'audio' ||
-      isReadOnlyTrack(track) ||
-      !event.dataTransfer ||
-      !hasAssetDragData(event.dataTransfer)
-    ) {
+    if (track.kind !== 'audio' || !event.dataTransfer || !hasAssetDragData(event.dataTransfer)) {
       return;
     }
     event.preventDefault();
@@ -1431,7 +1476,7 @@ export class AnimationTimelinePanel extends ComponentBase {
   }
 
   private async onLaneDrop(event: DragEvent, track: ClipTrack): Promise<void> {
-    if (track.kind !== 'audio' || isReadOnlyTrack(track) || !event.dataTransfer) {
+    if (track.kind !== 'audio' || !event.dataTransfer) {
       return;
     }
     const resourcePath = getDroppedAssetResourcePath(event.dataTransfer);
@@ -1449,9 +1494,8 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!clipName) {
       return;
     }
-    await this.mutateClips('Add audio keyframe', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      const draftTrack = clip ? findTrack(clip, track.id) : null;
+    await this.editClip('Add audio keyframe', clip => {
+      const draftTrack = findTrack(clip, track.id);
       if (draftTrack && draftTrack.kind === 'audio') {
         upsertAudioKey(draftTrack, time, resourcePath);
       }
@@ -1468,11 +1512,8 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!clipName) {
       return;
     }
-    await this.mutateClips(enabled ? 'Enable track' : 'Mute track', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (clip) {
-        setTrackEnabled(clip, track.id, enabled);
-      }
+    await this.editClip(enabled ? 'Enable track' : 'Mute track', clip => {
+      setTrackEnabled(clip, track.id, enabled);
     });
   }
 
@@ -1481,11 +1522,8 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!clipName) {
       return;
     }
-    await this.mutateClips('Remove track', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (clip) {
-        removeTrack(clip, track.id);
-      }
+    await this.editClip('Remove track', clip => {
+      removeTrack(clip, track.id);
     });
   }
 
@@ -1504,39 +1542,15 @@ export class AnimationTimelinePanel extends ComponentBase {
       ? (fromSchemaValue(valueType, propDef.getValue(target)) ?? undefined)
       : undefined;
 
-    await this.mutateClips(`Add track ${propDef.name}`, draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (clip) {
-        addPropertyTrack(clip, { targetPath, property: propDef.name, valueType, initialValue });
-      }
+    await this.editClip(`Add track ${propDef.name}`, clip => {
+      addPropertyTrack(clip, { targetPath, property: propDef.name, valueType, initialValue });
     });
     this.openMenu = null;
   }
 
-  private async onAddAudioTrack(): Promise<void> {
-    const clipName = this.activeClipName;
-    if (!clipName) {
-      return;
-    }
-    await this.mutateClips('Add audio track', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (clip) {
-        addAudioTrack(clip);
-      }
-    });
-    this.openMenu = null;
-  }
-
-  private async onAddEventTrack(): Promise<void> {
-    const clipName = this.activeClipName;
-    if (!clipName) {
-      return;
-    }
-    await this.mutateClips('Add event track', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (clip) {
-        addEventTrack(clip);
-      }
+  private async onAddTrack(name: string, add: (clip: KeyframeClip) => ClipTrack): Promise<void> {
+    await this.editClip(`Add ${name} track`, clip => {
+      add(clip);
     });
     this.openMenu = null;
   }
@@ -1564,9 +1578,8 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!ctx || !clipName || ctx.track.kind !== 'property') {
       return;
     }
-    await this.mutateClips('Set keyframe easing', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      const track = clip ? findTrack(clip, ctx.track.id) : null;
+    await this.editClip('Set keyframe easing', clip => {
+      const track = findTrack(clip, ctx.track.id);
       if (track && track.kind === 'property') {
         setKeyEasing(track, ctx.time, easing);
       }
@@ -1580,9 +1593,8 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!ctx || !clipName || ctx.track.kind !== 'property') {
       return;
     }
-    await this.mutateClips('Set keyframe value', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      const track = clip ? findTrack(clip, ctx.track.id) : null;
+    await this.editClip('Set keyframe value', clip => {
+      const track = findTrack(clip, ctx.track.id);
       if (track && track.kind === 'property') {
         setKeyValue(track, ctx.time, value);
       }
@@ -1601,9 +1613,8 @@ export class AnimationTimelinePanel extends ComponentBase {
     }
     const path = pathOrVolume.path ?? existing.audioPath;
     const volume = pathOrVolume.volume ?? existing.volume;
-    await this.mutateClips('Edit audio keyframe', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      const track = clip ? findTrack(clip, ctx.track.id) : null;
+    await this.editClip('Edit audio keyframe', clip => {
+      const track = findTrack(clip, ctx.track.id);
       if (track && track.kind === 'audio') {
         upsertAudioKey(track, ctx.time, path, volume);
       }
@@ -1622,45 +1633,88 @@ export class AnimationTimelinePanel extends ComponentBase {
     }
     const signal = patch.signal ?? existing.signal;
     const args = patch.args ?? existing.args;
-    await this.mutateClips('Edit event keyframe', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      const track = clip ? findTrack(clip, ctx.track.id) : null;
+    await this.editClip('Edit event keyframe', clip => {
+      const track = findTrack(clip, ctx.track.id);
       if (track && track.kind === 'event') {
         upsertEventKey(track, ctx.time, signal, args);
       }
     });
   }
 
-  private async onContextDuplicateAtPlayhead(): Promise<void> {
+  /** Edit the key the menu is open on; the menu follows it to another time. */
+  private async editContextKey(
+    label: string,
+    edit: (key: ClipTrack['keys'][number], clip: KeyframeClip) => void
+  ): Promise<void> {
     const ctx = this.contextKey();
-    const clipName = this.activeClipName;
-    if (!ctx || !clipName) {
+    if (!ctx) {
       return;
     }
-    const time = snapTime(this.playhead, this.snapStep, this.snapEnabled);
-    await this.mutateClips('Duplicate keyframe', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      const track = clip ? findTrack(clip, ctx.track.id) : null;
-      if (!track) {
-        return;
-      }
-      if (track.kind === 'property') {
-        const key = track.keys.find(k => Math.abs(k.time - ctx.time) < KEY_TIME_EPSILON);
-        if (key) {
-          upsertKey(track, time, structuredClone(key.value), key.easing);
-        }
-      } else if (track.kind === 'event') {
-        const key = track.keys.find(k => Math.abs(k.time - ctx.time) < KEY_TIME_EPSILON);
-        if (key) {
-          upsertEventKey(track, time, key.signal, key.args);
-        }
-      } else if (track.kind === 'audio') {
-        const key = track.keys.find(k => Math.abs(k.time - ctx.time) < KEY_TIME_EPSILON);
-        if (key) {
-          upsertAudioKey(track, time, key.audioPath, key.volume);
-        }
+    let time = ctx.time;
+    await this.editClip(label, clip => {
+      const track = findTrack(clip, ctx.track.id);
+      const key = track && keyAt(track, ctx.time);
+      if (key) {
+        edit(key, clip);
+        time = key.time;
       }
     });
+    if (time !== ctx.time && this.openMenu?.kind === 'key') {
+      this.openMenu = { ...this.openMenu, keyTime: time };
+      this.selectedKeys = [{ trackId: ctx.track.id, time }];
+    }
+  }
+
+  /** `edge:line` of the select, or '' for a time of its own. */
+  private onContextFollow(value: string): void {
+    const at = value.indexOf(':');
+    void this.editContextKey(value ? 'Follow a line' : 'Unfollow the line', key => {
+      if (value) {
+        const edge = value.slice(0, at) as KeyAnchor['edge'];
+        key.anchor = { line: value.slice(at + 1), edge, offset: 0 };
+      } else {
+        delete key.anchor;
+      }
+    });
+  }
+
+  private onContextOffset(offset: number): void {
+    if (!Number.isFinite(offset)) {
+      return;
+    }
+    void this.editContextKey('Move keyframe', key => {
+      key.time = Math.max(0, key.time + offset - (key.anchor?.offset ?? 0));
+    });
+  }
+
+  /** Another line key: what goes along with the line stays with it, at the same offset. */
+  private async onContextLine(to: string): Promise<void> {
+    const clipName = this.activeClipName;
+    const ctx = this.contextKey();
+    const line = to.trim();
+    if (!clipName || !ctx || !line) {
+      return;
+    }
+    await this.mutateClips('Change line', draft => {
+      const clip = findKeyframeClip(draft, clipName);
+      if (clip) {
+        renameLine(clip, ctx.track.id, ctx.time, line);
+      }
+    });
+  }
+
+  private onContextText(line: string, value: string): void {
+    const locale = this.localization.getPreviewLocale();
+    void this.commandDispatcher.execute(new UpdateLocaleEntryCommand({ locale, key: line, value }));
+  }
+
+  private onContextDuplicateAtPlayhead(): void {
+    const ctx = this.contextKey();
+    if (!ctx) {
+      return;
+    }
+    this.selectedKeys = [{ trackId: ctx.track.id, time: ctx.time }];
+    this.onDuplicateKeys();
     this.openMenu = null;
   }
 
@@ -1670,9 +1724,8 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!ctx || !clipName) {
       return;
     }
-    await this.mutateClips('Delete keyframe', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      const track = clip ? findTrack(clip, ctx.track.id) : null;
+    await this.editClip('Delete keyframe', clip => {
+      const track = findTrack(clip, ctx.track.id);
       if (track) {
         deleteKeys(track, [ctx.time]);
       }
@@ -1771,28 +1824,19 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!clipName || this.selectedKeys.length === 0) {
       return;
     }
+    const lastTime = this.lastKeyTime;
     const selection = [...this.selectedKeys];
-    await this.mutateClips('Nudge keyframes', draft => {
-      const clip = findKeyframeClip(draft, clipName);
-      if (!clip) {
-        return;
-      }
-      const byTrack = new Map<string, number[]>();
-      for (const ref of selection) {
-        const times = byTrack.get(ref.trackId) ?? [];
-        times.push(ref.time);
-        byTrack.set(ref.trackId, times);
-      }
-      for (const [trackId, times] of byTrack) {
+    await this.editClip('Nudge keyframes', clip => {
+      for (const [trackId, times] of timesByTrack(selection)) {
         const track = findTrack(clip, trackId);
         if (track) {
-          moveKeys(track, times, delta, this.activeClip?.duration ?? clip.duration);
+          moveKeys(track, times, delta, lastTime);
         }
       }
     });
     this.selectedKeys = selection.map(ref => ({
       trackId: ref.trackId,
-      time: Math.min(Math.max(0, ref.time + delta), this.activeClip?.duration ?? Infinity),
+      time: Math.min(Math.max(0, ref.time + delta), lastTime),
     }));
   }
 
@@ -1929,6 +1973,14 @@ export class AnimationTimelinePanel extends ComponentBase {
           @click=${() => this.stopPlayback()}
         ></pix3-toolbar-button>
         <pix3-toolbar-button
+          icon="external-link"
+          iconOnly
+          aria-label="Play in the game from the playhead"
+          tooltip="Play in the game from the playhead"
+          ?disabled=${!hasClip}
+          @click=${() => this.onPlayInGame()}
+        ></pix3-toolbar-button>
+        <pix3-toolbar-button
           class="atl-record"
           icon="circle"
           iconOnly
@@ -1952,10 +2004,10 @@ export class AnimationTimelinePanel extends ComponentBase {
             min="0.01"
             step="0.1"
             .value=${clip ? String(Number(clip.duration.toFixed(3))) : ''}
-            ?disabled=${!hasClip || clip?.end !== undefined}
+            ?disabled=${!hasClip}
             aria-label="Clip duration in seconds"
             title=${clip?.end
-              ? `The clip ends with its line "${clip.end.line}"`
+              ? `The clip ends with its line "${clip.end.line}"; another length is another pause after it`
               : 'Clip length in seconds'}
             @change=${this.onDurationChange}
           />
@@ -2190,7 +2242,6 @@ export class AnimationTimelinePanel extends ComponentBase {
       track.kind === 'property'
         ? `${track.targetPath || '(self)'} · ${track.property}`
         : track.name;
-    const readOnly = isReadOnlyTrack(track);
     const icon = TRACK_ICONS[track.kind];
     const missingTarget =
       host && (track.kind === 'property' || track.kind === 'event')
@@ -2210,13 +2261,7 @@ export class AnimationTimelinePanel extends ComponentBase {
         ${icon
           ? html`<span class="atl-track-icon">${this.iconService.getIcon(icon, 14)}</span>`
           : null}
-        <span
-          class="atl-track-name"
-          title=${readOnly
-            ? `${label} — follows the spoken lines, edited in the scene file`
-            : label}
-          >${label}</span
-        >
+        <span class="atl-track-name" title=${label}>${label}</span>
         ${missingTarget
           ? html`<span class="atl-track-warning" title="Target node not found">
               ${this.iconService.getIcon('alert-triangle', 14)}
@@ -2241,14 +2286,44 @@ export class AnimationTimelinePanel extends ComponentBase {
         @dragover=${(e: DragEvent) => this.onLaneDragOver(e, track)}
         @drop=${(e: DragEvent) => void this.onLaneDrop(e, track)}
       >
-        ${this.renderLanePreview(track, laneWidth, endTime)}
+        ${this.renderSounds(track, laneWidth)}${this.renderLanePreview(track, laneWidth, endTime)}
         <span
           class="atl-lane-overflow"
           style="left: ${timeToX(clip.duration, this.zoom)}px;"
         ></span>
-        ${(track.keys as Array<{ time: number }>).map(key => this.renderKey(track, key, readOnly))}
+        ${(track.keys as Array<{ time: number }>).map(key => this.renderKey(track, key))}
       </div>
     `;
+  }
+
+  /** How long the lines and the sounds of a track last, and the shape of their recordings. */
+  private renderSounds(track: ClipTrack, laneWidth: number) {
+    if (track.kind !== 'dialogue' && track.kind !== 'audio') {
+      return null;
+    }
+    const sounds = (track.keys as (DialogueTrack | AudioTrack)['keys'][number][]).map(key => {
+      const file = 'line' in key ? getActiveLocalization()?.trVoice(key.line)?.file : key.audioPath;
+      const wave = file ? this.waveforms.get(file) : null;
+      return { key, wave, seconds: 'line' in key ? secondsOf(key.line) : (wave?.seconds ?? 0) };
+    });
+    return html`<svg
+      class="atl-lane-preview"
+      width=${laneWidth}
+      height=${LANE_PREVIEW_HEIGHT}
+      viewBox="0 0 ${laneWidth} ${LANE_PREVIEW_HEIGHT}"
+    >
+      ${sounds.map(({ key, wave, seconds }) => {
+        const x = timeToX(key.time, this.zoom);
+        return svg`<g class="atl-sound" transform="translate(${x} 0)">
+          <rect width=${seconds * pxPerSecond(this.zoom)} height=${LANE_PREVIEW_HEIGHT} rx="3"></rect>
+          ${
+            wave
+              ? svg`<path d=${waveformPath(wave, wave.seconds * pxPerSecond(this.zoom), LANE_PREVIEW_HEIGHT)}></path>`
+              : null
+          }
+        </g>`;
+      })}
+    </svg>`;
   }
 
   /**
@@ -2317,7 +2392,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     </svg>`;
   }
 
-  private renderKey(track: ClipTrack, key: { time: number }, readOnly: boolean) {
+  private renderKey(track: ClipTrack, key: { time: number; anchor?: KeyAnchor }) {
     const isAudio = track.kind === 'audio';
     const isEvent = track.kind === 'event';
     const selected = this.isKeySelected({ trackId: track.id, time: key.time });
@@ -2326,20 +2401,24 @@ export class AnimationTimelinePanel extends ComponentBase {
     // eased, hollow diamond = linear, square = step.
     const easingClass =
       easing === 'step' ? 'atl-key--step' : easing === 'linear' ? 'atl-key--linear' : '';
-    const title = `${formatTime(key.time)} · ${easing ? easingLabel(easing) : keyLabel(track, key)}`;
+    const follows = key.anchor
+      ? ` · ${key.anchor.offset} s after the ${key.anchor.edge} of “${key.anchor.line}”`
+      : '';
+    const title = `${formatTime(key.time)} · ${easing ? easingLabel(easing) : keyLabel(track, key)}${follows}`;
 
     return html`
       <button
         type="button"
         class="atl-key ${isAudio ? 'atl-key--audio' : ''} ${isEvent
           ? 'atl-key--event'
-          : ''} ${easingClass} ${selected ? 'atl-key--selected' : ''}"
+          : ''} ${key.anchor ? 'atl-key--follows' : ''} ${easingClass} ${selected
+          ? 'atl-key--selected'
+          : ''}"
         style="left: ${timeToX(key.time, this.zoom)}px;"
         data-track-id=${track.id}
         data-key-time=${key.time}
         title=${title}
         aria-label=${title}
-        ?disabled=${readOnly}
         @pointerdown=${(e: PointerEvent) => this.onKeyPointerDown(e, track, key.time)}
         @pointermove=${this.onKeyPointerMove}
         @pointerup=${this.onKeyPointerUp}
@@ -2419,12 +2498,24 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (menu.stage === 'nodes') {
       const entries = this.collectTargetEntries(host);
       return html`
-        <button type="button" role="menuitem" @click=${() => void this.onAddAudioTrack()}>
-          ${this.iconService.getIcon('volume-2', 14)} Audio Track
-        </button>
-        <button type="button" role="menuitem" @click=${() => void this.onAddEventTrack()}>
-          ${this.iconService.getIcon('zap', 14)} Event Track
-        </button>
+        ${(
+          [
+            ['Dialogue', 'message-square', addDialogueTrack],
+            ['Shot', 'video', addShotTrack],
+            ['Audio', 'volume-2', addAudioTrack],
+            ['Event', 'zap', addEventTrack],
+          ] as const
+        ).map(
+          ([name, icon, add]) => html`
+            <button
+              type="button"
+              role="menuitem"
+              @click=${() => void this.onAddTrack(name.toLowerCase(), clip => add(clip))}
+            >
+              ${this.iconService.getIcon(icon, 14)} ${name} Track
+            </button>
+          `
+        )}
         <div class="atl-menu-separator"></div>
         <div class="atl-menu-heading">Animate node property…</div>
         ${entries.map(
@@ -2500,8 +2591,9 @@ export class AnimationTimelinePanel extends ComponentBase {
     const eventKey = isEvent
       ? (ctx.track as EventTrack).keys.find(k => Math.abs(k.time - ctx.time) < KEY_TIME_EPSILON)
       : undefined;
+    const key = keyAt(ctx.track, ctx.time);
     const audioKey =
-      !isProperty && !isEvent
+      ctx.track.kind === 'audio'
         ? (ctx.track as AudioTrack).keys.find(k => Math.abs(k.time - ctx.time) < KEY_TIME_EPSILON)
         : undefined;
 
@@ -2564,13 +2656,22 @@ export class AnimationTimelinePanel extends ComponentBase {
             <div class="atl-menu-separator"></div>
           `
         : null}
-      <button
-        type="button"
-        role="menuitem"
-        @click=${() => void this.onContextDuplicateAtPlayhead()}
-      >
-        Duplicate at Playhead
-      </button>
+      ${ctx.track.kind === 'dialogue' && key
+        ? this.renderLineEditor(key as DialogueTrack['keys'][number])
+        : null}
+      ${ctx.track.kind === 'shot' && key
+        ? this.renderShotEditor(key as ShotTrack['keys'][number])
+        : null}
+      ${key ? this.renderFollowEditor(key) : null}
+      ${ctx.track.kind === 'dialogue'
+        ? null
+        : html`<button
+            type="button"
+            role="menuitem"
+            @click=${() => this.onContextDuplicateAtPlayhead()}
+          >
+            Duplicate at Playhead
+          </button>`}
       <button
         type="button"
         role="menuitem"
@@ -2579,6 +2680,143 @@ export class AnimationTimelinePanel extends ComponentBase {
       >
         Delete Keyframe
       </button>
+    `;
+  }
+
+  private renderLineEditor({ line, speaker }: DialogueTrack['keys'][number]) {
+    const localized = this.localization.isActive();
+    const locale = this.localization.getPreviewLocale();
+    const voice = getActiveLocalization()?.trVoice(line);
+    const speakers = this.localization
+      .getAllKeys()
+      .filter(key => key.startsWith('cast.'))
+      .map(key => key.slice('cast.'.length));
+    return html`
+      ${localized
+        ? html`
+            <div class="atl-menu-heading">Text (${locale})</div>
+            <textarea
+              class="atl-input atl-menu-input"
+              rows="2"
+              .value=${this.localization.getEntry(locale, line)}
+              aria-label="What is said"
+              @change=${(e: Event) =>
+                this.onContextText(line, (e.target as HTMLTextAreaElement).value)}
+            ></textarea>
+          `
+        : null}
+      <div class="atl-menu-heading">${localized ? 'Line key' : 'Text'}</div>
+      <input
+        class="atl-input atl-menu-input"
+        type="text"
+        .value=${line}
+        aria-label=${localized ? 'Line key' : 'What is said'}
+        @change=${(e: Event) => void this.onContextLine((e.target as HTMLInputElement).value)}
+      />
+      <div class="atl-menu-heading">Speaker</div>
+      <input
+        class="atl-input atl-menu-input"
+        type="text"
+        list="atl-speakers"
+        placeholder="nobody (a narrator)"
+        .value=${speaker}
+        aria-label="Speaker"
+        @change=${(e: Event) => {
+          const value = (e.target as HTMLInputElement).value.trim();
+          void this.editContextKey('Change speaker', key => Object.assign(key, { speaker: value }));
+        }}
+      />
+      <datalist id="atl-speakers">
+        ${speakers.map(name => html`<option value=${name}></option>`)}
+      </datalist>
+      <div class="atl-menu-heading">
+        ${voice
+          ? `Recording ${voice.seconds.toFixed(2)} s`
+          : `No recording: ${secondsOf(line).toFixed(1)} s to read`}
+      </div>
+      <div class="atl-menu-separator"></div>
+    `;
+  }
+
+  private renderShotEditor({ camera, blend }: ShotTrack['keys'][number]) {
+    const cameras = this.collectCameraPaths();
+    return html`
+      <div class="atl-menu-heading">Camera</div>
+      <select
+        class="atl-select atl-menu-input"
+        aria-label="Camera of the shot"
+        @change=${(e: Event) => {
+          const value = (e.target as HTMLSelectElement).value;
+          void this.editContextKey('Change camera', key => Object.assign(key, { camera: value }));
+        }}
+      >
+        ${[...new Set([camera, ...cameras])].map(
+          path =>
+            html`<option value=${path} ?selected=${path === camera}>
+              ${path}${cameras.includes(path) ? '' : ' (not found)'}
+            </option>`
+        )}
+      </select>
+      <div class="atl-menu-heading">Move there, seconds (0 is a cut)</div>
+      <input
+        class="atl-input atl-menu-input"
+        type="number"
+        min="0"
+        step="0.1"
+        .value=${String(blend)}
+        aria-label="Seconds of the move to the camera"
+        @change=${(e: Event) => {
+          const value = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
+          void this.editContextKey('Change shot move', key => Object.assign(key, { blend: value }));
+        }}
+      />
+      <div class="atl-menu-separator"></div>
+    `;
+  }
+
+  /** Which moment of a line the key goes along with, and how long after it. */
+  private renderFollowEditor(key: ClipTrack['keys'][number]) {
+    const clip = this.activeClip;
+    const lines = clip ? linesToFollow(clip, key) : [];
+    const { anchor } = key;
+    if (lines.length === 0 && !anchor) {
+      return null;
+    }
+    const chosen = anchor ? `${anchor.edge}:${anchor.line}` : '';
+    const moments = lines.flatMap(line => [`start:${line}`, `end:${line}`]);
+    const textOf = (value: string): string => {
+      const at = value.indexOf(':');
+      const text = getActiveLocalization()?.tr(value.slice(at + 1)) ?? value.slice(at + 1);
+      return `${value.slice(0, at)} of “${text.length > 32 ? `${text.slice(0, 31)}…` : text}”`;
+    };
+    return html`
+      <div class="atl-menu-heading">Goes along with</div>
+      <select
+        class="atl-select atl-menu-input"
+        aria-label="Line the key goes along with"
+        @change=${(e: Event) => this.onContextFollow((e.target as HTMLSelectElement).value)}
+      >
+        <option value="" ?selected=${!chosen}>nothing: stays at its second</option>
+        ${[...new Set(chosen ? [chosen, ...moments] : moments)].map(
+          value =>
+            html`<option value=${value} ?selected=${value === chosen}>${textOf(value)}</option>`
+        )}
+      </select>
+      ${anchor
+        ? html`
+            <div class="atl-menu-heading">Seconds after it</div>
+            <input
+              class="atl-input atl-menu-input"
+              type="number"
+              step="0.05"
+              .value=${String(anchor.offset)}
+              aria-label="Seconds after the moment of the line"
+              @change=${(e: Event) =>
+                this.onContextOffset(Number((e.target as HTMLInputElement).value))}
+            />
+          `
+        : null}
+      <div class="atl-menu-separator"></div>
     `;
   }
 

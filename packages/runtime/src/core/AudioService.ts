@@ -412,6 +412,11 @@ export class AudioService {
     };
   }
 
+  /** Whether sounds are heard: the browser holds them back until the player's first gesture. */
+  get isRunning(): boolean {
+    return this.context?.state === 'running';
+  }
+
   private updateWantsAudible(): void {
     this.wantsAudible = (this.pageActive || this.openTaps > 0) && !this.pausedByHost;
     this.reconcileContextState();

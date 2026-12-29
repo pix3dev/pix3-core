@@ -10,6 +10,7 @@ import { appState, getAppStateSnapshot } from '@/state';
 
 import {
   PlayCommand,
+  PlayCutsceneCommand,
   PlayEntryCommand,
   StopGameCommand,
   type PlayDependencies,
@@ -173,6 +174,15 @@ describe("Play on the game's page (plan play-in-page D1, D2, S5b)", () => {
     expect(opened[0].url).toMatch(
       new RegExp(`^${window.location.origin}/\\?debug&role=designer&gate=[\\w-]+$`)
     );
+  });
+
+  it('a clip from the timeline: the active scene, with the clip and the playhead on the page', async () => {
+    const { deps, context, opened } = pageSetup();
+    const start = { node: 'director', clip: 'talk', from: 1.5 };
+    await new PlayCutsceneCommand(deps, start).execute(context());
+    const params = new URL(opened[0].url).searchParams;
+    expect(params.get('scene')).toBe('scenes/level.pix3scene');
+    expect([params.get('cutscene'), params.get('from')]).toEqual(['director/talk', '1.5']);
   });
 
   it('Stop closes the Play window over the link', async () => {
