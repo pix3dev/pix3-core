@@ -85,3 +85,32 @@ describe('CameraBrainBehavior.overrideNextBlend', () => {
     // (A leaked 0.5s override would have raced the blend to completion at x=0.)
   });
 });
+
+describe('CameraBrainBehavior: the shot of a clip', () => {
+  it('shows the camera of the shot whatever the priorities, by its own blend, and gives it back', () => {
+    const { host, brain, vcamB } = makeBrainSetup();
+    const scene = brain.scene as unknown as { shot: unknown };
+    brain.onUpdate(0);
+    brain.onUpdate(1); // parked on A, the one of the higher priority
+    expect(host.position.x).toBeCloseTo(10, 5);
+
+    scene.shot = { camera: vcamB, blend: 0 };
+    brain.onUpdate(0); // a cut
+    expect([host.position.x, host.position.y]).toEqual([0, 10]);
+
+    scene.shot = null;
+    brain.onUpdate(0);
+    brain.onUpdate(0.5); // back to A by A's own 1 s
+    expect(host.position.x).toBeCloseTo(5, 5);
+  });
+
+  it('a shot may move there instead, in the seconds it asks for', () => {
+    const { host, brain, vcamB } = makeBrainSetup();
+    brain.onUpdate(0);
+    brain.onUpdate(1);
+    (brain.scene as unknown as { shot: unknown }).shot = { camera: vcamB, blend: 2 };
+    brain.onUpdate(0);
+    brain.onUpdate(1); // half of 2 s; eased by the camera's own (linear) easing
+    expect(host.position.y).toBeCloseTo(5, 5);
+  });
+});

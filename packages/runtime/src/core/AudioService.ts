@@ -5,9 +5,15 @@ export interface AudioPlayback {
   ended: Promise<void>;
 }
 
-/** The three fixed mixer buses. `music`/`sfx` route into `master`. */
-export type AudioBusName = 'master' | 'music' | 'sfx';
-export const AUDIO_BUS_NAMES: readonly AudioBusName[] = ['master', 'music', 'sfx'];
+/** The fixed mixer buses. The others route into `master`; `music` goes down while `voice` speaks. */
+export type AudioBusName = 'master' | 'music' | 'sfx' | 'voice';
+export const AUDIO_BUS_NAMES: readonly AudioBusName[] = ['master', 'music', 'sfx', 'voice'];
+
+/** What is left of the music while somebody speaks. */
+const DEFAULT_VOICE_DUCKING = 0.4;
+/** Time constants of the music going down and coming back; slower back, not to pump between lines. */
+const DUCK_ATTACK_SEC = 0.08;
+const DUCK_RELEASE_SEC = 0.5;
 
 export interface AudioSnapshot {
   name: string;
@@ -61,6 +67,8 @@ export interface PlayAudioOptions {
   pan?: number;
   /** Destination bus (default `'sfx'`). */
   bus?: AudioBusName;
+  /** Start this many seconds into the sound (default 0). */
+  offset?: number;
   /** Random ± spread applied to playback rate per shot, 0..1 (default 0). */
   pitchVariation?: number;
   /** Random ± spread applied to volume per shot, 0..1 (default 0). */
@@ -106,6 +114,9 @@ export class AudioService {
   private readonly buses = new Map<AudioBusName, AudioBus>();
   private readonly snapshots = new Map<string, AudioSnapshot>();
   private activeSnapshotName = 'default';
+  private voiceDucking = DEFAULT_VOICE_DUCKING;
+  /** Sounds on the `voice` bus now. */
+  private voicesActive = 0;
   private readonly activePlaybacks = new Set<AudioPlayback>();
   private readonly activePlaybackEntries = new Map<AudioPlayback, ActiveAudioPlaybackEntry>();
   private nextPlaybackId = 0;
@@ -179,6 +190,7 @@ export class AudioService {
       this.buses.set('master', master);
       this.buses.set('music', music);
       this.buses.set('sfx', sfx);
+      this.buses.set('voice', this.createBus(master.input));
     } catch (error) {
       this.context = null;
       this.buses.clear();
@@ -234,13 +246,30 @@ export class AudioService {
     return this.buses.get(bus)?.userVolume ?? 1;
   }
 
+  /** What is left of the music while a sound plays on the `voice` bus, 0..1 (1: no ducking). */
+  setVoiceDucking(share: number): void {
+    this.voiceDucking = clamp01(share);
+    if (this.voicesActive > 0) this.applyBusGain('music', DUCK_ATTACK_SEC);
+  }
+
+  /** One more (or one less) sound on the `voice` bus. */
+  private countVoice(change: 1 | -1): void {
+    const before = this.voicesActive > 0;
+    this.voicesActive += change;
+    const speaking = this.voicesActive > 0;
+    if (speaking !== before) {
+      this.applyBusGain('music', speaking ? DUCK_ATTACK_SEC : DUCK_RELEASE_SEC);
+    }
+  }
+
   /** Compose the active snapshot's per-bus scale on top of the user volume. */
   private applyBusGain(bus: AudioBusName, timeConstantSec: number): void {
     const entry = this.buses.get(bus);
     if (!entry || !this.context) {
       return;
     }
-    const scale = this.snapshots.get(this.activeSnapshotName)?.volumeScale?.[bus] ?? 1;
+    const ducking = bus === 'music' && this.voicesActive > 0 ? this.voiceDucking : 1;
+    const scale = (this.snapshots.get(this.activeSnapshotName)?.volumeScale?.[bus] ?? 1) * ducking;
     entry.input.gain.setTargetAtTime(
       entry.userVolume * scale,
       this.context.currentTime,
@@ -295,6 +324,7 @@ export class AudioService {
 
   /** Reset all bus volumes to 1 and snap to `'default'` — called on scene stop. */
   resetBuses(): void {
+    this.voiceDucking = DEFAULT_VOICE_DUCKING;
     for (const busName of AUDIO_BUS_NAMES) {
       const entry = this.buses.get(busName);
       if (entry) {
@@ -592,6 +622,7 @@ export class AudioService {
       source.disconnect();
       gainNode.disconnect();
       pannerNode?.disconnect();
+      if (bus === 'voice') this.countVoice(-1);
       resolveEnded();
     };
 
@@ -631,7 +662,10 @@ export class AudioService {
       sampleRate,
       bitrateKbps: this.computeBitrateKbps(durationSeconds, options?.sizeBytes),
     });
-    source.start();
+    if (bus === 'voice') this.countVoice(1);
+    const offset = Math.max(0, options?.offset ?? 0);
+    if (offset > 0) source.start(0, offset);
+    else source.start();
 
     return playback;
   }

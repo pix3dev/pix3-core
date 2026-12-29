@@ -425,7 +425,7 @@ describe('scanProject (plan §B.6 item 1)', () => {
     expect(scan.warnings).toEqual(['Referenced resource not found: res://textures/missing.png']);
   });
 
-  it('adds fonts, declared locale tables with their sprites and atlas pages (no packed atlas)', async () => {
+  it('adds fonts, declared locale tables with their sprites and voices, and atlas pages (no packed atlas)', async () => {
     const root = project({
       'pix3project.yaml': '',
       'scenes/main.pix3scene':
@@ -434,7 +434,9 @@ describe('scanProject (plan §B.6 item 1)', () => {
       'spine/hero.png': 'p',
       'fonts/nunito.woff2': 'f',
       'locales/en.json': '{"strings":{},"sprites":{"logo":"res://sprites/logo-en.png"}}',
-      'locales/ru.json': '{"strings":{},"sprites":{"logo":"res://sprites/logo-ru.png"}}',
+      'locales/ru.json':
+        '{"strings":{},"sprites":{"logo":"res://sprites/logo-ru.png"},"voices":{"hi":{"file":"res://audio/hi-ru.wav","seconds":1}}}',
+      'audio/hi-ru.wav': 'v',
       'locales/de.json': '{"strings":{}}',
       'sprites/logo-en.png': 'e',
       'sprites/logo-ru.png': 'r',
@@ -457,6 +459,7 @@ describe('scanProject (plan §B.6 item 1)', () => {
     expect(scan.assetPaths).toContain('locales/ru.json');
     expect(scan.assetPaths).not.toContain('locales/de.json');
     expect(scan.assetPaths).toContain('sprites/logo-ru.png');
+    expect(scan.assetPaths).toContain('audio/hi-ru.wav');
     // Nothing in 2.x writes a packed atlas and the player does not read one (P26): an unreferenced
     // `assets/.atlas/` is not shipped.
     expect(scan.assetPaths).not.toContain('assets/.atlas/atlas-manifest.json');

@@ -45,6 +45,7 @@ export * from './core/gestures';
 export * from './core/AudioApi';
 export * from './core/SfxSynth';
 export * from './core/CutsceneApi';
+export * from './core/SubtitlesApi';
 export * from './core/raycast';
 export * from './core/render-order-2d';
 export * from './core/configure-2d-texture';
@@ -132,6 +133,7 @@ export * from './behaviors/CharacterVisual2DBehavior';
 export * from './behaviors/FadeBehavior';
 export * from './behaviors/TooltipBehavior';
 export * from './behaviors/PlaySoundBehavior';
+export * from './behaviors/SubtitlesBehavior';
 export * from './behaviors/SfxOnSignalBehavior';
 export * from './behaviors/BurstOnSignalBehavior';
 export * from './behaviors/ShakeBehavior';
@@ -163,6 +165,7 @@ export * from './core/NetworkNodeBinder';
 // Keyframe animation
 export * from './animation/easing';
 export * from './animation/keyframe-types';
+export * from './animation/clip-timeline';
 export * from './animation/clip-evaluator';
 export * from './animation/AnimationPlayerBehavior';
 

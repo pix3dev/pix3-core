@@ -182,6 +182,7 @@ effect. Registered in
 | `core:PointAttachment`     | Keep this node on a named frame point of a parent `AnimatedSprite2D` (hand socket, muzzle) every tick, optionally copying the point's angle |
 | `core:CharacterVisual2D`   | `variant + state → clip` on an `AnimatedSprite2D` with clips named `<variant>.<state>`; `playState`/`setVariant`, `state-finished`          |
 | `core:PlaySound`           | Play a sound when a node signal fires                                                                                                       |
+| `core:Subtitles`           | Write the subtitles of spoken lines into this `Label2D` instead of the standard box (§4 "Lines, voices and subtitles")                      |
 | `core:SfxOnSignal`         | Play a **procedural** (asset-free) sound preset when a node signal fires — see §4 "Procedural SFX"                                          |
 | `core:BurstOnSignal`       | Spawn a one-shot 2D particle burst at this node when a signal fires (juice)                                                                 |
 | `core:FreeOnSignal`        | `queueFree` this node when a signal fires on it (e.g. `animation-finished`), after an optional delay — one-shot VFX lifecycle               |
@@ -235,10 +236,25 @@ to "cut" to it; scripts can force a one-shot blend with
 ### Cutscene Director (`scene.cutscene`)
 
 Play an AnimationPlayer clip as a cinematic: letterbox, input-lock, skip gesture,
-CameraBrain blend in/out. **Use:**
+CameraBrain blend in/out. A skip fires the clip's remaining events, not its sounds. **Use:**
 `const {done} = this.scene.cutscene.playCinematic(nodeId, { skippableAfter, blendDuration }); await done;`
 (`'finished' | 'skipped' | 'stopped'`). Camera moves/VFX/beats are authored as
 clip tracks. Spec §6.13; demo: [demo-07-cutscene.pix3scene](../packages/runtime/fixtures/hello-world-scenes/demo-07-cutscene.pix3scene).
+
+### Lines, voices and subtitles (dialogue and shot tracks)
+
+Two more tracks of a clip. `kind: dialogue` says lines: a key names a `line` (a locale key — text
+in `strings`, recording and `seconds` in `voices`) and a `speaker` (name shown: the string
+`cast.<speaker>`); voice and subtitle come by themselves. `kind: shot` chooses the
+`VirtualCamera3D` to look through (`camera`, `blend` seconds; 0 is a cut), whatever the priorities;
+the render camera needs `core:CameraBrain`. **Timing:** give a key
+`anchor: { line, edge: start | end, offset }` instead of counting seconds, and the clip
+`end: { line, edge, offset }`: a new recording or another language moves the rest by itself. A line
+without a recording lasts as long as it takes to read, so lay the scene out first and record later.
+**From scripts:** the player's node emits `line_started` / `line_finished`;
+`scene.subtitles.enabled = false` is the player's choice in the settings (kept in the save),
+`scene.subtitles.addView(fn)` or `core:Subtitles` on a `Label2D` is a look of your own. A whole
+scene to copy from: `npm create pix3 -- --template story`. Spec → "Spoken lines, shots and subtitles".
 
 ### 2D camera & layers
 
@@ -279,8 +295,8 @@ freezes a tween in flight; all tweens are dropped when the scene stops or change
 
 ### Audio (buses, snapshots, one-shots)
 
-3-bus mixer (`master`/`music`/`sfx`) with named snapshots + auto-muffle under
-slow-mo. **Use from scripts:** `scene.audio.play('res://sfx/hit.ogg', { bus:'sfx', pitchVariation:0.1, volumeVariation:0.1 })`, `setBusVolume`, `applySnapshot`/`resetSnapshot`, `registerSnapshot`. **In the scene:** `AudioPlayer` node or `core:PlaySound` behavior (both take `bus`/`pitchVariation`/`volumeVariation`). node-types-reference "Buses, snapshots & scene.audio". **What was asked:** `scene.audio.requested()` → `{ total, last: [{ sound, frame }] }` journals every request — `play` paths, `sfx:<preset>`, `AudioPlayer` and `core:PlaySound` tracks — with the runner frame, whether or not anything was audible (the last 64; `AudioApi.noteRequest`). `pix3 play` and `pix3_game_run` report it as `sounds`, the only way a headless run can say a match clicked (core-tests/game17).
+4-bus mixer (`master`/`music`/`sfx`/`voice`) with named snapshots + auto-muffle under
+slow-mo; the music goes down while the `voice` bus speaks (`setVoiceDucking(share)`, 0.4 of it left). **Use from scripts:** `scene.audio.play('res://sfx/hit.ogg', { bus:'sfx', pitchVariation:0.1, volumeVariation:0.1 })`, `setBusVolume`, `applySnapshot`/`resetSnapshot`, `registerSnapshot`. **In the scene:** `AudioPlayer` node or `core:PlaySound` behavior (both take `bus`/`pitchVariation`/`volumeVariation`). node-types-reference "Buses, snapshots & scene.audio". **What was asked:** `scene.audio.requested()` → `{ total, last: [{ sound, frame }] }` journals every request — `play` paths, `sfx:<preset>`, `AudioPlayer` and `core:PlaySound` tracks — with the runner frame, whether or not anything was audible (the last 64; `AudioApi.noteRequest`). `pix3 play` and `pix3_game_run` report it as `sounds`, the only way a headless run can say a match clicked (core-tests/game17).
 
 ### Procedural SFX (no assets)
 
@@ -325,8 +341,9 @@ its properties. Pure-2D scenes can opt 2D in via `affect2D`.
 
 Per-locale JSON tables in the project's `locales/` directory
 (`locales/en.json`, `locales/ru.json`): a `strings` section (translation key →
-text, `{param}` interpolation) and a `sprites` section (sprite key → `res://`
-texture path, for skins with baked text). Resolution never throws: current
+text, `{param}` interpolation) a `sprites` section (sprite key → `res://`
+texture path, for skins with baked text) and, for spoken lines, `voices` (line key →
+`{ file, seconds }`). Resolution never throws: current
 locale → fallback locale → the key itself (strings) / the authored texture
 (sprites). **Use — text:** set `labelKey` on any `UIControl2D` (inspector has
 an autocomplete widget with an "extract from literal" button); the literal

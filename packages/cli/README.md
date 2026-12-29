@@ -3,7 +3,7 @@
 Command line for Pix3:
 
 ```text
-pix3 new [<2d|3d> [dir]] [--name <n>]         create an empty 2D or 3D project (npm create pix3)
+pix3 new [<2d|3d|story> [dir]] [--name <n>]   create an empty 2D or 3D project, or a scene that talks (npm create pix3)
 pix3 editor [--project <dir>] [--stop] [--stop-chrome] [--chrome-only] [--no-chrome] [--port <n>] [--cdp-port <n>] [--headless]
                                               find/start the dev server, open the editor in Chrome (CDP behind the token proxy)
 pix3 agent-setup [claude|codex] [--repair] [--cdp-port <n>] [--project <dir>]
@@ -45,10 +45,10 @@ install).
 
 `pix3 new` is what `npm create pix3` runs: the `base` layer of `packages/create-pix3/templates/`
 (package.json, vite.config.ts with `pix3()`, index.html, src/main.ts, tsconfig.json, gitignore,
-README.md) plus the `2d` or `3d` layer (one empty entry scene), `{{PROJECT_NAME}}` /
+README.md) plus the `2d` or `3d` layer (one empty entry scene) or `story` (a 3D scene with voiced lines, subtitles and shots), `{{PROJECT_NAME}}` /
 `{{PACKAGE_NAME}}` / `{{PIX3_VERSION}}` substituted, `pix3project.yaml` generated (with
 `storage.namespace`: the name as a slug plus four random hex digits — the key of the game's save,
-`pix3:<namespace>:save`), then the agent kit. Nothing in it plays a game. Record: `.plans/done/templates.md`.
+`pix3:<namespace>:save`), then the agent kit. There are no game mechanics in it. Record: `.plans/done/templates.md`.
 
 Two things a first run trips on: **2.0.0-alpha packages are not published yet** — a new
 project's `npm install` fails until they are; the starter's README says how to link a pix3-core
@@ -178,12 +178,17 @@ see: the default or fallback locale's table not loading means every `labelKey` s
 | `E_MISSING_FRAME` | error | a frame image or the spritesheet a `.pix3anim` names does not exist (case hint as for `E_MISSING_RESOURCE`) |
 | `E_LOCALE_MISSING` / `W_LOCALE_MISSING` | error / warning | a declared locale has no `locales/<id>.json` (default or fallback / another); on `pix3project.yaml` at its line |
 | `E_LOCALE_JSON` / `W_LOCALE_JSON` | error / warning | the table is not JSON, not an object, or `strings` / `sprites` is not a map |
-| `E_LOCALE_VALUE` / `W_LOCALE_VALUE` | error / warning | a `strings` / `sprites` value is not a string (the runtime drops it; nested keys are the usual cause) |
+| `E_LOCALE_VALUE` / `W_LOCALE_VALUE` | error / warning | a `strings` / `sprites` value is not a string (the runtime drops it; nested keys are the usual cause), or `voices` is not a map, or its entry is not `{ file, seconds }` with a length above 0 |
 | `W_LOCALE_KEY_MISSING` | warning | another locale has no text (or `""`) for a key the default table has — that locale shows the fallback's text. A plural (`<key>.one`, `.few`, …) is compared by the forms the other locale's `Intl.PluralRules` uses for a count 0–1000 (`ru` needs `few` and `many`, `ja` only `other`, `es`'s millions-only `many` is not asked for) |
 | `W_LOCALE_PLURAL_OTHER` | warning | in any table, a plural with neither `<key>.other` nor `<key>`: a count no form covers falls through `trPlural` to the fallback's text or the key |
 | `W_LOCALE_UNTRANSLATED` | warning | another locale's text, past 3 letters (`{param}` tokens not counted), is the default's word for word in two words or more (one word is too often the same: Taxi, Radio), or is in the default locale's script and none of its own (Cyrillic in `en`). A key meant to stay — a brand name — goes in that table's `"$meta": { "sameAsDefault": ["key"] }`; a `sameAsDefault` that is not a list of keys is a `W_LOCALE_JSON`. Text a script draws without `tr()` is not seen |
 | `E_MISSING_LOCALE_SPRITE` | error | an image a table's `sprites` names does not exist — in any locale: the table wins over a node's own texture, so its keyed nodes draw nothing in that locale; an `.svg` gets `E_SVG_*`, on the table at `sprites.<key>` |
-| `E_LOCALE_KEY` | error | a `labelKey` (on a node or an instance) with no text — the node shows the key |
+| `E_LOCALE_KEY` | error | a `labelKey` (on a node or an instance), a `line` of a clip's dialogue track or a key of a table's `voices` with no text — the key shows on the screen |
+| `E_MISSING_VOICE` | error | a recording a table's `voices` names does not exist — the line is silent |
+| `W_VOICE_SECONDS` | warning | a WAV is more than 0.1 s longer or shorter than the `seconds` its entry says — what is anchored to the line comes too early or too late (other formats are not measured) |
+| `E_CLIP_ANCHOR` | error | a key of a `core:AnimationPlayer` clip, or its `end`, is anchored to a line the clip does not have, or to one that waits for it in a circle |
+| `E_CLIP_SHOT` | error | a shot's `camera` is not a `VirtualCamera3D` below the player's node, or nothing in the project has `core:CameraBrain` |
+| `W_CLIP_CUTS_LINE` | warning | a clip is over before one of its lines is, with the locales where it is — give it an `end` on that line |
 | `E_LOCALE_SCRIPT_KEY` | error | a key a script passes as a string literal to `tr` / `setTextKey` / `trPlural` with no text — the game shows the key (`trPlural`: neither `<key>.other` nor `<key>`, its last two steps). Every `.ts`/`.js` of the project but specs, tests and declarations (`*.spec.ts`, `*.test.ts`, `*.d.ts` — the project-script rule's exclusions, `PROJECT_SCRIPT_EXCLUDE_PATTERN`); the same scan as the editor's Localization Scan (`scanScriptLocalizationKeys` in the runtime). A computed key — a variable, an interpolated template — is skipped |
 | `E_LOCALE_SPRITE_KEY` / `W_LOCALE_SPRITE_KEY` | error / warning | a `Sprite2D` `textureKey`, a `Button2D` `stateTextureKeys.<state>` (`texture<State>Key` on an instance) or a script's `trSprite('…')` with no `sprites` entry: an error for a `Sprite2D` with no `texture` of its own (it draws nothing), a warning otherwise (its own texture in every locale; a button keeps its skin; `trSprite` returns null) |
 

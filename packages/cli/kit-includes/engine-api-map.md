@@ -74,7 +74,8 @@ the rest. Everything named exists and is exported from `@pix3/runtime`; search t
   snapshot: () => ({ …JSON-safe state… }), inspect: (query, args) => …, action: (name, args) =>
   … })`, call the returned disposer in `onDetach`. Global and last-wins — only the running
   scene's flow/rules script registers one (extend it, do not add a second).
-- Cutscenes: `scene.cutscene.playCinematic(id, {…})`; camera blends via `core:CameraBrain` +
+- Cutscenes: `scene.cutscene.playCinematic(id, {…})`; lines of a dialogue track show in
+  `scene.subtitles` (`enabled`, `current`, `show(line, speaker)`, `addView(fn)`); camera blends via `core:CameraBrain` +
   `VirtualCamera3D`.
 - Multiplayer: `scene.network`, `scene.netNodes`, `core:NetworkedNode`,
   `core:ReplicatedTransform` (only when the brief says multiplayer).

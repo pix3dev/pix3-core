@@ -82,6 +82,12 @@ describe('npm create pix3', () => {
     }, 120_000);
   }
 
+  it('--template story: a talking scene with its lines and voices', () => {
+    expect(create(['tale', '--template', 'story']).status).toBe(0);
+    for (const file of ['scripts/Intro.ts', 'locales/ru.json', 'audio/voice/back.wav'])
+      expect(existsSync(join(scratch, 'tale', file)), file).toBe(true);
+  }, 120_000);
+
   it('--yes without a template takes 2d and the default folder', () => {
     const result = create(['--yes']);
     expect(result.status).toBe(0);
@@ -94,7 +100,7 @@ describe('npm create pix3', () => {
   it('refuses a template that is not a starter', () => {
     const result = create(['x', '--template', 'tapper', '--yes']);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('"tapper" is not a starter (2d, 3d)');
+    expect(result.stderr).toContain('"tapper" is not a starter (2d, 3d, story)');
     expect(existsSync(join(scratch, 'x'))).toBe(false);
   });
 });

@@ -57,6 +57,20 @@ describe('LocalizationService', () => {
     expect(svc.tr('hud.gold')).toBe('Gold: {amount}'); // no params → left as-is
   });
 
+  it('trVoice: the recording of the locale, else the fallback one, else null; broken ones dropped', async () => {
+    const svc = makeService();
+    const table = (locale: string, voices: unknown) =>
+      ({ locale, strings: {}, sprites: {}, voices }) as Parameters<typeof svc.setTable>[0];
+    const own = { file: 'res://ru/a.wav', seconds: 2 };
+    const original = { file: 'res://en/b.wav', seconds: 3 };
+    svc.setTable(table('ru', { a: own, b: { file: 'res://ru/b.wav' }, c: 'res://ru/c.wav' }));
+    svc.setTable(table('en', { a: { file: 'res://en/a.wav', seconds: 1 }, b: original }));
+    await svc.setLocale('ru');
+    expect(svc.trVoice('a')).toEqual(own);
+    expect(svc.trVoice('b')).toEqual(original);
+    expect(svc.trVoice('c')).toBeNull();
+  });
+
   it('resolves localized sprite paths with fallback to null', async () => {
     const svc = makeService();
     expect(svc.trSprite('btn.play')).toBe('res://ui/en/play.png');

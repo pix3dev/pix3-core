@@ -11,8 +11,12 @@ import {
   createDefaultClip,
   findKeyframeClip,
   generateTrackId,
+  getActiveLocalization,
   MIN_CLIP_DURATION,
+  resolveClipTimeline,
+  spokenSeconds,
   type AudioTrack,
+  type ClipTimeline,
   type ClipTrack,
   type EventTrack,
   type KeyframeAnimationSet,
@@ -25,6 +29,19 @@ import {
 
 /** Two key times within this distance are treated as the same key. */
 export const KEY_TIME_EPSILON = 1e-4;
+
+/** The clip as it plays in the preview language: keys anchored to spoken lines at their times. */
+export const timelineOf = (clip: KeyframeClip): ClipTimeline =>
+  resolveClipTimeline(clip, line => spokenSeconds(getActiveLocalization(), line));
+
+/**
+ * A track the timeline shows but does not edit yet: lines, shots, and keys that go along with a
+ * line. The timeline names a key by its time, and theirs is not the one written in the clip.
+ */
+export const isReadOnlyTrack = (track: ClipTrack): boolean =>
+  track.kind === 'dialogue' ||
+  track.kind === 'shot' ||
+  track.keys.some(key => key.anchor !== undefined);
 
 function sameTime(a: number, b: number): boolean {
   return Math.abs(a - b) < KEY_TIME_EPSILON;

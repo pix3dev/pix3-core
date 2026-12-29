@@ -33,6 +33,7 @@ import {
   type KeyframeValue,
   type NodeBase,
   type PropertyDefinition,
+  type PropertyKeyframe,
   type PropertyTrack,
   type ScriptComponent,
   type TrackValueType,
@@ -56,6 +57,7 @@ import {
   deleteKeys,
   duplicateClip,
   findTrack,
+  isReadOnlyTrack,
   moveKeys,
   removeTrack,
   renameClip,
@@ -64,6 +66,7 @@ import {
   setKeyEasing,
   setKeyValue,
   setTrackEnabled,
+  timelineOf,
   upsertAudioKey,
   upsertEventKey,
   upsertKey,
@@ -80,7 +83,7 @@ import {
   xToTime,
 } from './timeline-geometry';
 import { easingLabel } from './easing-curve';
-import { buildLanePreview, PREVIEW_PAD } from './timeline-preview';
+import { buildLanePreview, keyLabel, PREVIEW_PAD } from './timeline-preview';
 import { DropdownPortal } from '@/ui/shared/dropdown-portal';
 import { getDroppedAssetResourcePath, hasAssetDragData } from '@/ui/shared/asset-drag-drop';
 import { renderEasingGrid } from '@/ui/shared/pix3-easing-picker';
@@ -103,6 +106,12 @@ const SUPPORTED_TRACK_TYPES: Record<string, TrackValueType> = {
 };
 const EXCLUDED_PROPERTIES = new Set(['id', 'name', 'type', 'groups', 'locked', 'initiallyVisible']);
 const SNAP_STEPS = [0.01, 0.05, 0.1, 0.25, 0.5];
+const TRACK_ICONS: Partial<Record<ClipTrack['kind'], string>> = {
+  audio: 'volume-2',
+  event: 'zap',
+  dialogue: 'message-square',
+  shot: 'video',
+};
 const AUDIO_EXTENSIONS = ['.mp3', '.ogg', '.wav'];
 
 interface BoundPlayer {
@@ -251,6 +260,13 @@ export class AnimationTimelinePanel extends ComponentBase {
     this.sync();
     this.disposers.push(subscribe(appState.selection, () => this.sync()));
     this.disposers.push(subscribe(appState.scenes, () => this.sync()));
+    // The tables arrive after the scene, and a language or a recording changes when things happen.
+    this.disposers.push(
+      subscribe(appState.localization, () => {
+        this.preview.refreshSession();
+        this.requestUpdate();
+      })
+    );
     this.disposers.push(
       this.preview.subscribe(() => {
         this.previewPlaying = this.preview.isPlaying;
@@ -316,11 +332,16 @@ export class AnimationTimelinePanel extends ComponentBase {
   // Data binding
   // ---------------------------------------------------------------------
 
+  /**
+   * The clip as it plays: keys anchored to a line stand at the times they come to. On the tracks
+   * that can be edited here (`isReadOnlyTrack` says which cannot) these are the authored times.
+   */
   private get activeClip(): KeyframeClip | null {
     if (!this.animationSet || !this.activeClipName) {
       return null;
     }
-    return findKeyframeClip(this.animationSet, this.activeClipName);
+    const clip = findKeyframeClip(this.animationSet, this.activeClipName);
+    return clip && timelineOf(clip).clip;
   }
 
   private get hostNode(): NodeBase | null {
@@ -666,7 +687,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     // selection via box-select); otherwise fall back to the first property track.
     const selectedPropertyTrackId = this.selectedKeys
       .map(ref => findTrack(clip, ref.trackId))
-      .find(track => track?.kind === 'property')?.id;
+      .find(track => track?.kind === 'property' && !isReadOnlyTrack(track))?.id;
     const trackId = selectedPropertyTrackId ?? this.firstPropertyTrackId(clip);
     if (!trackId) {
       return;
@@ -851,7 +872,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     const time = snapTime(this.playhead, this.snapStep, this.snapEnabled);
     const changes: Array<{ trackId: string; value: KeyframeValue }> = [];
     for (const track of clip.tracks) {
-      if (track.kind !== 'property') {
+      if (track.kind !== 'property' || isReadOnlyTrack(track)) {
         continue;
       }
       const live = this.captureTrackValue(track);
@@ -921,7 +942,9 @@ export class AnimationTimelinePanel extends ComponentBase {
   }
 
   private firstPropertyTrackId(clip: KeyframeClip): string | null {
-    return clip.tracks.find(track => track.kind === 'property')?.id ?? null;
+    return (
+      clip.tracks.find(track => track.kind === 'property' && !isReadOnlyTrack(track))?.id ?? null
+    );
   }
 
   // ---------------------------------------------------------------------
@@ -1088,7 +1111,7 @@ export class AnimationTimelinePanel extends ComponentBase {
         for (const [trackId, times] of byTrack) {
           const track = findTrack(clip, trackId);
           if (track) {
-            moveKeys(track, times, delta, clip.duration);
+            moveKeys(track, times, delta, this.activeClip?.duration ?? clip.duration);
           }
         }
         return next;
@@ -1134,6 +1157,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     if (!clipName) {
       return;
     }
+    if (isReadOnlyTrack(track)) return;
     const time = snapTime(this.laneTimeFromClientX(clientX, lane), this.snapStep, this.snapEnabled);
 
     if (track.kind === 'event') {
@@ -1230,7 +1254,7 @@ export class AnimationTimelinePanel extends ComponentBase {
     const top = Math.min(marquee.y0, marquee.y1);
     const bottom = Math.max(marquee.y0, marquee.y1);
     const hits: KeyRef[] = [];
-    this.querySelectorAll('.atl-key').forEach(element => {
+    this.querySelectorAll('.atl-key:not(:disabled)').forEach(element => {
       const rect = element.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
@@ -1295,7 +1319,7 @@ export class AnimationTimelinePanel extends ComponentBase {
           signal: key.signal,
           args: key.args,
         });
-      } else {
+      } else if (track.kind === 'audio') {
         const key = track.keys.find(k => Math.abs(k.time - ref.time) < KEY_TIME_EPSILON);
         if (!key) {
           continue;
@@ -1327,7 +1351,7 @@ export class AnimationTimelinePanel extends ComponentBase {
       }
       for (const item of data.items) {
         const track = findTrack(clip, item.trackId);
-        if (!track) {
+        if (!track || isReadOnlyTrack(track)) {
           continue;
         }
         const time = Math.max(0, item.time + offset);
@@ -1394,7 +1418,12 @@ export class AnimationTimelinePanel extends ComponentBase {
   // ---------------------------------------------------------------------
 
   private onLaneDragOver(event: DragEvent, track: ClipTrack): void {
-    if (track.kind !== 'audio' || !event.dataTransfer || !hasAssetDragData(event.dataTransfer)) {
+    if (
+      track.kind !== 'audio' ||
+      isReadOnlyTrack(track) ||
+      !event.dataTransfer ||
+      !hasAssetDragData(event.dataTransfer)
+    ) {
       return;
     }
     event.preventDefault();
@@ -1402,7 +1431,7 @@ export class AnimationTimelinePanel extends ComponentBase {
   }
 
   private async onLaneDrop(event: DragEvent, track: ClipTrack): Promise<void> {
-    if (track.kind !== 'audio' || !event.dataTransfer) {
+    if (track.kind !== 'audio' || isReadOnlyTrack(track) || !event.dataTransfer) {
       return;
     }
     const resourcePath = getDroppedAssetResourcePath(event.dataTransfer);
@@ -1625,7 +1654,7 @@ export class AnimationTimelinePanel extends ComponentBase {
         if (key) {
           upsertEventKey(track, time, key.signal, key.args);
         }
-      } else {
+      } else if (track.kind === 'audio') {
         const key = track.keys.find(k => Math.abs(k.time - ctx.time) < KEY_TIME_EPSILON);
         if (key) {
           upsertAudioKey(track, time, key.audioPath, key.volume);
@@ -1757,7 +1786,7 @@ export class AnimationTimelinePanel extends ComponentBase {
       for (const [trackId, times] of byTrack) {
         const track = findTrack(clip, trackId);
         if (track) {
-          moveKeys(track, times, delta, clip.duration);
+          moveKeys(track, times, delta, this.activeClip?.duration ?? clip.duration);
         }
       }
     });
@@ -1922,10 +1951,12 @@ export class AnimationTimelinePanel extends ComponentBase {
             type="number"
             min="0.01"
             step="0.1"
-            .value=${clip ? String(clip.duration) : ''}
-            ?disabled=${!hasClip}
+            .value=${clip ? String(Number(clip.duration.toFixed(3))) : ''}
+            ?disabled=${!hasClip || clip?.end !== undefined}
             aria-label="Clip duration in seconds"
-            title="Clip length in seconds"
+            title=${clip?.end
+              ? `The clip ends with its line "${clip.end.line}"`
+              : 'Clip length in seconds'}
             @change=${this.onDurationChange}
           />
         </label>
@@ -2155,11 +2186,12 @@ export class AnimationTimelinePanel extends ComponentBase {
   ) {
     const isAudio = track.kind === 'audio';
     const isEvent = track.kind === 'event';
-    const label = isAudio
-      ? (track as AudioTrack).name
-      : isEvent
-        ? (track as EventTrack).name
-        : `${(track as PropertyTrack).targetPath || '(self)'} · ${(track as PropertyTrack).property}`;
+    const label =
+      track.kind === 'property'
+        ? `${track.targetPath || '(self)'} · ${track.property}`
+        : track.name;
+    const readOnly = isReadOnlyTrack(track);
+    const icon = TRACK_ICONS[track.kind];
     const missingTarget =
       host && (track.kind === 'property' || track.kind === 'event')
         ? resolveTrackTarget(host, track.targetPath) === null
@@ -2175,12 +2207,16 @@ export class AnimationTimelinePanel extends ComponentBase {
           title="Enable / mute track"
           @change=${(e: Event) => void this.onToggleTrackEnabled(track, e)}
         />
-        ${isAudio
-          ? html`<span class="atl-track-icon">${this.iconService.getIcon('volume-2', 14)}</span>`
-          : isEvent
-            ? html`<span class="atl-track-icon">${this.iconService.getIcon('zap', 14)}</span>`
-            : null}
-        <span class="atl-track-name" title=${label}>${label}</span>
+        ${icon
+          ? html`<span class="atl-track-icon">${this.iconService.getIcon(icon, 14)}</span>`
+          : null}
+        <span
+          class="atl-track-name"
+          title=${readOnly
+            ? `${label} — follows the spoken lines, edited in the scene file`
+            : label}
+          >${label}</span
+        >
         ${missingTarget
           ? html`<span class="atl-track-warning" title="Target node not found">
               ${this.iconService.getIcon('alert-triangle', 14)}
@@ -2210,7 +2246,7 @@ export class AnimationTimelinePanel extends ComponentBase {
           class="atl-lane-overflow"
           style="left: ${timeToX(clip.duration, this.zoom)}px;"
         ></span>
-        ${(track.keys as Array<{ time: number }>).map(key => this.renderKey(track, key))}
+        ${(track.keys as Array<{ time: number }>).map(key => this.renderKey(track, key, readOnly))}
       </div>
     `;
   }
@@ -2281,20 +2317,16 @@ export class AnimationTimelinePanel extends ComponentBase {
     </svg>`;
   }
 
-  private renderKey(track: ClipTrack, key: { time: number }) {
+  private renderKey(track: ClipTrack, key: { time: number }, readOnly: boolean) {
     const isAudio = track.kind === 'audio';
     const isEvent = track.kind === 'event';
     const selected = this.isKeySelected({ trackId: track.id, time: key.time });
-    const easing = isAudio || isEvent ? null : (key as PropertyTrack['keys'][number]).easing;
+    const easing = track.kind === 'property' ? (key as PropertyKeyframe).easing : null;
     // Encode interpolation in the glyph (After Effects idiom): filled diamond =
     // eased, hollow diamond = linear, square = step.
     const easingClass =
       easing === 'step' ? 'atl-key--step' : easing === 'linear' ? 'atl-key--linear' : '';
-    const title = isAudio
-      ? `${formatTime(key.time)} · ${(key as AudioTrack['keys'][number]).audioPath}`
-      : isEvent
-        ? `${formatTime(key.time)} · ${(key as EventTrack['keys'][number]).signal}`
-        : `${formatTime(key.time)} · ${easingLabel(easing as PropertyTrack['keys'][number]['easing'])}`;
+    const title = `${formatTime(key.time)} · ${easing ? easingLabel(easing) : keyLabel(track, key)}`;
 
     return html`
       <button
@@ -2307,6 +2339,7 @@ export class AnimationTimelinePanel extends ComponentBase {
         data-key-time=${key.time}
         title=${title}
         aria-label=${title}
+        ?disabled=${readOnly}
         @pointerdown=${(e: PointerEvent) => this.onKeyPointerDown(e, track, key.time)}
         @pointermove=${this.onKeyPointerMove}
         @pointerup=${this.onKeyPointerUp}

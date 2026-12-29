@@ -209,6 +209,7 @@ describe('pix3 validate level 2 golden: template scenes load clean in node', () 
     expect(starters.map(scene => `${scene.templateId}/${scene.relPath}`).sort()).toEqual([
       '2d/scenes/main.pix3scene',
       '3d/scenes/main.pix3scene',
+      'story/scenes/main.pix3scene',
     ]);
     expect(TEMPLATE_SCENES.length - starters.length).toBeGreaterThan(15);
   });

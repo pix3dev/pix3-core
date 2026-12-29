@@ -21,6 +21,7 @@ import type {
   KeyframeClip,
   KeyframeValue,
   PropertyTrack,
+  ShotTrack,
   TrackValueType,
 } from './keyframe-types';
 
@@ -291,11 +292,18 @@ export interface EventBindingEntry {
   node: NodeBase;
 }
 
+/** The shots of one track, each with the node its camera path leads to. */
+export interface ShotBindingEntry {
+  track: ShotTrack;
+  shots: { time: number; camera: NodeBase; blend: number }[];
+}
+
 export interface ClipBinding {
   clip: KeyframeClip;
   entries: PropertyBindingEntry[];
   audioTracks: AudioTrack[];
   eventEntries: EventBindingEntry[];
+  shotEntries: ShotBindingEntry[];
   /** targetPath/property pairs that could not be resolved (missing node or property). */
   missingTargets: string[];
 }
@@ -309,11 +317,26 @@ export function createClipBindings(host: NodeBase, clip: KeyframeClip): ClipBind
   const entries: PropertyBindingEntry[] = [];
   const audioTracks: AudioTrack[] = [];
   const eventEntries: EventBindingEntry[] = [];
+  const shotEntries: ShotBindingEntry[] = [];
   const missingTargets: string[] = [];
 
   for (const track of clip.tracks) {
     if (track.kind === 'audio') {
       audioTracks.push(track);
+      continue;
+    }
+
+    // The player reads the lines from the clip's timeline (`clip-timeline.ts`).
+    if (track.kind === 'dialogue') continue;
+
+    if (track.kind === 'shot') {
+      const shots: ShotBindingEntry['shots'] = [];
+      for (const { time, camera, blend } of track.keys) {
+        const node = resolveTrackTarget(host, camera);
+        if (node) shots.push({ time, camera: node, blend });
+        else missingTargets.push(`${camera} → ${track.name} (camera not found)`);
+      }
+      shotEntries.push({ track, shots });
       continue;
     }
 
@@ -342,7 +365,7 @@ export function createClipBindings(host: NodeBase, clip: KeyframeClip): ClipBind
     entries.push({ track, node, propDef });
   }
 
-  return { clip, entries, audioTracks, eventEntries, missingTargets };
+  return { clip, entries, audioTracks, eventEntries, shotEntries, missingTargets };
 }
 
 /**

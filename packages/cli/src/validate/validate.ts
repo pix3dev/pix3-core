@@ -33,6 +33,7 @@ import {
   ANIMATION_EXTENSION,
   checkAnimationFile,
   checkLabelKeys,
+  checkLineKeys,
   checkLocaleParity,
   checkLocaleTables,
   checkScriptKeys,
@@ -43,6 +44,8 @@ import { scanUserScripts } from './user-scripts.ts';
 import { checkAutoloads, checkAutoloadTypes } from './autoloads.ts';
 import { checkManifestExport } from './manifest-export.ts';
 import { checkStorageNamespace } from './storage-namespace.ts';
+import type { ParsedYaml } from './yaml-doc.ts';
+import { checkCutscenes } from './cutscenes.ts';
 import { checkPixels } from './pixels.ts';
 
 export interface ValidateOptions {
@@ -270,8 +273,18 @@ export const validateProject = async (options: ValidateOptions): Promise<Validat
     diagnostics.push(...checkPixels(project, sceneImages, [...animations].sort()));
   }
   const localization = resolveLocalization(project);
-  if (localization) {
-    const tables = checkLocaleTables(project, localization);
+  const tables = localization ? checkLocaleTables(project, localization) : null;
+  const parsedScenes = new Map<string, ParsedYaml>();
+  for (const [file, { parsed }] of results) if (parsed) parsedScenes.set(file, parsed);
+  const cutscenes = checkCutscenes(
+    project,
+    env.prefabs,
+    localization,
+    tables?.tables ?? new Map(),
+    parsedScenes
+  );
+  diagnostics.push(...cutscenes.diagnostics);
+  if (localization && tables) {
     // The tables themselves (with the images their `sprites` name) and the keys the scripts pass
     // on whole-project runs (as W_UNUSED_ASSET); the keys of the scenes checked on every run.
     if (wholeProject) {
@@ -282,6 +295,9 @@ export const validateProject = async (options: ValidateOptions): Promise<Validat
     const all = [...results.values()];
     const labelKeys = all.flatMap(result => result.labelKeys);
     diagnostics.push(...checkLabelKeys(localization, tables.tables, labelKeys));
+    diagnostics.push(
+      ...checkLineKeys(localization, tables.tables, cutscenes.lineKeys, wholeProject)
+    );
     const spriteKeys = all.flatMap(result => result.spriteKeys);
     diagnostics.push(...checkSpriteKeys(localization, tables.tables, spriteKeys));
   }

@@ -1,0 +1,11 @@
+id: story
+title: Story
+description: A scene that talks — two people by a fire, five voiced lines with subtitles in two languages, three cameras. Stand-in shapes and mumbled voices to replace with your own.
+# Shared project files (package.json, vite.config.ts, index.html, src/main.ts, tsconfig.json …)
+# come from templates/base; this layer adds the scene, its lines and its voices.
+extends: base
+projectType: 3d
+targetPlatform: universal
+viewport: { width: 1920, height: 1080 }
+entryScene: scenes/main.pix3scene
+order: 30

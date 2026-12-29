@@ -27,9 +27,23 @@ export type TrackValueType =
   | 'boolean'
   | 'string';
 
-export interface PropertyKeyframe {
-  /** Time in seconds, >= 0. */
+/** A moment of a spoken line of the same clip; see `clip-timeline.ts`. */
+export interface KeyAnchor {
+  /** `line` of a key on a dialogue track. */
+  line: string;
+  edge: 'start' | 'end';
+  /** Seconds after that moment (negative: before it). */
+  offset: number;
+}
+
+/** What every key has: a time, or a moment of a line it goes along with. */
+interface TimedKeyframe {
+  /** Time in seconds, >= 0. With an `anchor` it is only what is left when the anchor leads nowhere. */
   time: number;
+  anchor?: KeyAnchor;
+}
+
+export interface PropertyKeyframe extends TimedKeyframe {
   value: KeyframeValue;
   /** Easing of the segment FROM this key TO the next key. */
   easing: KeyframeEasing;
@@ -53,8 +67,7 @@ export interface PropertyTrack {
   keys: PropertyKeyframe[];
 }
 
-export interface AudioKeyframe {
-  time: number;
+export interface AudioKeyframe extends TimedKeyframe {
   /** res:// path of the audio asset to play. */
   audioPath: string;
   /** 0..1, default 1. */
@@ -70,8 +83,7 @@ export interface AudioTrack {
   keys: AudioKeyframe[];
 }
 
-export interface EventKeyframe {
-  time: number;
+export interface EventKeyframe extends TimedKeyframe {
   /** Signal name emitted on the target node when the playhead crosses this key. */
   signal: string;
   /**
@@ -97,13 +109,49 @@ export interface EventTrack {
   keys: EventKeyframe[];
 }
 
-export type ClipTrack = PropertyTrack | AudioTrack | EventTrack;
+/** A spoken line: heard on the `voice` bus and shown as a subtitle. Its length is its recording's. */
+export interface DialogueKeyframe extends TimedKeyframe {
+  /** Locale key: the text is in the table's `strings`, the recording in its `voices`. */
+  line: string;
+  /** Who says it; the name shown is the locale key `cast.<speaker>`. Empty: nobody's (a narrator). */
+  speaker: string;
+}
+
+export interface DialogueTrack {
+  id: string;
+  kind: 'dialogue';
+  /** Display label. */
+  name: string;
+  enabled: boolean;
+  keys: DialogueKeyframe[];
+}
+
+export interface ShotKeyframe extends TimedKeyframe {
+  /** Relative name path from the host node to a `VirtualCamera3D`. */
+  camera: string;
+  /** Seconds of the move from the camera before; 0 is a cut. */
+  blend: number;
+}
+
+/** Which virtual camera the scene is seen through, whatever the cameras' priorities. */
+export interface ShotTrack {
+  id: string;
+  kind: 'shot';
+  /** Display label. */
+  name: string;
+  enabled: boolean;
+  keys: ShotKeyframe[];
+}
+
+export type ClipTrack = PropertyTrack | AudioTrack | EventTrack | DialogueTrack | ShotTrack;
 
 export interface KeyframeClip {
   /** Unique within the animation set. */
   name: string;
   /** Seconds, > 0. Keys past the duration are preserved; playback clamps. */
   duration: number;
+  /** The clip ends at this moment of a line instead of at `duration`. */
+  end?: KeyAnchor;
   loop: boolean;
   tracks: ClipTrack[];
 }
@@ -188,11 +236,30 @@ export function coerceKeyframeValue(valueType: TrackValueType, value: unknown): 
   }
 }
 
+function normalizeAnchor(raw: unknown): KeyAnchor | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const { line, edge, offset } = raw as Record<string, unknown>;
+  const name = toTrimmedString(line, '');
+  if (name.length === 0) return undefined;
+  return {
+    line: name,
+    edge: edge === 'start' ? 'start' : 'end',
+    offset: toFiniteNumber(offset, 0),
+  };
+}
+
+/** The fields of {@link TimedKeyframe}; `anchor` only where there is one. */
+function normalizeKeyTime(candidate: Record<string, unknown>): TimedKeyframe {
+  const anchor = normalizeAnchor(candidate.anchor);
+  const time = Math.max(0, toFiniteNumber(candidate.time, 0));
+  return anchor ? { time, anchor } : { time };
+}
+
 function normalizePropertyKeyframe(raw: unknown, valueType: TrackValueType): PropertyKeyframe {
   const candidate = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
   const easing = candidate.easing;
   return {
-    time: Math.max(0, toFiniteNumber(candidate.time, 0)),
+    ...normalizeKeyTime(candidate),
     value: coerceKeyframeValue(valueType, candidate.value),
     easing: isKeyframeEasing(easing) ? easing : 'linear',
   };
@@ -201,16 +268,34 @@ function normalizePropertyKeyframe(raw: unknown, valueType: TrackValueType): Pro
 function normalizeAudioKeyframe(raw: unknown): AudioKeyframe {
   const candidate = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
   return {
-    time: Math.max(0, toFiniteNumber(candidate.time, 0)),
+    ...normalizeKeyTime(candidate),
     audioPath: toTrimmedString(candidate.audioPath, ''),
     volume: Math.min(1, Math.max(0, toFiniteNumber(candidate.volume, 1))),
+  };
+}
+
+function normalizeDialogueKeyframe(raw: unknown): DialogueKeyframe {
+  const candidate = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  return {
+    ...normalizeKeyTime(candidate),
+    line: toTrimmedString(candidate.line, ''),
+    speaker: toTrimmedString(candidate.speaker, ''),
+  };
+}
+
+function normalizeShotKeyframe(raw: unknown): ShotKeyframe {
+  const candidate = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  return {
+    ...normalizeKeyTime(candidate),
+    camera: toTrimmedString(candidate.camera, ''),
+    blend: Math.max(0, toFiniteNumber(candidate.blend, 0)),
   };
 }
 
 function normalizeEventKeyframe(raw: unknown): EventKeyframe {
   const candidate = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
   return {
-    time: Math.max(0, toFiniteNumber(candidate.time, 0)),
+    ...normalizeKeyTime(candidate),
     signal: toTrimmedString(candidate.signal, ''),
     args: typeof candidate.args === 'string' ? candidate.args : '',
   };
@@ -255,6 +340,30 @@ function normalizeTrack(raw: unknown, usedIds: Set<string>): ClipTrack | null {
     };
   }
 
+  if (candidate.kind === 'dialogue') {
+    const keys = rawKeys.map(normalizeDialogueKeyframe).filter(key => key.line.length > 0);
+    keys.sort((a, b) => a.time - b.time);
+    return {
+      id,
+      kind: 'dialogue',
+      name: toTrimmedString(candidate.name, 'Dialogue'),
+      enabled,
+      keys,
+    };
+  }
+
+  if (candidate.kind === 'shot') {
+    const keys = rawKeys.map(normalizeShotKeyframe).filter(key => key.camera.length > 0);
+    keys.sort((a, b) => a.time - b.time);
+    return {
+      id,
+      kind: 'shot',
+      name: toTrimmedString(candidate.name, 'Shots'),
+      enabled,
+      keys,
+    };
+  }
+
   const property = toTrimmedString(candidate.property, '');
   if (property.length === 0) {
     return null;
@@ -294,6 +403,7 @@ function normalizeClip(raw: unknown, index: number, usedNames: Set<string>): Key
   const tracks = rawTracks
     .map(track => normalizeTrack(track, usedTrackIds))
     .filter((track): track is ClipTrack => track !== null);
+  const end = normalizeAnchor(candidate.end);
 
   return {
     name,
@@ -301,6 +411,7 @@ function normalizeClip(raw: unknown, index: number, usedNames: Set<string>): Key
       MIN_CLIP_DURATION,
       toFiniteNumber(candidate.duration, DEFAULT_CLIP_DURATION)
     ),
+    ...(end ? { end } : {}),
     loop: toBoolean(candidate.loop, false),
     tracks,
   };

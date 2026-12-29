@@ -132,6 +132,14 @@ export class AudioApi {
     return this.scene.getAudioService()?.getBusVolume(bus) ?? 1;
   }
 
+  /**
+   * What is left of the music while somebody speaks on the `voice` bus, 0..1 (default 0.4; 1 — the
+   * music does not go down).
+   */
+  setVoiceDucking(share: number): void {
+    this.scene.getAudioService()?.setVoiceDucking(share);
+  }
+
   /** Blend the mixer to a named snapshot (per-bus lowpass + volume scale). */
   applySnapshot(name: string, options?: { timeConstantSec?: number }): void {
     this.scene.getAudioService()?.applySnapshot(name, options);

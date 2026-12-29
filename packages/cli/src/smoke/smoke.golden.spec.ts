@@ -38,7 +38,7 @@ describe('pix3 smoke golden: shipped templates run clean', () => {
   const templates = [...starters, ...listTemplates(CORPUS_ROOT)];
 
   it('finds the starters and the fixture corpus', () => {
-    expect(starters.map(t => t.id)).toEqual(['2d', '3d']);
+    expect(starters.map(t => t.id)).toEqual(['2d', '3d', 'story']);
     expect(templates.length - starters.length).toBeGreaterThanOrEqual(5);
   });
 

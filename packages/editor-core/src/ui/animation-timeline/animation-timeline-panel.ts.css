@@ -402,6 +402,12 @@ pix3-animation-timeline-panel .atl-key {
   touch-action: none;
 }
 
+/* A key the timeline only shows: it goes along with a spoken line. */
+pix3-animation-timeline-panel .atl-key:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
 pix3-animation-timeline-panel .atl-key:hover {
   background: var(--fg-0);
 }

@@ -217,7 +217,35 @@ export const DIAGNOSTIC_CODES = {
     severity: 'error',
     level: 1,
     summary:
-      'a labelKey the default (and fallback) locale has no text for — the key shows on screen',
+      'a labelKey, or a line of a clip or of voices, the default (and fallback) locale has no text for — the key shows on screen',
+  },
+  E_MISSING_VOICE: {
+    severity: 'error',
+    level: 1,
+    summary: "a recording a locale table's voices names does not exist — the line is silent",
+  },
+  W_VOICE_SECONDS: {
+    severity: 'warning',
+    level: 1,
+    summary:
+      "a WAV of a locale table's voices is longer or shorter than its seconds — what follows the line comes too early or too late",
+  },
+  E_CLIP_ANCHOR: {
+    severity: 'error',
+    level: 1,
+    summary:
+      'a key of a clip (or its end) is anchored to a line the clip does not have, or to one that waits for it',
+  },
+  E_CLIP_SHOT: {
+    severity: 'error',
+    level: 1,
+    summary:
+      'the camera of a shot is not a VirtualCamera3D below the player, or nothing in the project has core:CameraBrain',
+  },
+  W_CLIP_CUTS_LINE: {
+    severity: 'warning',
+    level: 1,
+    summary: 'a clip is over, in some locale, before a line of it has been said',
   },
   E_LOCALE_SCRIPT_KEY: {
     severity: 'error',

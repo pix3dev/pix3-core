@@ -47,7 +47,7 @@ describe('pix3 validate golden: shipped templates have no errors', () => {
   const templates = [...starters, ...listTemplates(CORPUS_ROOT)];
 
   it('finds the starters and the fixture corpus', () => {
-    expect(starters.map(t => t.id)).toEqual(['2d', '3d']);
+    expect(starters.map(t => t.id)).toEqual(['2d', '3d', 'story']);
     expect(templates.length - starters.length).toBeGreaterThanOrEqual(5);
   });
 

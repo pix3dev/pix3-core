@@ -10,6 +10,14 @@ export interface LocalizationConfig {
   tablePathTemplate?: string;
 }
 
+/** A recorded line. */
+export interface LocaleVoice {
+  /** `res://` path of the recording. */
+  file: string;
+  /** How long it is, seconds: a cutscene is laid out before any sound is loaded. */
+  seconds: number;
+}
+
 /** A single locale's translation table. */
 export interface LocaleTable {
   locale: string;
@@ -17,6 +25,8 @@ export interface LocaleTable {
   strings: Record<string, string>;
   /** Sprite key → localized `res://` texture path. */
   sprites: Record<string, string>;
+  /** Line key → its recording in this language; its text is the same key of `strings`. */
+  voices?: Record<string, LocaleVoice>;
   meta?: {
     name?: string;
     direction?: 'ltr' | 'rtl';

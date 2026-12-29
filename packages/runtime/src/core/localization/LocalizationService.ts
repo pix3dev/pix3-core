@@ -1,5 +1,5 @@
 import type { ResourceManager } from '../ResourceManager';
-import type { LocaleTable, LocalizationConfig, TrParams } from './localization-types';
+import type { LocaleTable, LocaleVoice, LocalizationConfig, TrParams } from './localization-types';
 
 const DEFAULT_TABLE_TEMPLATE = 'res://locales/{locale}.json';
 
@@ -19,16 +19,31 @@ function toRecord(value: unknown): Record<string, string> {
   return out;
 }
 
+/** The recordings of a locale table (`voices`); an entry without a file and a length is dropped. */
+export function normalizeLocaleVoices(value: unknown): Record<string, LocaleVoice> {
+  if (!value || typeof value !== 'object') return {};
+  const out: Record<string, LocaleVoice> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    const { file, seconds } = (raw ?? {}) as Partial<Record<keyof LocaleVoice, unknown>>;
+    if (typeof file !== 'string' || !file.trim()) continue;
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) continue;
+    out[key] = { file: file.trim(), seconds };
+  }
+  return out;
+}
+
 function normalizeTable(input: {
   locale: string;
   strings?: unknown;
   sprites?: unknown;
+  voices?: unknown;
   meta?: LocaleTable['meta'];
 }): LocaleTable {
   return {
     locale: input.locale,
     strings: toRecord(input.strings),
     sprites: toRecord(input.sprites),
+    voices: normalizeLocaleVoices(input.voices),
     meta: input.meta,
   };
 }
@@ -94,6 +109,7 @@ export class LocalizationService {
       const parsed = JSON.parse(text) as {
         strings?: unknown;
         sprites?: unknown;
+        voices?: unknown;
         $meta?: LocaleTable['meta'];
         meta?: LocaleTable['meta'];
       };
@@ -103,6 +119,7 @@ export class LocalizationService {
           locale,
           strings: parsed.strings,
           sprites: parsed.sprites,
+          voices: parsed.voices,
           meta: parsed.$meta ?? parsed.meta,
         })
       );
@@ -164,6 +181,19 @@ export class LocalizationService {
     const current = this.tables.get(this.currentLocale)?.sprites[key];
     if (current) return current;
     return this.tables.get(this.fallbackLocale)?.sprites[key] || null;
+  }
+
+  /**
+   * The recording of a line, or null. A locale without its own falls back to the fallback locale's:
+   * the original voices under translated subtitles.
+   */
+  trVoice(key: string): LocaleVoice | null {
+    if (!key) return null;
+    return (
+      this.tables.get(this.currentLocale)?.voices?.[key] ??
+      this.tables.get(this.fallbackLocale)?.voices?.[key] ??
+      null
+    );
   }
 
   /** Whether `key` resolves in the current-or-fallback chain (vs. echoing the key). */

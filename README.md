@@ -15,7 +15,7 @@ In Claude Code you can skip step 1 and let the agent do it: add the Pix3 plugin 
 (`/plugin marketplace add pix3dev/pix3`, then `/plugin install pix3@pix3`) and say
 "create a Pix3 project". It runs the commands below and tells you where to continue.
 
-1. Create the project in a terminal (pick `2d` or `3d`) and install it:
+1. Create the project in a terminal (pick `2d` or `3d` for an empty one, `story` for a scene that talks) and install it:
 
    ```bash
    npm create pix3@latest my-game -- --template 2d
@@ -87,7 +87,7 @@ Do not leave layout and polish to the human merely because an editor is availabl
 | [`packages/cli`](packages/cli)                 | `@pix3/cli`         | `pix3 new`, `validate`, `check`, `smoke`, `tree`, `sfx`, `kit`, `character-compile`, `editor`, `agent-setup`, `gap` |
 | [`packages/vite-plugin`](packages/vite-plugin) | `@pix3/vite-plugin` | Editor at `/__pix3/`, file API, sync barrier, build                                                                 |
 | [`packages/editor-core`](packages/editor-core) | `@pix3/editor-core` | The editor UI (Lit), prebuilt                                                                                       |
-| [`packages/create-pix3`](packages/create-pix3) | `create-pix3`       | `npm create pix3@latest <dir> -- --template 2d\|3d`                                                                 |
+| [`packages/create-pix3`](packages/create-pix3) | `create-pix3`       | `npm create pix3@latest <dir> -- --template 2d\|3d\|story`                                                          |
 
 ## Development
 

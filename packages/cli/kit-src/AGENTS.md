@@ -11,6 +11,7 @@ the editor saves their edits to the same files. The files are the whole contract
 
 A project made by `npm create pix3` starts **empty**: one entry scene (`scenes/main.pix3scene`,
 a 2D root and background, or a 3D camera and lights) and no scripts. The game is yours to build.
+(`--template story` starts from a scene that talks: stand-in people, voices and one script.)
 
 ## New-game architecture and UX gate
 
@@ -126,7 +127,7 @@ bookkeeping (`dev.json` of the running dev server, the version journal, script t
 
 **The editor never creates, renames, moves or deletes a file, never edits `pix3project.yaml` and
 never builds — you do.** New scene, rename/move/delete with every reference, a branch turned into
-a prefab, a new flipbook, a locale added or removed, project settings, build options:
+a prefab, a new flipbook, a locale added or removed, a cutscene, project settings, build options:
 `.claude/skills/pix3-scene-format/project-files.md`.
 
 Example — the layout `npm create pix3` sets up (`pix3 new`); other projects differ:

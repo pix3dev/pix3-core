@@ -38,6 +38,7 @@ export const cloneLocaleTable = (table: LocaleTable): LocaleTable => ({
   locale: table.locale,
   strings: { ...table.strings },
   sprites: { ...table.sprites },
+  ...(table.voices ? { voices: { ...table.voices } } : {}),
   ...(table.meta ? { meta: { ...table.meta } } : {}),
 });
 
@@ -55,7 +56,7 @@ export function diffLocaleTables(a: LocaleTable, b: LocaleTable): LocaleKeyRef[]
 /**
  * Per key: the editor did not change it (L = B) → E; E did not change it (E = B) → L; both agree
  * → that value; both changed it differently → E, and the key is reported as dropped. `$meta`
- * follows E (the editor never edits it).
+ * and `voices` follow E (the editor never edits them).
  */
 export function mergeLocaleTables(
   base: LocaleTable,

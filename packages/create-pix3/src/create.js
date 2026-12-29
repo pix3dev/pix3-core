@@ -1,10 +1,10 @@
 // @ts-check
 /**
- * `npm create pix3@latest [dir] -- [--template 2d|3d] [--name <project name>] [--portrait] [--yes]`
+ * `npm create pix3@latest [dir] -- [--template 2d|3d|story] [--name <project name>] [--portrait] [--yes]`
  *
  * Asks what it was not told (in a terminal; `--yes` or no TTY takes the defaults: `2d`,
- * `pix3-game`), then runs `pix3 new <2d|3d> <dir>` of the `@pix3/cli` it depends on — the one
- * implementation of project creation (templates `base` + the `2d`/`3d` layer from this package's
+ * `pix3-game`), then runs `pix3 new <2d|3d|story> <dir>` of the `@pix3/cli` it depends on — the one
+ * implementation of project creation (templates `base` + the starter's layer from this package's
  * `templates/`, the manifest, the agent kit). Plain JavaScript on purpose: a create-* bin runs
  * from `node_modules`, where Node does not strip TypeScript, and this one needs no build.
  */
@@ -15,15 +15,16 @@ import { dirname, join } from 'node:path';
 import { stdin, stdout } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 
-export const STARTERS = /** @type {const} */ (['2d', '3d']);
+export const STARTERS = /** @type {const} */ (['2d', '3d', 'story']);
 const DEFAULT_TEMPLATE = '2d';
 const DEFAULT_DIR = 'pix3-game';
 
-const USAGE = `Usage: npm create pix3@latest [dir] -- [--template 2d|3d] [--name <project name>]
+const USAGE = `Usage: npm create pix3@latest [dir] -- [--template 2d|3d|story] [--name <project name>]
                                           [--portrait|--landscape] [--yes]
 
   dir                 an empty or new folder (default: ${DEFAULT_DIR})
-  --template, -t      2d (default) or 3d — an empty project either way
+  --template, -t      2d (default) or 3d — an empty project; story — a 3D scene with
+                      voiced lines, subtitles and shots to make your own
   --name              project name (default: the folder name)
   --portrait          a 1080×1920 design viewport (phone games); --landscape: 1920×1080 (default)
   --yes, -y           take the defaults for anything not given, ask nothing
@@ -101,12 +102,16 @@ export const run = async argv => {
     let template = args.template === undefined ? undefined : normalizeTemplate(args.template);
     while (template === undefined || !STARTERS.includes(/** @type {'2d'} */ (template))) {
       if (template !== undefined) {
-        process.stderr.write(`create-pix3: "${template}" is not a starter (2d, 3d)\n`);
+        process.stderr.write(
+          `create-pix3: "${template}" is not a starter (${STARTERS.join(', ')})\n`
+        );
         if (!prompt) return 1;
       }
       template = prompt
         ? normalizeTemplate(
-            (await prompt.question(`2D or 3D? (2d/3d) [${DEFAULT_TEMPLATE}] `)) || DEFAULT_TEMPLATE
+            (await prompt.question(
+              `2D, 3D or a story scene? (${STARTERS.join('/')}) [${DEFAULT_TEMPLATE}] `
+            )) || DEFAULT_TEMPLATE
           )
         : DEFAULT_TEMPLATE;
     }

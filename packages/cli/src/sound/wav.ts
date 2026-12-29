@@ -52,6 +52,26 @@ export const decodeWav = (bytes: Buffer): { samples: Float32Array; rate: number 
   throw new Error('a WAV file without sound data');
 };
 
+/** How long a WAV file is, by its header alone; null when that does not say. */
+export const wavSeconds = (path: string): number | null => {
+  const bytes = readFileSync(path);
+  if (bytes.toString('latin1', 0, 4) !== 'RIFF' || bytes.toString('latin1', 8, 12) !== 'WAVE')
+    return null;
+  let bytesPerSecond = 0;
+  for (let at = 12; at + 8 <= bytes.length; ) {
+    const id = bytes.toString('latin1', at, at + 4);
+    const size = bytes.readUInt32LE(at + 4);
+    const body = at + 8;
+    if (id === 'fmt ' && body + 12 <= bytes.length) bytesPerSecond = bytes.readUInt32LE(body + 8);
+    if (id === 'data') {
+      const end = size === 0 ? bytes.length : Math.min(bytes.length, body + size);
+      return bytesPerSecond > 0 ? (end - body) / bytesPerSecond : null;
+    }
+    at = body + size + (size % 2);
+  }
+  return null;
+};
+
 /** Half the width of the resampling kernel, in zero crossings. */
 const LOBES = 16;
 

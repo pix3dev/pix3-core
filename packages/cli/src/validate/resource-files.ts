@@ -1,6 +1,12 @@
-import { PROJECT_SCRIPT_EXCLUDE_PATTERN, scanScriptLocalizationKeys } from '@pix3/runtime';
+import {
+  normalizeLocaleVoices,
+  PROJECT_SCRIPT_EXCLUDE_PATTERN,
+  scanScriptLocalizationKeys,
+  type LocaleVoice,
+} from '@pix3/runtime';
 
 import { PROJECT_MANIFEST_FILE } from '../manifest.ts';
+import { wavSeconds } from '../sound/wav.ts';
 import type { LocalizationPlan } from './localization-plan.ts';
 import { diagnostic, type Diagnostic, type DiagnosticCode } from './diagnostics.ts';
 import { toProjectPath, type ProjectFiles } from './project.ts';
@@ -117,10 +123,11 @@ export const checkAnimationFile = (project: ProjectFiles, file: string): Diagnos
 
 export const localeTablePath = (locale: string): string => `locales/${locale}.json`;
 
-/** `strings` and `sprites` of each table that loads (only string values — what the runtime keeps). */
+/** `strings`, `sprites` and `voices` of each table that loads (only what the runtime keeps). */
 export interface LocaleEntries {
   readonly strings: Readonly<Record<string, string>>;
   readonly sprites: Readonly<Record<string, string>>;
+  readonly voices: Readonly<Record<string, LocaleVoice>>;
   /** `$meta.sameAsDefault`: keys whose text is meant to equal the default locale's (a brand name). */
   readonly sameAsDefault: ReadonlySet<string>;
 }
@@ -248,6 +255,7 @@ export const checkLocaleTables = (
     strings.set(locale, {
       strings: kept,
       sprites: keptSprites,
+      voices: checkVoices(project, table, data.voices, code('LOCALE_VALUE'), lineOf, diagnostics),
       sameAsDefault: readSameAsDefault(data, table, lineOf, diagnostics),
     });
   }
@@ -290,6 +298,75 @@ const checkLocaleSpriteImage = (
       fix: finding.fix,
     })
   );
+};
+
+/** `seconds` may be this far from the recording: half of it is what a listener hears as a hitch. */
+const VOICE_SECONDS_TOLERANCE = 0.1;
+
+/**
+ * The `voices` of a table: each is `{ file, seconds }`, its file exists, and a WAV is as long as
+ * `seconds` says — a cutscene is laid out by that number, so a line recorded anew without it is cut
+ * short or followed by silence. Returns what the runtime keeps of them.
+ */
+const checkVoices = (
+  project: ProjectFiles,
+  table: string,
+  voices: unknown,
+  badValue: DiagnosticCode,
+  lineOf: (path: DocPath) => number | undefined,
+  diagnostics: Diagnostic[]
+): Readonly<Record<string, LocaleVoice>> => {
+  if (voices === undefined) return {};
+  const report = (code: DiagnosticCode, at: DocPath, message: string, fix?: string): void => {
+    diagnostics.push(
+      diagnostic({ code, file: table, path: formatPath(at), line: lineOf(at), message, fix })
+    );
+  };
+  const shape = '"voices": { "intro.hello": { "file": "res://audio/hello.wav", "seconds": 1.8 } }';
+  if (!isRecord(voices)) {
+    report(
+      badValue,
+      ['voices'],
+      `"voices" of ${table} must be an object of line → recording.`,
+      shape
+    );
+    return {};
+  }
+  const kept = normalizeLocaleVoices(voices);
+  for (const key of Object.keys(voices)) {
+    const at: DocPath = ['voices', key];
+    const voice = kept[key];
+    if (!voice) {
+      report(
+        badValue,
+        at,
+        `voices."${key}" in ${table} is not { "file": "res://…", "seconds": <more than 0> }: the runtime drops it and the line is silent.`,
+        shape
+      );
+      continue;
+    }
+    const target = toProjectPath(voice.file);
+    if (!target) continue;
+    if (!project.has(target)) {
+      const caseMatch = project.files.find(f => f.toLowerCase() === target.toLowerCase());
+      report(
+        'E_MISSING_VOICE',
+        at,
+        `voices."${key}" in ${table} is ${voice.file}, which does not exist in the project: the line is silent.`,
+        caseMatch ? `the file is res://${caseMatch} (case differs)` : undefined
+      );
+      continue;
+    }
+    const real = target.endsWith('.wav') ? wavSeconds(project.absolute(target)) : null;
+    if (real === null || Math.abs(real - voice.seconds) <= VOICE_SECONDS_TOLERANCE) continue;
+    report(
+      'W_VOICE_SECONDS',
+      [...at, 'seconds'],
+      `voices."${key}" in ${table} says ${voice.seconds} s, but ${voice.file} is ${real.toFixed(2)} s long: what follows the line comes ${real > voice.seconds ? 'before it is over' : 'too late'}.`,
+      `"seconds": ${real.toFixed(2)}`
+    );
+  }
+  return kept;
 };
 
 /**
@@ -536,7 +613,7 @@ const lookup = (
 const tablesNamed = (plan: LocalizationPlan): string =>
   `${localeTablePath(plan.defaultLocale)}${plan.fallbackLocale !== plan.defaultLocale ? ` nor in ${localeTablePath(plan.fallbackLocale)}` : ''}`;
 
-/** A `labelKey` a scene sets on a node (collected by level 1). */
+/** A `labelKey` a scene sets on a node (collected by level 1), or a line of a clip. */
 export interface LabelKeyUse {
   readonly file: string;
   readonly key: string;
@@ -611,6 +688,40 @@ export const checkSpriteKeys = (
         line: use.line,
         message: `${use.property} "${use.key}" has no image in "sprites" of ${tablesNamed(plan)}: ${use.hasOwnTexture ? 'the node shows its own texture in every locale' : 'the node has no texture of its own and draws nothing'}.`,
         fix: `add "${use.key}": "res://sprites/…" to "sprites" of ${table} (and the other locales)`,
+      })
+    );
+};
+
+/**
+ * Lines with no text: the subtitle shows the key. `uses` are the lines of the clips; a recording in
+ * a table is a line too, whoever says it.
+ */
+export const checkLineKeys = (
+  plan: LocalizationPlan,
+  tables: LoadedLocales,
+  uses: readonly LabelKeyUse[],
+  withVoices: boolean
+): Diagnostic[] => {
+  const has = lookup(plan, tables, 'strings');
+  if (!has) return [];
+  const all = [...uses];
+  for (const [locale, { voices }] of withVoices ? tables : []) {
+    for (const key of Object.keys(voices)) {
+      if (all.some(use => use.key === key)) continue;
+      all.push({ file: localeTablePath(locale), key, path: formatPath(['voices', key]) });
+    }
+  }
+  return all
+    .filter(use => !has(use.key))
+    .map(({ file, key, nodeId, path, line }) =>
+      diagnostic({
+        code: 'E_LOCALE_KEY',
+        file,
+        nodeId,
+        path,
+        line,
+        message: `The line "${key}" has no text in ${tablesNamed(plan)}: its subtitle shows "${key}".`,
+        fix: `add "${key}": "<what is said>" to "strings" of ${localeTablePath(plan.defaultLocale)} (and the other locales)`,
       })
     );
 };

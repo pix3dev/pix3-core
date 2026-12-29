@@ -1,0 +1,38 @@
+{
+  "$meta": {
+    "locale": "en",
+    "name": "English"
+  },
+  "strings": {
+    "cast.ann": "Ann",
+    "cast.bob": "Bob",
+    "intro.back": "You came back.",
+    "intro.promised": "I said I would.",
+    "intro.found": "And did you find it?",
+    "intro.look": "Look up.",
+    "intro.beautiful": "It is beautiful."
+  },
+  "sprites": {},
+  "voices": {
+    "intro.back": {
+      "file": "res://audio/voice/back.wav",
+      "seconds": 0.71
+    },
+    "intro.promised": {
+      "file": "res://audio/voice/promised.wav",
+      "seconds": 0.97
+    },
+    "intro.found": {
+      "file": "res://audio/voice/found.wav",
+      "seconds": 1.39
+    },
+    "intro.look": {
+      "file": "res://audio/voice/look-up.wav",
+      "seconds": 0.56
+    },
+    "intro.beautiful": {
+      "file": "res://audio/voice/beautiful.wav",
+      "seconds": 1.37
+    }
+  }
+}

@@ -1,0 +1,343 @@
+# Pix3 Scene File (YAML). A scene that talks: the clip `intro` of the AnimationPlayer below is the
+# whole of it — who says what, which camera looks, what moves. Tap to play it, tap again to skip.
+#
+#   dialogue  a line is a key of locales/<id>.json: its text in `strings`, its recording and how long
+#             it is in `voices`. Sound and subtitle come by themselves.
+#   shot      the VirtualCamera3D to look through (blend: seconds of the move, 0 is a cut).
+#   anchor    the key stands at the start or the end of a line, not at a second: change a recording
+#             (and its `seconds`) and everything after it moves along. `end:` ends the clip so too.
+#
+# The voices are mumbled stand-ins; Russian has subtitles only and speaks with the English ones.
+version: 1.0.0
+metadata:
+  description: A story scene
+root:
+  - id: stage
+    type: Node3D
+    name: Stage
+    properties:
+      transform:
+        position: [0, 0, 0]
+        rotationEuler: [0, 0, 0]
+        scale: [1, 1, 1]
+    components:
+      - id: story
+        type: core:AnimationPlayer
+        enabled: true
+        config:
+          autoplay: ""             # user:Intro plays it
+          speed: 1
+          animations:
+            version: "1.0.0"
+            clips:
+              - name: intro
+                duration: 12
+                end: { line: intro.beautiful, edge: end, offset: 1.2 }
+                loop: false
+                tracks:
+                  - id: lines
+                    kind: dialogue
+                    name: Lines
+                    enabled: true
+                    keys:
+                      - { time: 1, line: intro.back, speaker: ann }
+                      - { time: 2, line: intro.promised, speaker: bob, anchor: { line: intro.back, edge: end, offset: 0.4 } }
+                      - { time: 4, line: intro.found, speaker: ann, anchor: { line: intro.promised, edge: end, offset: 0.5 } }
+                      - { time: 6, line: intro.look, speaker: bob, anchor: { line: intro.found, edge: end, offset: 0.8 } }
+                      - { time: 9, line: intro.beautiful, speaker: ann, anchor: { line: intro.look, edge: end, offset: 2.4 } }
+                  - id: shots
+                    kind: shot
+                    name: Shots
+                    enabled: true
+                    keys:
+                      - { time: 0, camera: Cameras/Wide, blend: 0 }
+                      - { time: 2, camera: Cameras/On Bob, blend: 0, anchor: { line: intro.promised, edge: start, offset: -0.1 } }
+                      - { time: 4, camera: Cameras/On Ann, blend: 0, anchor: { line: intro.found, edge: start, offset: -0.1 } }
+                      - { time: 7, camera: Cameras/Wide, blend: 1.4, anchor: { line: intro.look, edge: end, offset: 0 } }
+                  - id: star-rise
+                    kind: property
+                    targetPath: Star
+                    property: position
+                    valueType: vector3
+                    enabled: true
+                    keys:
+                      - { time: 0, value: [0, -2, -9], easing: step }
+                      - { time: 7, value: [0, -2, -9], easing: sineInOut, anchor: { line: intro.look, edge: end, offset: 0.2 } }
+                      - { time: 9, value: [0, 4.2, -9], easing: linear, anchor: { line: intro.look, edge: end, offset: 2.2 } }
+                  - id: beats
+                    kind: event
+                    name: Beats
+                    targetPath: Star
+                    enabled: true
+                    keys:
+                      - { time: 9, signal: risen, args: "", anchor: { line: intro.look, edge: end, offset: 2.2 } }
+      - id: intro
+        type: user:Intro
+        enabled: true
+        config: {}
+    children:
+      - id: render-camera
+        type: Camera3D
+        name: Render Camera
+        properties:
+          projection: perspective
+          fov: 40
+          near: 0.1
+          far: 200
+          transform:
+            position: [0, 2.4, 9]
+            rotationEuler: [-8, 0, 0]
+            scale: [1, 1, 1]
+        components:
+          - id: brain
+            type: core:CameraBrain
+            enabled: true
+        children: []
+      - id: cameras
+        type: Node3D
+        name: Cameras
+        properties:
+          transform:
+            position: [0, 0, 0]
+            rotationEuler: [0, 0, 0]
+            scale: [1, 1, 1]
+        children:
+          - id: cam-wide
+            type: VirtualCamera3D
+            name: Wide
+            properties:
+              priority: 10
+              fov: 40
+              lookAtTargetId: eyes
+              lookAtWeight: 1
+              rotationDamping: 0
+              transform:
+                position: [0, 2.4, 9]
+                rotationEuler: [0, 0, 0]
+                scale: [1, 1, 1]
+            children: []
+          - id: cam-ann
+            type: VirtualCamera3D
+            name: On Ann
+            properties:
+              priority: 5
+              fov: 35
+              lookAtTargetId: ann-head
+              lookAtWeight: 1
+              rotationDamping: 0
+              transform:
+                position: [0.9, 1.9, 3.2]
+                rotationEuler: [0, 0, 0]
+                scale: [1, 1, 1]
+            children: []
+          - id: cam-bob
+            type: VirtualCamera3D
+            name: On Bob
+            properties:
+              priority: 5
+              fov: 35
+              lookAtTargetId: bob-head
+              lookAtWeight: 1
+              rotationDamping: 0
+              transform:
+                position: [-0.9, 1.9, 3.2]
+                rotationEuler: [0, 0, 0]
+                scale: [1, 1, 1]
+            children: []
+      - id: eyes
+        type: Node3D
+        name: Eyes
+        properties:
+          transform:
+            position: [0, 1.9, 0]
+            rotationEuler: [0, 0, 0]
+            scale: [1, 1, 1]
+        children: []
+      - id: moonlight
+        type: DirectionalLightNode
+        name: Moonlight
+        properties:
+          intensity: 0.9
+          color: "#9db7ff"
+          transform:
+            position: [5, 8, 6]
+            rotationEuler: [-45, 35, 0]
+            scale: [1, 1, 1]
+        children: []
+      - id: night-sky
+        type: HemisphereLightNode
+        name: Night Sky
+        properties:
+          skyColor: "#33437a"
+          groundColor: "#20160f"
+          intensity: 1.2
+          transform:
+            position: [0, 6, 0]
+            rotationEuler: [0, 0, 0]
+            scale: [1, 1, 1]
+        children: []
+      - id: ground
+        type: GeometryMesh
+        name: Ground
+        properties:
+          geometry: cylinder
+          size: [16, 0.4, 16]
+          material:
+            type: lambert
+            color: "#2f4434"
+          transform:
+            position: [0, -0.2, 0]
+            rotationEuler: [0, 0, 0]
+            scale: [1, 1, 1]
+        children: []
+      - id: ann
+        type: Node3D
+        name: Ann
+        properties:
+          transform:
+            position: [-1.5, 0, 0]
+            rotationEuler: [0, 0, 0]
+            scale: [1, 1, 1]
+        children:
+          - id: ann-body
+            type: GeometryMesh
+            name: Body
+            properties:
+              geometry: cone
+              size: [0.9, 1.5, 0.9]
+              material:
+                type: lambert
+                color: "#c0563b"
+              transform:
+                position: [0, 0.75, 0]
+                rotationEuler: [0, 0, 0]
+                scale: [1, 1, 1]
+            children: []
+          - id: ann-head
+            type: GeometryMesh
+            name: Head
+            properties:
+              geometry: sphere
+              size: [0.6, 0.6, 0.6]
+              material:
+                type: lambert
+                color: "#f0c9a4"
+              transform:
+                position: [0, 1.6, 0]
+                rotationEuler: [0, 0, 0]
+                scale: [1, 1, 1]
+            children: []
+      - id: bob
+        type: Node3D
+        name: Bob
+        properties:
+          transform:
+            position: [1.5, 0, 0]
+            rotationEuler: [0, 0, 0]
+            scale: [1, 1, 1]
+        children:
+          - id: bob-body
+            type: GeometryMesh
+            name: Body
+            properties:
+              geometry: cone
+              size: [0.9, 1.5, 0.9]
+              material:
+                type: lambert
+                color: "#3d6a94"
+              transform:
+                position: [0, 0.75, 0]
+                rotationEuler: [0, 0, 0]
+                scale: [1, 1, 1]
+            children: []
+          - id: bob-head
+            type: GeometryMesh
+            name: Head
+            properties:
+              geometry: sphere
+              size: [0.6, 0.6, 0.6]
+              material:
+                type: lambert
+                color: "#d9a57c"
+              transform:
+                position: [0, 1.6, 0]
+                rotationEuler: [0, 0, 0]
+                scale: [1, 1, 1]
+            children: []
+      - id: fire
+        type: Node3D
+        name: Fire
+        properties:
+          transform:
+            position: [0, 0, 0.2]
+            rotationEuler: [0, 0, 0]
+            scale: [1, 1, 1]
+        children:
+          - id: flame
+            type: GeometryMesh
+            name: Flame
+            properties:
+              geometry: cone
+              size: [0.5, 0.9, 0.5]
+              material:
+                type: basic
+                color: "#ff9a3c"
+              transform:
+                position: [0, 0.45, 0]
+                rotationEuler: [0, 0, 0]
+                scale: [1, 1, 1]
+            children: []
+          - id: fire-light
+            type: PointLightNode
+            name: Fire Light
+            properties:
+              color: "#ff9a4a"
+              intensity: 9
+              distance: 9
+              transform:
+                position: [0, 1, 0.6]
+                rotationEuler: [0, 0, 0]
+                scale: [1, 1, 1]
+            children: []
+      - id: star
+        type: GeometryMesh
+        name: Star
+        properties:
+          geometry: sphere
+          size: [0.7, 0.7, 0.7]
+          material:
+            type: basic
+            color: "#fff3c4"
+          transform:
+            position: [0, -2, -9]
+            rotationEuler: [0, 0, 0]
+            scale: [1, 1, 1]
+        components:
+          - id: twinkle
+            type: core:PunchScale
+            enabled: true
+            config: { amount: 0.6, duration: 0.8, vibrato: 3, triggerEvent: risen, playOnStart: false }
+        children: []
+  - id: hud
+    type: Group2D
+    name: HUD
+    properties:
+      width: 1920
+      height: 1080
+      layout:
+        enabled: true
+        horizontalAlign: stretch
+        verticalAlign: stretch
+        left: 0
+        right: 0
+        top: 0
+        bottom: 0
+    children:
+      - id: play-sign
+        type: Sprite2D
+        name: Play Sign
+        properties:
+          texture: res://sprites/play.svg
+          width: 160
+          height: 160
+        children: []

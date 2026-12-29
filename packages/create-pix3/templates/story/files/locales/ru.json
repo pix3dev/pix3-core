@@ -1,0 +1,16 @@
+{
+  "$meta": {
+    "locale": "ru",
+    "name": "Русский"
+  },
+  "strings": {
+    "cast.ann": "Аня",
+    "cast.bob": "Боря",
+    "intro.back": "Ты вернулся.",
+    "intro.promised": "Я же обещал.",
+    "intro.found": "И ты её нашёл?",
+    "intro.look": "Посмотри вверх.",
+    "intro.beautiful": "Какая красивая."
+  },
+  "sprites": {}
+}

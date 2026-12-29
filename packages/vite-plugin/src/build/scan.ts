@@ -323,7 +323,7 @@ export const scanProject = async (options: ScanOptions): Promise<ProjectScan> =>
   // Fonts are named only by the manifest, never by a `res://` in a scene.
   for (const face of manifest.fonts) addResource(face.path);
 
-  // Locale tables: only declared (or discovered) locales ship, plus their sprites.
+  // Locale tables: only declared (or discovered) locales ship, plus their sprites and voices.
   const localization = manifest.localization ?? discoverLocalization(resFiles);
   if (localization) {
     const tables = new Set(
@@ -337,12 +337,14 @@ export const scanProject = async (options: ScanOptions): Promise<ProjectScan> =>
       try {
         const parsed = JSON.parse(await readFile(resAbsolute(table), 'utf8')) as {
           sprites?: Record<string, unknown>;
+          voices?: Record<string, { file?: unknown } | null>;
         };
-        for (const value of Object.values(parsed.sprites ?? {})) {
+        const voices = Object.values(parsed.voices ?? {}).map(voice => voice?.file);
+        for (const value of [...Object.values(parsed.sprites ?? {}), ...voices]) {
           if (typeof value === 'string' && value.trim()) addResource(value);
         }
       } catch {
-        warnings.push(`Failed to scan locale table for sprite references: ${table}`);
+        warnings.push(`Failed to scan locale table for the files it names: ${table}`);
       }
     }
   }

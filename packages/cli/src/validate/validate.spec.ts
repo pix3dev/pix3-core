@@ -15,6 +15,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { runValidate } from './command.ts';
 import { DIAGNOSTIC_CODES, type Diagnostic } from './diagnostics.ts';
 import { scanExportNames } from '../script-rule.ts';
+import { encodeWav16 } from '../sfx/synth.ts';
 import { runSliceCli } from '../slice/command.ts';
 import { validateProject, type ValidateOptions, type ValidateReport } from './validate.ts';
 
@@ -1892,6 +1893,139 @@ describe('level 1: AnimatedSprite3D frames', () => {
       ['E_PROPERTY_TYPE', 'root[0].properties.frames[6]'],
       ['E_PROPERTY_TYPE', 'root[0].properties.frames[7]'],
     ]);
+  });
+});
+
+describe('level 1: cutscenes', () => {
+  const locale = (strings: object, voices: object = {}): string =>
+    JSON.stringify({ strings, sprites: {}, voices }, null, 2);
+  const voice = (file: string, seconds: number) => ({ file: `res://audio/${file}`, seconds });
+  /** A scene whose player has one clip, with a virtual camera and a plain node below it. */
+  const cutscene = (clip: object, brain = true): string =>
+    scene(
+      [
+        '  - id: stage',
+        '    type: Group',
+        '    children:',
+        '      - { id: cam, name: Main, type: Camera3D' +
+          (brain ? ', components: [{ type: core:CameraBrain }] }' : ' }'),
+        '      - id: cams',
+        '        name: Cameras',
+        '        type: Group',
+        '        children: [{ id: close, name: Close, type: VirtualCamera3D }]',
+        '    components:',
+        '      - type: core:AnimationPlayer',
+        '        config:',
+        `          animations: { clips: [${JSON.stringify({ name: 'intro', duration: 5, ...clip })}] }`,
+        '',
+      ].join('\n')
+    );
+  const says = (...keys: object[]) => ({ kind: 'dialogue', keys });
+  const check = (files: Record<string, string>) => run(files, { hydrate: false });
+
+  it('a clip that talks and cuts as it should says nothing', async () => {
+    const clip = {
+      end: { line: 'b', edge: 'end', offset: 0.5 },
+      tracks: [
+        says(
+          { time: 0, line: 'a', speaker: 'ann' },
+          { time: 0, line: 'b', anchor: { line: 'a', edge: 'end', offset: 0.3 } }
+        ),
+        { kind: 'shot', keys: [{ time: 0, camera: 'Cameras/Close' }] },
+      ],
+    };
+    const report = await check({
+      'locales/en.json': locale({ a: 'One', b: 'Two' }),
+      'scenes/a.pix3scene': cutscene(clip),
+    });
+    expect(report.diagnostics).toEqual([]);
+  });
+
+  it('E_CLIP_SHOT: a camera that is not there, not a virtual one, or nobody to look through it', async () => {
+    const shot = (camera: string) => ({ tracks: [{ kind: 'shot', keys: [{ time: 0, camera }] }] });
+    const report = await check({
+      'scenes/a.pix3scene': cutscene(shot('Cameras/Far')),
+      'scenes/b.pix3scene': cutscene(shot('Main')),
+    });
+    expect(find(report, 'E_CLIP_SHOT').map(d => [d.file, d.path])).toEqual(
+      ['a', 'b'].map(name => [
+        `scenes/${name}.pix3scene`,
+        'root[0].components[0].config.animations.clips[0].tracks[0].keys[0].camera',
+      ])
+    );
+    const blind = await check({ 'scenes/a.pix3scene': cutscene(shot('Cameras/Close'), false) });
+    expect(find(blind, 'E_CLIP_SHOT')).toMatchObject([
+      { message: expect.stringContaining('core:CameraBrain') },
+    ]);
+  });
+
+  it('E_CLIP_ANCHOR: a line the clip has not, two that wait for each other; told once', async () => {
+    const to = (line: string) => ({ anchor: { line, edge: 'end', offset: 0 } });
+    const report = await check({
+      'locales/en.json': locale({ a: 'One', b: 'Two' }),
+      'locales/de.json': locale({ a: 'Eins', b: 'Zwei' }),
+      'scenes/a.pix3scene': cutscene({ tracks: [says({ time: 0, line: 'a', ...to('gone') })] }),
+      'scenes/b.pix3scene': cutscene({
+        tracks: [says({ time: 0, line: 'a', ...to('b') }, { time: 1, line: 'b', ...to('a') })],
+      }),
+    });
+    expect(find(report, 'E_CLIP_ANCHOR').map(d => d.file)).toEqual([
+      'scenes/a.pix3scene',
+      'scenes/b.pix3scene',
+    ]);
+  });
+
+  it('W_CLIP_CUTS_LINE: the locale whose recording does not fit is named', async () => {
+    const clip = { duration: 3, tracks: [says({ time: 1, line: 'a' })] };
+    const files = {
+      'audio/en.ogg': 'x',
+      'audio/de.ogg': 'x',
+      'locales/en.json': locale({ a: 'One' }, { a: voice('en.ogg', 1.5) }),
+      'locales/de.json': locale({ a: 'Eins' }, { a: voice('de.ogg', 3) }),
+    };
+    const report = await check({ ...files, 'scenes/a.pix3scene': cutscene(clip) });
+    const [cut, ...more] = find(report, 'W_CLIP_CUTS_LINE');
+    expect(cut.message).toContain('by 1.0 s in de.');
+    expect(more).toEqual([]);
+    const loop = await check({ ...files, 'scenes/a.pix3scene': cutscene({ ...clip, loop: true }) });
+    expect(codesOf(loop)).toEqual([]);
+  });
+
+  it('a line without text is E_LOCALE_KEY, in a clip or among the recordings; without locales it is the text', async () => {
+    const clip = { tracks: [says({ time: 0, line: 'lost' })] };
+    const report = await check({
+      'audio/a.ogg': 'x',
+      'locales/en.json': locale({ a: 'One' }, { a: voice('a.ogg', 1), mute: voice('a.ogg', 1) }),
+      'scenes/a.pix3scene': cutscene(clip),
+    });
+    expect(find(report, 'E_LOCALE_KEY').map(d => [d.file, d.path])).toEqual([
+      ['locales/en.json', 'voices.mute'],
+      [
+        'scenes/a.pix3scene',
+        'root[0].components[0].config.animations.clips[0].tracks[0].keys[0].line',
+      ],
+    ]);
+    const plain = await check({ 'scenes/a.pix3scene': cutscene(clip) });
+    expect(codesOf(plain)).toEqual([]);
+  });
+
+  it('E_MISSING_VOICE, W_VOICE_SECONDS and the shape of voices', async () => {
+    const root = makeProject({
+      'locales/en.json': locale(
+        { ok: 'a', off: 'b', gone: 'c', bad: 'd' },
+        { ok: voice('one.wav', 1), off: voice('one.wav', 2), gone: voice('two.wav', 1), bad: 'one' }
+      ),
+    });
+    mkdirSync(join(root, 'audio'));
+    writeFileSync(join(root, 'audio/one.wav'), encodeWav16(new Float32Array(8000), 8000));
+    const report = await validateProject({ projectRoot: root, hydrate: false });
+    expect(find(report, 'E_MISSING_VOICE').map(d => d.path)).toEqual(['voices.gone']);
+    expect(find(report, 'W_VOICE_SECONDS')).toMatchObject([
+      { path: 'voices.off.seconds', fix: '"seconds": 1.00', line: expect.any(Number) },
+    ]);
+    expect(find(report, 'E_LOCALE_VALUE').map(d => d.path)).toEqual(['voices.bad']);
+    // The recording is in use: not a W_UNUSED_ASSET.
+    expect(codesOf(report)).toHaveLength(3);
   });
 });
 

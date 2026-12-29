@@ -923,6 +923,7 @@ A lightweight "virtual camera" (Cinemachine-lite). It does **not** render — it
 - Standby cameras are still solved every frame, so a camera is already framed when it is cut to.
 - With no follow target, position is left to authored / keyframed values (dolly by keyframes). Same for rotation with no look-at target.
 - Setting a Camera Brain's **Blend On Switch** off makes cuts instantaneous.
+- A clip's shot track (`kind: shot`) shows the scene through a camera whatever the priorities, with its own `blend`; runtime spec → "Spoken lines, shots and subtitles".
 - Scripts can force the _next_ activation blend with `CameraBrainBehavior.overrideNextBlend(durationSec, easing?)` — a one-shot override that wins even when Blend On Switch is off. The Cutscene Director (`scene.cutscene.playCinematic`) uses it to smooth the cut into and out of a cinematic virtual camera. See the runtime spec §6.13.
 
 ---
@@ -1538,7 +1539,7 @@ the scene; drive it via `autoplay`, from a script (`node.play()`), or from an
 | `autoplay`        | boolean | false   | Play automatically on the first tick                   |
 | `loop`            | boolean | false   | Loop the clip                                          |
 | `volume`          | number  | 1       | Per-clip volume (0–1), before the bus gain             |
-| `bus`             | enum    | `sfx`   | Mixer bus: `master`, `music`, or `sfx`                 |
+| `bus`             | enum    | `sfx`   | Mixer bus: `master`, `music`, `sfx` or `voice`         |
 | `pitchVariation`  | number  | 0       | Random ± playback-rate spread per play (0–1)           |
 | `volumeVariation` | number  | 0       | Random ± volume spread per play (0–1)                  |
 
@@ -1547,11 +1548,12 @@ the scene; drive it via `autoplay`, from a script (`node.play()`), or from an
 
 ### Buses, snapshots & `scene.audio`
 
-The runtime mixer routes every playback through three fixed buses:
+The runtime mixer routes every playback through four fixed buses:
 
 ```
-sound → sfx  ┐
-       music ┼→ master → output
+sound → sfx   ┐
+        music ┼→ master → output
+        voice ┘
 ```
 
 Each bus has a volume and a permanently-wired (transparent) lowpass filter, so
@@ -1575,6 +1577,10 @@ this.scene.audio.resetSnapshot(); // back to 'default'
 (`master` lowpass 700 Hz, volume ×0.85). A snapshot's volume scale composes _on
 top of_ the user's bus volume, so entering/leaving a snapshot never forgets the
 authored mix.
+
+**Voice over music:** while anything plays on `voice`, the music is turned down to 0.4 of its
+volume and comes back after. `scene.audio.setVoiceDucking(share)` sets what is left of it (1: the
+music stays as it is). The lines of a clip's dialogue track play on `voice` by themselves.
 
 **Slow-motion auto-muffle:** while `scene.time` is in slow motion the mixer
 automatically blends to `'muffled'` and back on return to normal speed. This is

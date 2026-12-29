@@ -24,7 +24,7 @@ export interface PlayCinematicOptions {
   letterboxEnterSec?: number;
   /** Lock gameplay input for the duration (default `true`). */
   lockInput?: boolean;
-  /** On skip, fire the event/audio keys between the skip point and the clip end (default `true`, see D8). */
+  /** On skip, fire the event keys between the skip point and the clip end (default `true`, see D8). */
   fireSkippedEvents?: boolean;
   /** `KeyboardEvent.code` values that trigger the skip gesture (default `['Escape','Space','Enter']`). */
   skipKeys?: string[];

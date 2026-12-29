@@ -12,13 +12,16 @@
 
 import { sampleEasing } from './easing-curve';
 import { timeToX } from './timeline-geometry';
-import type {
-  AudioTrack,
-  ClipTrack,
-  EventTrack,
-  KeyframeValue,
-  PropertyTrack,
-  TrackValueType,
+import {
+  getActiveLocalization,
+  type AudioKeyframe,
+  type ClipTrack,
+  type DialogueKeyframe,
+  type EventKeyframe,
+  type KeyframeValue,
+  type PropertyTrack,
+  type ShotKeyframe,
+  type TrackValueType,
 } from '@pix3/runtime';
 
 export const PREVIEW_PAD = 3;
@@ -253,55 +256,53 @@ function buildText(
   });
 }
 
-/** Build the preview for a lane. Audio and string render text chips per key. */
+/** What a key of a track without a value says: the file, the signal, the line, the camera. */
+export function keyLabel(track: ClipTrack, key: { time: number }): string {
+  switch (track.kind) {
+    case 'audio':
+      return basename((key as AudioKeyframe).audioPath);
+    case 'event': {
+      const { signal, args } = key as EventKeyframe;
+      return args.trim() ? `${signal}(${args.trim()})` : signal;
+    }
+    case 'dialogue': {
+      const { speaker, line } = key as DialogueKeyframe;
+      const text = getActiveLocalization()?.tr(line) ?? line;
+      return speaker ? `${speaker}: ${text}` : text;
+    }
+    case 'shot':
+      return (key as ShotKeyframe).camera;
+    case 'property':
+      return '';
+  }
+}
+
+/** Build the preview for a lane. Tracks without values and strings render text chips per key. */
 export function buildLanePreview(
   track: ClipTrack,
   zoom: number,
   laneHeight: number,
   endTime: number
 ): LanePreview {
-  if (track.kind === 'audio') {
-    const audio = track as AudioTrack;
-    return {
-      kind: 'text',
-      segments: buildText(
-        audio.keys.map(key => ({ time: key.time, label: basename(key.audioPath) })),
-        zoom,
-        endTime
-      ),
-    };
+  if (track.kind !== 'property') {
+    const keys = track.keys.map(key => ({ time: key.time, label: keyLabel(track, key) }));
+    return { kind: 'text', segments: buildText(keys, zoom, endTime) };
   }
 
-  if (track.kind === 'event') {
-    const event = track as EventTrack;
-    return {
-      kind: 'text',
-      segments: buildText(
-        event.keys.map(key => ({
-          time: key.time,
-          label: key.args.trim().length > 0 ? `${key.signal}(${key.args.trim()})` : key.signal,
-        })),
-        zoom,
-        endTime
-      ),
-    };
-  }
-
-  const property = track as PropertyTrack;
-  switch (property.valueType) {
+  switch (track.valueType) {
     case 'number':
     case 'vector2':
     case 'vector3':
     case 'euler':
     case 'boolean':
-      return { kind: 'curves', paths: buildCurves(property, laneHeight, zoom, endTime) };
+      return { kind: 'curves', paths: buildCurves(track, laneHeight, zoom, endTime) };
     case 'color':
-      return { kind: 'color', segments: buildColor(property, zoom, endTime) };
+      return { kind: 'color', segments: buildColor(track, zoom, endTime) };
     case 'string':
       return {
         kind: 'text',
         segments: buildText(
-          property.keys.map(key => ({ time: key.time, label: String(key.value ?? '') })),
+          track.keys.map(key => ({ time: key.time, label: String(key.value ?? '') })),
           zoom,
           endTime
         ),

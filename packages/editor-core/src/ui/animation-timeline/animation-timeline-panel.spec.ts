@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { normalizeKeyframeAnimationSet } from '@pix3/runtime';
+import { render } from 'lit';
+import { normalizeKeyframeAnimationSet, readingSeconds } from '@pix3/runtime';
 
 import { appState, resetAppState } from '@/state';
 
@@ -66,5 +67,50 @@ describe('animation-timeline-panel — the keyframe drag is a gesture', () => {
     expect(appState.ui.gestureInProgress).toBe(true);
     internals.onKeyPointerUp(event({ clientX: 104 }));
     expect(appState.ui.gestureInProgress).toBe(false);
+  });
+});
+
+describe('animation-timeline-panel — tracks that go along with spoken lines', () => {
+  it('shows their keys at the times they come to and does not let them be edited', async () => {
+    const panel = document.createElement('pix3-animation-timeline-panel');
+    const after = { line: 'Hello', edge: 'end', offset: 0 };
+    const set = normalizeKeyframeAnimationSet({
+      clips: [
+        {
+          name: 'talk',
+          duration: 9,
+          end: { ...after, offset: 1 },
+          tracks: [
+            { id: 'said', kind: 'dialogue', keys: [{ time: 1, line: 'Hello', speaker: 'Ann' }] },
+            { id: 'cue', kind: 'event', keys: [{ time: 0, signal: 'door', anchor: after }] },
+            { id: 'free', kind: 'event', keys: [{ time: 0.5, signal: 'bell' }] },
+          ],
+        },
+      ],
+    });
+    Object.assign(panel, {
+      animationSet: set,
+      activeClipName: 'talk',
+      bound: { nodeId: 'n', nodeName: 'N', componentId: 'anim' },
+    });
+    Object.defineProperty(panel, 'hostNode', { value: null });
+    const rows = document.createElement('div');
+    const internals = panel as unknown as {
+      activeClip: { duration: number };
+      renderTimeline(clip: unknown): Parameters<typeof render>[0];
+    };
+    const { activeClip } = internals;
+    render(internals.renderTimeline(activeClip), rows);
+    const seconds = readingSeconds('Hello');
+    const keys = [...rows.querySelectorAll<HTMLButtonElement>('.atl-key')];
+    expect(
+      keys.map(key => [key.dataset.trackId, Number(key.dataset.keyTime), key.disabled])
+    ).toEqual([
+      ['said', 1, true],
+      ['cue', 1 + seconds, true],
+      ['free', 0.5, false],
+    ]);
+    expect(activeClip.duration).toBe(2 + seconds);
+    expect(rows.querySelector('.atl-lane-text__chip')?.textContent).toBe('Ann: Hello');
   });
 });

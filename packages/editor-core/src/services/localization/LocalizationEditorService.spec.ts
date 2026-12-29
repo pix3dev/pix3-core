@@ -95,6 +95,25 @@ describe('LocalizationEditorService — writes', () => {
     expect(meta).toEqual({ locale: 'de', name: 'Deutsch', sameAsDefault: ['brand'] });
   });
 
+  it('keeps the recordings of the lines, what the agent added to them too', async () => {
+    const voices = { 'intro.a': { file: 'res://audio/a.wav', seconds: 1.5 } };
+    const text = (extra: object): string =>
+      JSON.stringify({
+        strings: { 'intro.a': 'Hi' },
+        sprites: {},
+        voices: { ...voices, ...extra },
+      });
+    const loc = await boot({ [EN]: text({}) });
+    const voicesNow = (): unknown =>
+      (JSON.parse(host.text(EN) ?? '{}') as { voices?: unknown }).voices;
+    await loc.setEntry('en', 'bye', 'Bye');
+    expect(voicesNow()).toEqual(voices);
+    const added = { 'intro.b': { file: 'res://audio/b.wav', seconds: 2 } };
+    await host.externalWrite(EN, text(added));
+    await loc.setEntry('en', 'more', 'More');
+    expect(voicesNow()).toEqual({ ...voices, ...added });
+  });
+
   it("an agent's key written before the editor's edit: both survive (412 → merge → write)", async () => {
     const loc = await boot({ [EN]: file({ hello: 'Hello' }) });
     // The agent's write; the editor has not followed it yet.

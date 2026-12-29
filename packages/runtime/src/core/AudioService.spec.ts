@@ -246,14 +246,14 @@ describe('AudioService', () => {
     service.dispose();
   });
 
-  it('builds a master/music/sfx bus graph with transparent lowpass filters', () => {
+  it('builds a master/music/sfx/voice bus graph with transparent lowpass filters', () => {
     const service = new AudioService();
     const ctx = context();
 
-    // 3 bus input gains + 3 bus filters, deterministic creation order:
-    // [0] master, [1] music, [2] sfx.
-    expect(ctx.createdGains).toHaveLength(3);
-    expect(ctx.createdFilters).toHaveLength(3);
+    // 4 bus input gains + 4 bus filters, deterministic creation order:
+    // [0] master, [1] music, [2] sfx, [3] voice.
+    expect(ctx.createdGains).toHaveLength(4);
+    expect(ctx.createdFilters).toHaveLength(4);
 
     for (const filter of ctx.createdFilters) {
       expect(filter.type).toBe('lowpass');
@@ -264,9 +264,10 @@ describe('AudioService', () => {
     // master input → master filter → destination
     expect(ctx.createdGains[0]?.connect).toHaveBeenCalledWith(ctx.createdFilters[0]);
     expect(ctx.createdFilters[0]?.connect).toHaveBeenCalledWith(ctx.destination);
-    // music/sfx filters feed master's input
+    // music/sfx/voice filters feed master's input
     expect(ctx.createdFilters[1]?.connect).toHaveBeenCalledWith(ctx.createdGains[0]);
     expect(ctx.createdFilters[2]?.connect).toHaveBeenCalledWith(ctx.createdGains[0]);
+    expect(ctx.createdFilters[3]?.connect).toHaveBeenCalledWith(ctx.createdGains[0]);
 
     service.dispose();
   });
@@ -280,15 +281,35 @@ describe('AudioService', () => {
     service.play(createAudioBufferMock({ duration: 1, channels: 1, sampleRate: 44100 }), {
       bus: 'music',
     });
-    const musicPlaybackGain = ctx.createdGains[3];
+    const musicPlaybackGain = ctx.createdGains[4];
     expect(musicPlaybackGain?.connect).toHaveBeenCalledWith(musicInput);
 
     service.play(createAudioBufferMock({ duration: 1, channels: 1, sampleRate: 44100 }));
-    const sfxPlaybackGain = ctx.createdGains[4];
+    const sfxPlaybackGain = ctx.createdGains[5];
     expect(sfxPlaybackGain?.connect).toHaveBeenCalledWith(sfxInput);
 
     const snapshot = service.getActivePlaybackSnapshot();
     expect(snapshot.map(entry => entry.bus).sort()).toEqual(['music', 'sfx']);
+
+    service.dispose();
+  });
+
+  it('music goes down while somebody speaks and comes back after the last word', () => {
+    const service = new AudioService();
+    const music = context().createdGains[1]?.gain.setTargetAtTime;
+    const buffer = createAudioBufferMock({ duration: 1, channels: 1, sampleRate: 44100 });
+    service.setBusVolume('music', 0.5);
+    const first = service.play(buffer, { bus: 'voice' });
+    expect(music).toHaveBeenLastCalledWith(0.5 * 0.4, 0, expect.any(Number));
+    const second = service.play(buffer, { bus: 'voice' });
+    first?.stop();
+    expect(music).toHaveBeenLastCalledWith(0.5 * 0.4, 0, expect.any(Number));
+    service.setVoiceDucking(0.2);
+    expect(music).toHaveBeenLastCalledWith(0.1, 0, expect.any(Number));
+    second?.stop();
+    expect(music).toHaveBeenLastCalledWith(0.5, 0, expect.any(Number));
+    // The player's volume is what it was.
+    expect(service.getBusVolume('music')).toBe(0.5);
 
     service.dispose();
   });
@@ -393,7 +414,7 @@ describe('AudioService', () => {
 
     // No filters created; bus inputs connect straight through.
     expect(ctx.createdFilters).toHaveLength(0);
-    expect(ctx.createdGains).toHaveLength(3);
+    expect(ctx.createdGains).toHaveLength(4);
 
     // Snapshot/volume still apply (gain only) without throwing.
     expect(() => service.applySnapshot('muffled')).not.toThrow();

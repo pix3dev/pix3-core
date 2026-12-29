@@ -1259,7 +1259,7 @@ describe('pix3 kit', () => {
   });
 
   it('a starter (npm create pix3) keeps its own tsconfig.json and gets no .pix3/types', () => {
-    for (const id of ['2d', '3d']) {
+    for (const id of ['2d', '3d', 'story']) {
       const template = listTemplates().find(t => t.id === id);
       if (!template) throw new Error(`${id} missing`);
       const root = join(scratch, `starter-${id}-${++counter}`);

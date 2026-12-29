@@ -16,6 +16,7 @@ import { FadeBehavior } from './FadeBehavior';
 import { TooltipBehavior } from './TooltipBehavior';
 import { RadialProgressBehavior } from './RadialProgressBehavior';
 import { PlaySoundBehavior } from './PlaySoundBehavior';
+import { SubtitlesBehavior } from './SubtitlesBehavior';
 import { SfxOnSignalBehavior } from './SfxOnSignalBehavior';
 import { BurstOnSignalBehavior } from './BurstOnSignalBehavior';
 import { FreeOnSignalBehavior } from './FreeOnSignalBehavior';
@@ -137,6 +138,16 @@ export function registerBuiltInScripts(registry: ScriptRegistry): void {
     category: 'Audio',
     componentClass: PlaySoundBehavior,
     keywords: ['audio', 'sound', 'sfx', 'trigger', 'event'],
+  });
+
+  registry.registerComponent({
+    id: 'core:Subtitles',
+    displayName: 'Subtitles',
+    description:
+      "Writes the lines spoken in the scene on a Label2D: the game's own look of subtitles",
+    category: 'UI',
+    componentClass: SubtitlesBehavior,
+    keywords: ['subtitles', 'dialogue', 'voice', 'cutscene', 'captions'],
   });
 
   registry.registerComponent({

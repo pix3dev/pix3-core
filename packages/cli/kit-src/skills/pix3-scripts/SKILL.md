@@ -276,7 +276,7 @@ added again, a component starts again.
 - Audio with no asset: `scene.audio.sfx('tap' | 'score' | 'bounce' | 'explosion' | 'powerup' | 'win' | 'lose' | 'laser' | 'tick' | 'deny' | 'hit', { volume: 1, pitch: 1, pitchVariation: 0 })`
   (`deny`: a short low two-tone buzz for a wrong move or a refused swap; `lose` ends a round;
   `hit`: click + thump + ring, with `pitchVariation: 0.06`);
-  a file: `await scene.audio.play('res://audio/hit.ogg', { bus: 'sfx' | 'music' | 'master', volume, loop, playbackRate, pan, pitchVariation: 0, volumeVariation: 0 })`.
+  a file: `await scene.audio.play('res://audio/hit.ogg', { bus: 'sfx' | 'music' | 'voice' | 'master', volume, loop, playbackRate, pan, pitchVariation: 0, volumeVariation: 0 })`.
   Every request (these two, `AudioPlayer`, `core:PlaySound`) is journaled even when nothing is
   audible: `scene.audio.requested()` → `{ total, last: [{ sound, frame }] }`, and a run reports it
   as `sounds` (`pix3 play`, `pix3_game_run`).
@@ -286,6 +286,7 @@ added again, a component starts again.
   the lab to replace: a quick try, not a sound that stays.
   A tool's click is no user gesture, so the bridge cannot prove a sound audible: report "code path
   verified, audibility not" and ask the human to listen.
+- Cutscenes, spoken lines, subtitles: `pix3-scene-format/project-files.md` → "Add a cutscene".
 - Overlap queries without physics response: `scene.collision2d.overlapPoint(x, y, group?)`,
   `overlapCircle(x, y, r, group?)`, `overlapRect(cx, cy, w, h, group?)`, `raycast(…)` over
   nodes carrying `core:Hitbox2D` (tappers, collectors, dodgers).

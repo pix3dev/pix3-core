@@ -138,7 +138,8 @@ The branch: a node of the host scene with everything under it, e.g. in `scenes/m
 ## Add or remove a locale
 
 A locale is a table `locales/<id>.json` at the project root — `strings` (key → text, `{name}`
-placeholders) and `sprites` (key → `res://` image for art with baked-in text). Nodes and
+placeholders), `sprites` (key → `res://` image for art with baked-in text) and, for spoken lines,
+`voices` ("Add a cutscene" below). Nodes and
 scripts name **keys** (`labelKey` on a UI control, `textureKey` on a `Sprite2D`,
 `this.scene.localization.tr('menu.play')`), never a locale.
 
@@ -196,6 +197,71 @@ those back yourself (or look at the running game).
 In a script, `this.scene.localization`: `tr(key, { name: value })` (fills `{name}`),
 `trPlural(key, count)`, `trSprite(key)`, `has(key)`, `locale`, `locales`, `setLocale(id)`,
 `onChange(fn)`; a node shows `tr(node.labelKey)` when it has a key.
+
+## Add a cutscene
+
+Lines, voices, subtitles, cuts and movement are one clip of a `core:AnimationPlayer`.
+`npm create pix3 <dir> -- --template story --yes` in a temporary folder gives a whole working one to copy from.
+
+1. **Lines** go to the locale tables: the text in `strings`, the speakers' names as `cast.<speaker>`,
+   the recording and its length in `voices` once there is one.
+
+   ```json
+   {
+     "strings": { "cast.ann": "Ann", "cast.bob": "Bob", "intro.back": "You came back.", "intro.promised": "I said I would." },
+     "voices": { "intro.back": { "file": "res://audio/voice/back.wav", "seconds": 0.71 } }
+   }
+   ```
+
+   A line without a recording lasts as long as it takes to read: lay the scene out and show it
+   before anything is recorded. A language without recordings speaks with the fallback locale's.
+2. **Cameras**: `core:CameraBrain` on the `Camera3D`, a `VirtualCamera3D` for every shot, below the
+   node that will hold the player.
+3. **The clip**, on a node above everything it moves:
+
+   ```yaml
+   components:
+     - id: story
+       type: core:AnimationPlayer
+       enabled: true
+       config:
+         autoplay: ""
+         speed: 1
+         animations:
+           version: "1.0.0"
+           clips:
+             - name: intro
+               duration: 8
+               end: { line: intro.promised, edge: end, offset: 1 }
+               loop: false
+               tracks:
+                 - id: lines
+                   kind: dialogue
+                   name: Lines
+                   enabled: true
+                   keys:
+                     - { time: 1, line: intro.back, speaker: ann }
+                     - { time: 2, line: intro.promised, speaker: bob, anchor: { line: intro.back, edge: end, offset: 0.4 } }
+                 - id: shots
+                   kind: shot
+                   name: Shots
+                   enabled: true
+                   keys:
+                     - { time: 0, camera: Cameras/Wide, blend: 0 }
+                     - { time: 2, camera: Cameras/On Bob, blend: 0, anchor: { line: intro.promised, edge: start, offset: -0.1 } }
+   ```
+
+   **Anchor every key after the first line** (`edge: start | end`, `offset` in seconds, negative is
+   before) — property and event keys too — and the clip's `end` to the last line. Then a new
+   recording is a new `seconds` in the table and nothing else. `blend: 0` is a cut.
+4. **Play it** from a script: `scene.cutscene.playCinematic(nodeId, { clip: 'intro', skippableAfter: 0.5 })`.
+   Sound in a browser starts after the first tap. What must happen even when the player skips (a
+   door opens) is a key of an event track: a skip fires those and starts no more sounds.
+5. **Subtitles** need nothing. A look of your own: `core:Subtitles` on a `Label2D`. A game with
+   settings has a switch for them: `scene.subtitles.enabled`.
+6. `pix3 check` (`E_CLIP_ANCHOR`, `E_CLIP_SHOT`, `E_MISSING_VOICE`, `W_VOICE_SECONDS`,
+   `W_CLIP_CUTS_LINE`), then watch it on the page: once to the end, once skipped in the middle of a
+   line. The editor's Animation panel shows lines and shots at their times, but does not play them.
 
 ## `pix3project.yaml`
 

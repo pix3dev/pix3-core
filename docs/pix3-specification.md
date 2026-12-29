@@ -1,8 +1,8 @@
 # Pix3 — Technical Specification
 
-Version: 2.13
+Version: 2.14
 
-Date: 2026-12-27
+Date: 2026-12-29
 
 > **Reading this doc economically (agents):** it is long — don't load the whole
 > file. `Grep` the heading _text_ below, then `Read` with `offset`/`limit`.
@@ -501,7 +501,9 @@ authored on a node's `core:AnimationPlayer` as a **cinematic**: letterbox bars, 
 gameplay-input lock, a skip gesture, and an optional one-shot `core:CameraBrain`
 blend override into and out of the cinematic camera. It adds no node type and no
 serialized state — camera moves, VFX, and gameplay beats are authored as ordinary
-keyframe + event tracks on the clip, exactly like any other animation.
+keyframe + event tracks on the clip, exactly like any other animation. Spoken lines
+(voice and subtitle) and camera cuts are its dialogue and shot tracks: see "Spoken
+lines, shots and subtitles" in the Keyframe Animation System.
 
 ```typescript
 const { done } = this.scene.cutscene.playCinematic('IntroCutscene', {
@@ -524,9 +526,10 @@ await done; // 'finished' | 'skipped' | 'stopped'
   per-consumer change. The skip gesture uses independent raw DOM listeners so it
   works through the lock.
 - **Skip** fast-forwards via `AnimationPlayerBehavior.finish(fireRemainingKeys)`,
-  which fires the event/audio keys between the skip point and the clip end (so
-  state-changing beats — "spawn boss", "unlock door" — are not dropped), snaps to
-  the end pose, and emits `animation_finished`. Set `fireSkippedEvents: false` for
+  which fires the **event** keys between the skip point and the clip end (so
+  state-changing beats — "spawn boss", "unlock door" — are not dropped), silences
+  what the clip was playing (the sounds and lines still ahead are not started), snaps
+  to the end pose, and emits `animation_finished`. Set `fireSkippedEvents: false` for
   a purely-visual cutscene.
 - **Camera blend** uses `CameraBrainBehavior.overrideNextBlend(duration, easing)`,
   a one-shot override consumed by the next camera activation that wins even when
@@ -643,7 +646,7 @@ needed and a freshly created group already hugs its contents.
 
 ## 6.16 Project Templates, Target Platform and Agent Kit
 
-A project is created by `npm create pix3 [dir] -- --template 2d|3d` (asks in a terminal), which runs `pix3 new <2d|3d> [dir]` of `@pix3/cli`. `packages/create-pix3/templates/` holds a shared layer `base/files/` (`package.json` with `@pix3/runtime`, `three`, `postprocessing`, `lit` and dev `vite`, `@pix3/vite-plugin`, `@pix3/editor-core`, `@pix3/cli`, `typescript`; `vite.config.ts` with `pix3()`; `index.html`; `src/main.ts` calling `startGame('#app')`; `tsconfig.json`; `README.md`; `gitignore`, renamed on copy) and two layers that `extends: base` in their `template.yaml` and add one empty entry scene each — `2d` (a stretched `Group2D` root and a background) and `3d` (camera, key light, ambient). The manifest is generated (`defaultExportScenePath: scenes/main.pix3scene`). Nothing that plays a game ships, and there are no mechanic recipes; the 1.x recipes and playable templates survive only as the spec corpus in `packages/runtime/fixtures/scene-corpus/`. Record: `.plans/done/templates.md`.
+A project is created by `npm create pix3 [dir] -- --template 2d|3d|story` (asks in a terminal), which runs `pix3 new <2d|3d|story> [dir]` of `@pix3/cli`. `packages/create-pix3/templates/` holds a shared layer `base/files/` (`package.json` with `@pix3/runtime`, `three`, `postprocessing`, `lit` and dev `vite`, `@pix3/vite-plugin`, `@pix3/editor-core`, `@pix3/cli`, `typescript`; `vite.config.ts` with `pix3()`; `index.html`; `src/main.ts` calling `startGame('#app')`; `tsconfig.json`; `README.md`; `gitignore`, renamed on copy) and three layers that `extends: base` in their `template.yaml`: `2d` (a stretched `Group2D` root and a background) and `3d` (camera, key light, ambient) add one empty entry scene each; `story` adds a scene that talks — five voiced lines, two locales, three virtual cameras, stand-in shapes and voices — as the thing to copy a cutscene from. The manifest is generated (`defaultExportScenePath: scenes/main.pix3scene`). No game mechanics ship, and there are no mechanic recipes; the 1.x recipes and playable templates survive only as the spec corpus in `packages/runtime/fixtures/scene-corpus/`. Record: `.plans/done/templates.md`.
 
 **Full-screen UI lives in `scenes/ui/`, never inline in the gameplay scene.** The editor opens the entry scene (`defaultExportScenePath`, else `scenes/main.pix3scene`; `ProjectService.entryScenePath`) when a project opens, so an overlay authored there is the first thing a user sees of their own game. Each overlay — tap-to-start gate, win/lose card, settings modal — is its own `.pix3scene` under `scenes/ui/`, referenced from its host scene as `{ id, name, instance: res://scenes/ui/<file>.pix3scene, properties: { visible: false } }`. The two visibility flags are deliberately different mechanisms and both are needed:
 
@@ -1038,17 +1041,51 @@ Godot/Unity-style keyframe animation of node properties with tweened interpolati
 
 - **`core:AnimationPlayer`** is a built-in script component (`AnimationPlayerBehavior`), registered like other behaviors. It plays clips on its host node and the host's descendants.
 - Clip data lives in the component's `config.animations` (`KeyframeAnimationSet`), so it serializes with the scene verbatim — no SceneLoader/SceneSaver changes.
-- Data model (`animation/keyframe-types.ts`, all plain JSON): `KeyframeAnimationSet { version, clips[] }` → `KeyframeClip { name, duration, loop, tracks[] }` → property tracks (`{ targetPath, property, valueType, keys: [{ time, value, easing }] }`), audio tracks (`{ name, keys: [{ time, audioPath, volume }] }`), and event tracks (`{ name, targetPath, keys: [{ time, signal, args }] }`). Vector values are stored as arrays (`[x, y]`, `[x, y, z]`); rotations are stored in **degrees** (the property schema converts to radians internally). `normalizeKeyframeAnimationSet()` defensively coerces arbitrary data; the component's hidden `animations` schema property applies it on scene load.
+- Data model (`animation/keyframe-types.ts`, all plain JSON): `KeyframeAnimationSet { version, clips[] }` → `KeyframeClip { name, duration, loop, tracks[] }` → property tracks (`{ targetPath, property, valueType, keys: [{ time, value, easing }] }`), audio tracks (`{ name, keys: [{ time, audioPath, volume }] }`), event tracks (`{ name, targetPath, keys: [{ time, signal, args }] }`), dialogue tracks (`{ name, keys: [{ time, line, speaker }] }`) and shot tracks (`{ name, keys: [{ time, camera, blend }] }`). Any key may carry an `anchor`, and a clip an `end` ("Spoken lines, shots and subtitles" below). Vector values are stored as arrays (`[x, y]`, `[x, y, z]`); rotations are stored in **degrees** (the property schema converts to radians internally). `normalizeKeyframeAnimationSet()` defensively coerces arbitrary data; the component's hidden `animations` schema property applies it on scene load.
 - **Event tracks** are the cutscene glue: when the playhead crosses a key it emits `signal` on the track's target node (`emit(signal, ...args)`), so a single clip can synchronize camera, VFX, audio, and gameplay. `args` is a raw string parsed by `parseEventArgs()` at fire time — empty → no args, a JSON array → spread, any other JSON → one arg, unparseable text → the raw string as one arg. Gameplay scripts (typically on the host node) `connect()` to these signals; the signal engine already routes them.
 - **Track targeting** uses relative name paths from the host node (`''` = host itself, `'Child/GrandChild'` with `findByPath` semantics). Name paths survive prefab instancing (node ids are regenerated on instantiation, names are not); renaming a targeted node breaks the track and surfaces a warning icon in the timeline.
 - **Evaluation** (`animation/clip-evaluator.ts`): pure sampling (`sampleTrack`, hold semantics outside the key range, per-segment easing from the left key) plus a node-applying layer (`createClipBindings` resolves targets/schema once, `applyClipAtTime` writes through `PropertyDefinition.setValue`). Easing curves (`animation/easing.ts`): `linear`, `step`, and Penner sine/quad/cubic/expo/back/elastic/bounce × in/out/inOut. Discrete types (boolean/string) always step. Colors interpolate per sRGB channel.
-- **Playback**: `onUpdate(dt)` advances time × `speed`, applies the pose, and fires time-window keys — audio and events alike — crossed in `(prev, next]` (shared boundary rule in `collectTimedKeysInRange`, loop-wrap aware; `fireTimeWindow` runs both so each key fires exactly once per crossing). Non-looping clips clamp to the final pose and emit `animation_finished` on the host node; `play()` emits `animation_started`. Public API: `play(clipName?)`, `stop()`, `pause()/resume()`, `seek(t)`, `currentTime`, `duration`, `isPlaying`, `getAnimationSet()`, `invalidateBindings()`. `autoplay` config starts a clip in `onStart`.
+- **Playback**: `onUpdate(dt)` advances time × `speed`, applies the pose, and fires time-window keys — audio, lines and events alike — crossed in `(prev, next]` (shared boundary rule in `collectTimedKeysInRange`, loop-wrap aware; each key fires exactly once per crossing). A sound belongs to the clip that started it: `pause()` stops it and `resume()` goes on from the same place, `stop()` and `finish()` silence it, `seek(t)` starts what is being heard at `t` from the middle. Non-looping clips clamp to the final pose and emit `animation_finished` on the host node; `play()` emits `animation_started`. Public API: `play(clipName?)`, `stop()`, `pause()/resume()`, `seek(t)`, `currentTime`, `duration`, `isPlaying`, `getAnimationSet()`, `invalidateBindings()`. `autoplay` config starts a clip in `onStart`.
 
-### 6.21.2 Editor
+### 6.21.2 Spoken lines, shots and subtitles
+
+Plan and decisions: `.plans/cutscenes-voice.md`. Working example: the `story` template.
+
+```yaml
+clips:
+  - name: intro
+    duration: 12
+    end: { line: intro.promised, edge: end, offset: 1 }
+    loop: false
+    tracks:
+      - id: lines
+        kind: dialogue
+        name: Lines
+        enabled: true
+        keys:
+          - { time: 1, line: intro.back, speaker: ann }
+          - { time: 2, line: intro.promised, speaker: bob, anchor: { line: intro.back, edge: end, offset: 0.4 } }
+      - id: shots
+        kind: shot
+        name: Shots
+        enabled: true
+        keys:
+          - { time: 0, camera: Cameras/Wide, blend: 0 }
+          - { time: 2, camera: Cameras/On Bob, blend: 0, anchor: { line: intro.promised, edge: start, offset: -0.1 } }
+```
+
+- **A line** is a locale key: its text is in the table's `strings`, its recording and length in `voices` (Localization → Data Model). It plays on the `voice` bus and shows as a subtitle; its length is the recording's `seconds`, and without a recording the time it takes to read (`1.4 + 0.065` s a letter), so a scene can be laid out before anybody records it. A track says one line at a time: a line that begins cuts off the one before. The player's `speed` speeds up the voice as well. In a project with no locales the line is its own text. `speaker` is a short id; the name shown is the string `cast.<speaker>` (the id itself when there is none). The host node emits `line_started` / `line_finished` (`line, speaker`).
+- **An anchor** (`{ line, edge: start | end, offset }`) puts a key at a moment of a line of the same clip instead of at its `time`; the clip's `end` does the same for its length. A line recorded anew or in another language moves everything after it, and the scene file stays as it is. Times are worked out when the clip starts (`resolveClipTimeline` in `animation/clip-timeline.ts`, one pure function for the runtime, the editor and `pix3 validate`); a locale switched in the middle of a clip counts from its next `play()`. `time` of an anchored key is what is left when the anchor leads nowhere: no such line, or a circle. A line said twice is anchored to by its first place.
+- **A shot** names a `VirtualCamera3D` by its path below the player's node. From that key on the scene's `core:CameraBrain` looks through it whatever the priorities, moving there in `blend` seconds (0 is a cut); the end of the clip gives the choice back to the clip that had it before, else to the priorities.
+- **Subtitles** (`scene.subtitles`, `core/SubtitlesApi.ts`) need nothing in the scene: a box over the canvas, above the letterbox and a fade to black. `core:Subtitles` on a `Label2D` writes them there instead, in the game's own look; `addView(fn)` gives them to code. The player's choice is `scene.subtitles.enabled`, on by default and kept in `scene.storage`. A line without a recording shows with subtitles off too: its words are all there is of it. The standard box is DOM, so a Record-mode video has no subtitles unless the game draws them (`core:Subtitles`).
+- **`pix3 validate`**: `E_LOCALE_KEY` (a line with no text), `E_MISSING_VOICE`, `W_VOICE_SECONDS` (`seconds` is not the WAV's length), `E_CLIP_ANCHOR`, `E_CLIP_SHOT`, `W_CLIP_CUTS_LINE` (in some locale the clip ends before a line does).
+
+### 6.21.3 Editor
 
 - **Panel**: `pix3-animation-timeline-panel`, docked in the bottom stack next to Assets Preview/Logs. It binds to the `core:AnimationPlayer` of the selected node or its nearest ancestor; empty states offer adding the component (seeded with one clip) and creating clips. Toolbar: clip selector + clip actions (new/rename/duplicate/delete), preview transport, playhead readout, clip duration, loop, snap toggle + step, zoom, Add Track, add/delete key, easing selector for the selection.
 - **Editing** flows through a single operation, `animation-timeline.update-clips` (`UpdateAnimationPlayerClipsOperation`): an updater closure mutates a normalized draft of the set; undo/redo restore whole-set snapshots. Key drags commit per pointer-move with an `options.coalesceKey` plus the drag-start set as `previousSet`, so one history entry spans the whole drag. Pure helpers live in `features/animation-timeline/clip-edit-utils.ts`.
 - **Add Track** lists the host subtree with computed relative paths (ambiguous sibling names flagged), then the target's animatable schema properties (number/vector2/vector3/euler/color/boolean/string, minus hidden/read-only/already-tracked). New tracks seed a key at t=0 from the node's live value; "Add Key" captures the sampled value between keys or the live value on empty tracks. Audio keys are created by dragging audio assets onto an audio track lane. **Audio Track** and **Event Track** entries in the Add-Track menu add host-scoped tracks; event keys are inserted by double-click / right-click on the lane (seeded `signal: 'event'`) and edited via the key context menu (signal name + JSON args). Event tracks store a `targetPath` for retargeting via YAML/agents even though the button seeds the host.
+- **Dialogue and shot tracks** show where they fall in the preview locale: a line as its text, a shot as its camera, both at the times worked out from the lines. They and every anchored key are read-only in the panel (they are edited in the scene file), and Length is, too, when the clip has an `end`. The preview does not play voices or switch cameras; the running game does.
 - **Preview** (`AnimationTimelinePreviewService`): scrubbing/playback samples clips onto live nodes **without** dirtying the scene, touching history, or bumping `nodeDataChangeSignal`. Original values are snapshotted per animated property on session start and restored on stop. Guards via `OperationService` events: scene saves restore authored values before serialization and re-apply after; undo/redo or any foreign mutating operation ends the preview; the panel's own clip edits refresh bindings in place. Audio keys are audible during preview playback (not while scrubbing); event keys also fire during preview (a no-op in the editor since no game scripts are connected, but timing stays WYSIWYG with play mode).
 - Panel-local shortcuts (local keydown listener, not global keybindings): Space play/pause, Delete removes selected keys, arrows nudge keys/playhead by the snap step (Shift ×5), Home/End jump the playhead.
 
@@ -1058,13 +1095,13 @@ Godot-inspired localization (`TranslationServer`/`tr()` adapted to Pix3): per-lo
 
 ### 6.22.1 Data Model
 
-- **Tables**: `locales/<locale>.json` at the project root, loaded via `res://locales/<locale>.json` (so exported-build embedding is free). Each file: `$meta` (`locale`, `name`, optional `direction`, optional `sameAsDefault` — keys whose text equals the default locale's on purpose, read only by `pix3 validate`'s `W_LOCALE_UNTRANSLATED`; the editor keeps every `$meta` key it does not edit), `strings` (flat dot-namespaced key → text, `{param}` interpolation tokens), `sprites` (sprite key → `res://` texture path — for sprites/skins with baked per-language text). Written pretty-printed with sorted keys.
+- **Tables**: `locales/<locale>.json` at the project root, loaded via `res://locales/<locale>.json` (so exported-build embedding is free). Each file: `$meta` (`locale`, `name`, optional `direction`, optional `sameAsDefault` — keys whose text equals the default locale's on purpose, read only by `pix3 validate`'s `W_LOCALE_UNTRANSLATED`; the editor keeps every `$meta` key it does not edit), `strings` (flat dot-namespaced key → text, `{param}` interpolation tokens), `sprites` (sprite key → `res://` texture path — for sprites/skins with baked per-language text), optional `voices` (line key → `{ "file": "res://…", "seconds": 1.4 }`: the recording of the same key of `strings`, and its length, which lays a cutscene out before any sound is loaded). Written pretty-printed with sorted keys.
 - **Manifest**: `pix3project.yaml` gains an optional `localization:` block (`defaultLocale`, `fallbackLocale`, `locales: [...]`). Absent block ⇒ auto-discovery from `locales/*.json`; no locales ⇒ the whole system is inert.
-- **Resolution never throws**: `tr(key)` falls current locale → fallback locale → the key itself; `trSprite(key)` falls current → fallback → `null` (caller keeps the authored texture). Empty (`""`) entries count as _untranslated_ and fall through the same chain (Godot semantics) — they are the template placeholders key extraction seeds for translators.
+- **Resolution never throws**: `tr(key)` falls current locale → fallback locale → the key itself; `trSprite(key)` falls current → fallback → `null` (caller keeps the authored texture); `trVoice(key)` likewise → `null`, so a language with no recordings speaks with the fallback's voices under its own subtitles. An entry of `voices` without a file or a positive length counts as none. Empty (`""`) entries count as _untranslated_ and fall through the same chain (Godot semantics) — they are the template placeholders key extraction seeds for translators.
 
 ### 6.22.2 Runtime
 
-- **`LocalizationService`** (plain class, no editor DI): `configure(cfg)`, `attachResources(rm)`, `setLocale(id)` (lazy table load + cache), `setTable(table)` (editor live-feed), `tr(key, params?)`, `trPlural(key, count, params?)` (convention suffix keys `key.one/.few/.many/.other` selected via `Intl.PluralRules(locale)`, falls to `.other` → bare key; `{count}` always interpolable), `trSprite(key)`, `has(key)`, `onChange(cb)`.
+- **`LocalizationService`** (plain class, no editor DI): `configure(cfg)`, `attachResources(rm)`, `setLocale(id)` (lazy table load + cache), `setTable(table)` (editor live-feed), `tr(key, params?)`, `trPlural(key, count, params?)` (convention suffix keys `key.one/.few/.many/.other` selected via `Intl.PluralRules(locale)`, falls to `.other` → bare key; `{count}` always interpolable), `trSprite(key)`, `trVoice(key)`, `has(key)`, `onChange(cb)`.
 - **Active-instance pointer** (`active-localization.ts`, globalThis sink like `project-texture-filtering.ts`): the editor activates a preview instance; `SceneRunner.startScene` swaps in an isolated play-mode instance seeded with a test run's `RunOverrides.locale` (`pix3 play --locale`), else the editor's preview locale (or `defaultLocale` in exports) and restores the previous pointer on stop. The seed locale's table load is **awaited before the first frame** (`runGraph` → `setupLocalization`), so keyed labels never flash the raw key — critical when a paused/background session freezes on frame one.
 - **Node integration**: `UIControl2D.labelKey` (all subclasses render `getDisplayText()` = `tr(labelKey)` falling back to the literal `label`; key wins when both set); `Label2D.setTextKey(key, params?)` for dynamic labels (re-resolves on locale switch; `setText` clears the key); `Sprite2D.textureKey` and `Button2D.stateTextureKeys` (`textureNormalKey` etc. in the schema) resolve through the `sprites` table with the authored texture ref as fallback.
 - **Locale-change walk**: `applyLocaleToTree(roots)` (`SceneRunner`, at the start, before the nodes join the scene, and on every switch) repaints each keyed label and has each node look at its files anew: a key that means another picture now loads that one, and the last of several quick switches wins. The editor's preview repaints its own proxies.
@@ -1072,7 +1109,7 @@ Godot-inspired localization (`TranslationServer`/`tr()` adapted to Pix3): per-lo
 
 ### 6.22.3 Editor
 
-- **`LocalizationEditorService`**: loads tables at project open (manifest or auto-discovery), owns the preview instance, exposes the authoring API (`setEntry`/`removeKey`/`renameKey`/`getMissing`, all section-aware: `'strings' | 'sprites'`), mirrors counters into `appState.localization` (IDs/counts only — tables stay in the service). Each edit writes through with `If-Match`; a table changed on disk is followed and merged key by key, and a write that got no answer is drafted in IndexedDB (`.plans/done/write-model.md` W20, W22).
+- **`LocalizationEditorService`**: loads tables at project open (manifest or auto-discovery), owns the preview instance, exposes the authoring API (`setEntry`/`removeKey`/`renameKey`/`getMissing`, all section-aware: `'strings' | 'sprites'`), mirrors counters into `appState.localization` (IDs/counts only — tables stay in the service). `voices` has no editing here; it is written back as it was. Each edit writes through with `If-Match`; a table changed on disk is followed and merged key by key, and a write that got no answer is drafted in IndexedDB (`.plans/done/write-model.md` W20, W22).
 - **Localization panel** (`pix3-localization-panel`, Window → Localization): Strings/Sprites section tabs; rows = keys, columns = default locale + one target locale; filter, missing-only view with per-cell warning tint; add/remove key; preview-locale dropdown that live-updates the viewport (labels _and_ localized sprite proxies). A locale is a file: adding or removing one is the agent's (kit `pix3-scene-format/project-files.md` → "Add or remove a locale").
 - **Inspector**: `labelKey`/`textureKey` render via the `localization-key` editor hint — autocomplete over known keys, resolve-status icon (checks both `strings` and `sprites`), and an **Extract** button that creates the key from the literal label in the default locale.
 - **Mutations** ride Commands/Operations under `packages/editor-core/src/features/localization/` (`UpdateLocaleEntry`, `RemoveLocalizationKey`, `RenameLocalizationKey`, `ExtractLocalizationKeys`, `SetPreviewLocale` — the last is non-dirtying, editor-view state). Node key properties ride the existing `UpdateObjectPropertyOperation`.
@@ -1081,7 +1118,7 @@ Godot-inspired localization (`TranslationServer`/`tr()` adapted to Pix3): per-lo
 
 ### 6.22.4 Build
 
-- The build's asset scan (`packages/vite-plugin/src/build/scan.ts`) ships the `locales/*.json` tables of the effective localization config (`defaultLocale` + `fallbackLocale` + `locales`; without a `localization:` block, every table in `locales/`) and every texture path in their `sprites` sections (invisible to the `res://` scan of scenes and scripts). A `null` config (localization inert) ships no table.
+- The build's asset scan (`packages/vite-plugin/src/build/scan.ts`) ships the `locales/*.json` tables of the effective localization config (`defaultLocale` + `fallbackLocale` + `locales`; without a `localization:` block, every table in `locales/`) and every file in their `sprites` and `voices` sections (invisible to the `res://` scan of scenes and scripts). A `null` config (localization inert) ships no table.
 - `virtual:pix3/scene-manifest` exports `runtimeLocalization` (the effective config or `null`); the player calls `runner.setLocalizationConfig(...)` before the scene starts, so the first frame renders in `defaultLocale` and a single-file build works offline from its embedded tables.
 
 ## 6.23 AI Image Generation
@@ -1457,7 +1494,7 @@ packages/
 ├── editor-core/    # @pix3/editor-core — the Lit editor, mounted through EditorHost (src/host/)
 │   └── src/        # core/ fw/ features/<area>/ services/<domain>/ state/ ui/<panel>/
 ├── cli/            # @pix3/cli — validate, check, smoke, tree, kit, editor, agent-setup, …; kit-src/ = the agent kit
-└── create-pix3/    # npm create pix3 — templates/ (base + 2d/3d layers)
+└── create-pix3/    # npm create pix3 — templates/ (base + 2d/3d/story layers)
 ```
 
 ## 12. Roadmap and Milestones
@@ -1468,6 +1505,7 @@ Phases and gates are §G of `.plans/pix3-core.md`; what is built and what is not
 
 > Section numbers cited in older entries reflect the numbering at that release; the appended systems were renumbered to 6.15–6.22 to remove duplicate numbers. Refer to sections by heading text.
 
+- **2.14 (2026-12-29):** **Cutscenes that talk** (6.21.2; plan `.plans/cutscenes-voice.md`, stage 1). Keyframe clips have dialogue and shot tracks; a key or the end of a clip can be anchored to a spoken line, so another recording or language moves the rest by itself; `voices` in the locale tables; subtitles by default (`scene.subtitles`, `core:Subtitles`); a `voice` bus the music goes down under; `pix3 validate` checks lines, recordings, anchors and shots; the starter `story`. **Changed for existing games:** a clip's sounds stop with the clip — on pause, stop and skip — and skipping a cutscene no longer starts the sounds that were still ahead (its events fire as before).
 - **2.13 (2026-12-27):** **A node loads the files it names, wherever the name came from.** One mechanism (`core/node-files.ts`; a node type declares its files, `NodeBase.loadFiles()` brings them) serves the scene file, a node built in code, an assignment in play, an override on a prefab instance and a locale switch; the loader's per-type loading and each node's own are gone. An instance keeps everything its prefab's file says (`core/scene-disk-format.ts`), a model's `src` included. **`platform.openPage(address)`** opens a web page from a game, also from a frame that may open no tabs. A still screen stays still for `setPaintPolicy`: the layout pass, a scroll list, a joystick, an idle emitter and a resting trail write only what changed. A `ScrollContainer2D` whose rows its flow or their anchors place scrolls (a header pinned inside one goes with them); of nested clips the innermost decides; an anchored `Sprite2D` made in code takes its picture's size; a vector changed in place (`tileOffset.x += dt`, `anchor.x = 0`) shows; `castShadow` / `receiveShadow` set by a script reach the mesh and the light, and those of a model a script loads reach its meshes; a picture cleared in the inspector leaves the scene file. A control takes a press only where it shows (a slider already held in a list follows the finger out of it), and a tooltip opens only for what the pointer reaches; `popIn` rests at the scale the node has when it starts; `onReady` needs no `onStart`; `getViewportInfo()` is in CSS pixels from the first frame; `InventorySlot2D`'s border is a frame round the slot. A run without a browser (`pix3 smoke`, `createHeadlessGame`) has a screen of a real size, so a swipe there is as long as on a phone and no tap: a golden or a replay with swipes may have to be recorded again. A build ships the pictures a script names by concatenation, `pix3 check` calls a picture unused by the same rule, and a page in `public/` is not read as the game's code. The gaps came from a board game made with 2.0.0-alpha.19; what was found on the way and left is in `.plans/TODO.md`.
 - **2.12 (2026-12-26):** **Record mode** (Play and Debug Mode): the debug overlay's Record tab lets an agent on the page record the game as MP4 with sound — phone screens, quality, format, bots at a player's pace, cuts, JAM's preview clip — into `.pix3/videos/`. `AudioService.openTap()`; `bot_start` takes `pace: 'realtime'`; the dev page's `__PIX3_PLAYER__.debug.record`. Also **`SceneRunner.setPaintPolicy`** (an unchanged picture is not painted again) and shaders compiled before they are seen (`docs/nodes-and-systems.md`).
 - **2.11 (2026-12-25):** **`pix3 image`** (6.23): an agent draws with Gemini or OpenAI on the person's key, with real alpha, references and `--slice`. The Asset Generator's models renewed: Nano Banana 3 with a transparent background, GPT Image 2.6 / 2.5 in place of the ones OpenAI shut down.

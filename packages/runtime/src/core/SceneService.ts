@@ -27,6 +27,7 @@ import type { SceneRaycastHit } from './raycast';
 import type { AutoloadHost } from './autoloads';
 import type { ScriptComponent } from './ScriptComponent';
 import { LocalizationService } from './localization/LocalizationService';
+import { SubtitlesApi } from './SubtitlesApi';
 import { getActiveLocalization } from './localization/active-localization';
 
 /** Options for {@link SceneService.flash}. */
@@ -133,6 +134,13 @@ export interface ChangeSceneOptions {
   onLoaded?: () => void;
 }
 
+/** @internal The virtual camera a clip shows the scene through. */
+export interface SceneShot {
+  readonly camera: NodeBase;
+  /** Seconds of the move to it. */
+  readonly blend: number;
+}
+
 /**
  * SceneService - Provides runtime scene control APIs to game scripts.
  *
@@ -174,6 +182,9 @@ export class SceneService {
   private audioApi: AudioApi | null = null;
   private inertLocalization: LocalizationService | null = null;
   private cutsceneApi: CutsceneApi | null = null;
+  private subtitlesApi: SubtitlesApi | null = null;
+  /** By the clip player that shows it, the last one set at the end. */
+  private readonly shots = new Map<object, SceneShot>();
   private gameStorage: GameStorage | null = null;
   private analyticsApi: AnalyticsApi | null = null;
   private collision2dService: Collision2DService | null = null;
@@ -457,7 +468,7 @@ export class SceneService {
   }
 
   /**
-   * Audio mixer facade — buses (`master`/`music`/`sfx`), snapshots, and
+   * Audio mixer facade — buses (`master`/`music`/`sfx`/`voice`), snapshots, and
    * one-shot playback by path. Example: `this.scene.audio.play('res://sfx/hit.ogg',
    * { bus: 'sfx', pitchVariation: 0.1 })`. Null-safe when no scene is running.
    */
@@ -496,6 +507,29 @@ export class SceneService {
   }
 
   /**
+   * Subtitles of the spoken lines: they show by themselves; the player's choice to have none is
+   * `this.scene.subtitles.enabled = false` (kept in the save).
+   */
+  get subtitles(): SubtitlesApi {
+    this.subtitlesApi ??= new SubtitlesApi(this);
+    return this.subtitlesApi;
+  }
+
+  /**
+   * @internal The shot of a clip (`core:AnimationPlayer`): its `core:CameraBrain` shows this virtual
+   * camera whatever the priorities. The last player to set one has it; when it lets go, the one before.
+   */
+  setShot(owner: object, camera: NodeBase | null, blend: number): void {
+    this.shots.delete(owner);
+    if (camera) this.shots.set(owner, { camera, blend });
+  }
+
+  /** @internal */
+  get shot(): SceneShot | null {
+    return [...this.shots.values()].at(-1) ?? null;
+  }
+
+  /**
    * Hard-stop any active cutscene without lazily creating the API. Called by
    * `SceneRunner.stop()` early in teardown so the director's rAF handles, DOM
    * bars, skip listeners and input lock are released while the graph is still
@@ -503,6 +537,8 @@ export class SceneService {
    */
   cancelActiveCutscene(): void {
     this.cutsceneApi?.stopAll('stopped');
+    this.subtitlesApi?.clear();
+    this.shots.clear();
   }
 
   /**

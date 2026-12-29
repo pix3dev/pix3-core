@@ -41,6 +41,7 @@ import {
 import { ViewportRendererService } from '@/services/viewport/ViewportRenderService';
 import { OperationService, type OperationEvent } from '@/services/core/OperationService';
 import { FlushService } from '@/services/project/FlushService';
+import { timelineOf } from '@/features/animation-timeline/clip-edit-utils';
 import { UPDATE_ANIMATION_CLIPS_OPERATION_ID } from '@/features/animation-timeline/UpdateAnimationPlayerClipsOperation';
 
 const ALLOWED_OPERATION_IDS = new Set([UPDATE_ANIMATION_CLIPS_OPERATION_ID, 'scene.select-object']);
@@ -267,7 +268,7 @@ export class AnimationTimelinePreviewService {
     if (!clip) {
       return null;
     }
-    return { host, component, binding: createClipBindings(host, clip) };
+    return { host, component, binding: createClipBindings(host, timelineOf(clip).clip) };
   }
 
   private captureSnapshot(binding: ClipBinding, snapshot: Map<string, SnapshotEntry>): void {

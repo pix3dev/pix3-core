@@ -11,7 +11,7 @@ import type { TemplateInfo } from './templates.ts';
 import { CLI_VERSION } from './version.ts';
 
 /**
- * `pix3 new <2d|3d> [dir]` (and `npm create pix3`, which runs it): the template's layers, then its
+ * `pix3 new <2d|3d|story> [dir]` (and `npm create pix3`, which runs it): the template's layers, then its
  * own files, with `{{PROJECT_NAME}}`, `{{PACKAGE_NAME}}` and `{{PIX3_VERSION}}` substituted, the
  * manifest (`pix3project.yaml`) and `.pix3/template.json`. Everything after the template goes
  * through {@link PostCreateStep}s: `pix3 new` passes the agent kit (`kit/install.ts`

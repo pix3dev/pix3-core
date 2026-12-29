@@ -8,6 +8,7 @@ import { GameTime } from './GameTime';
 import { InputService } from './InputService';
 import { SceneService, type FrameProfilerActivity } from './SceneService';
 import { NetworkService } from '../net/NetworkService';
+import { NodeBase } from '../nodes/NodeBase';
 
 describe('SceneService viewport API', () => {
   const originalInnerWidth = window.innerWidth;
@@ -501,5 +502,20 @@ describe('scene.haptics (core-tests/game15)', () => {
       if (saved) Object.defineProperty(nav, 'vibrate', saved);
       else delete (nav as { vibrate?: unknown }).vibrate;
     }
+  });
+});
+
+describe('SceneService: the shot of a clip', () => {
+  it('is of the clip that asked last; when that one lets go, of the one before', () => {
+    const service = new SceneService();
+    const [near, far] = [new NodeBase({ id: 'near' }), new NodeBase({ id: 'far' })];
+    const [first, second] = [{}, {}];
+    service.setShot(first, near, 0);
+    service.setShot(second, far, 1);
+    expect(service.shot).toEqual({ camera: far, blend: 1 });
+    service.setShot(second, null, 0);
+    expect(service.shot?.camera).toBe(near);
+    service.setShot(first, null, 0);
+    expect(service.shot).toBeNull();
   });
 });

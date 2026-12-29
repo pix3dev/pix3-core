@@ -44,9 +44,9 @@ const walk = (dir: string, base: string = dir): string[] =>
   });
 
 describe('templates', () => {
-  it('reads the repo templates in a checkout: the 2d and 3d starters, not the base layer', () => {
+  it('reads the repo templates in a checkout: the starters, not the base layer', () => {
     expect(resolveTemplatesRoot()).toMatch(/create-pix3[\\/]templates$/);
-    expect(listTemplates().map(t => t.id)).toEqual(['2d', '3d']);
+    expect(listTemplates().map(t => t.id)).toEqual(['2d', '3d', 'story']);
     for (const template of listTemplates()) {
       expect(template.layerDirs).toEqual([join(resolveTemplatesRoot(), 'base', 'files')]);
       expect(template.entryScenePath).toBe('scenes/main.pix3scene');
@@ -58,7 +58,7 @@ describe('templates', () => {
     const resolved = resolveTemplate('3D', templates);
     expect('template' in resolved && resolved.template.id).toBe('3d');
     const unknown = resolveTemplate('tapper', templates);
-    expect('error' in unknown && unknown.error).toContain('2d, 3d');
+    expect('error' in unknown && unknown.error).toContain('2d, 3d, story');
   });
 
   it('cuts a description to its first sentence', () => {

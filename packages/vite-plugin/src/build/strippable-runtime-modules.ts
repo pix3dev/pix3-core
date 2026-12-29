@@ -100,6 +100,10 @@ export const STRIPPABLE_RUNTIME_MODULES: readonly StrippableRuntimeModule[] = [
     keepWhenMentioned: ['PlaySoundBehavior', 'core:PlaySound'],
   },
   {
+    modulePath: 'behaviors/SubtitlesBehavior',
+    keepWhenMentioned: ['SubtitlesBehavior', 'core:Subtitles'],
+  },
+  {
     modulePath: 'behaviors/SfxOnSignalBehavior',
     keepWhenMentioned: ['SfxOnSignalBehavior', 'core:SfxOnSignal'],
   },
@@ -327,12 +331,16 @@ export const STRIPPABLE_RUNTIME_MODULES: readonly StrippableRuntimeModule[] = [
     // (`runtimeStorageNamespace` is null); `testing/headless-game` never ships in a player. So a
     // project that never says `storage` cannot reach it.
     modulePath: 'core/GameStorage',
-    keepWhenMentioned: ['storage', 'GameStorage'],
+    // Subtitles read the player's choice from the save: a clip with a `kind: dialogue` track, or a
+    // script at `scene.subtitles`, needs it.
+    keepWhenMentioned: ['storage', 'GameStorage', 'dialogue', 'subtitles', 'core:Subtitles'],
     // `core/RunTape` reads the starting save (`SceneRunner.describeRunStart`) only for a run
     // recording, which a player build never carries (the dev page and the CLI import it).
+    // `core/SubtitlesApi`: reached only through the words above.
     lazyValueImporters: [
       'core/SceneService',
       'core/SceneRunner',
+      'core/SubtitlesApi',
       'testing/headless-game',
       'core/RunTape',
     ],

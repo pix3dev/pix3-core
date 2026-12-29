@@ -14,6 +14,8 @@ import type { PropertySchema } from '../fw/property-schema';
  * the active virtual camera changes.
  *
  * The host camera is the only camera that renders; virtual cameras never do.
+ * A clip's shot track (`scene.shot`) chooses the camera itself, whatever the priorities.
+ *
  * When no virtual camera is present the brain leaves the host camera untouched,
  * so a plain `Camera3D` keeps working exactly as before.
  */
@@ -102,7 +104,10 @@ export class CameraBrainBehavior extends Script {
       cam.solve(dt);
     }
 
-    const active = this.pickActive(cameras);
+    // The shot of a clip wins over every priority.
+    const shot = this.scene?.shot;
+    const shown = shot && cameras.find(camera => camera === shot.camera);
+    const active = shown ?? this.pickActive(cameras);
     if (!active) {
       // No virtual camera drives the scene — leave the host camera as authored.
       this.currentActiveId = null;
@@ -111,7 +116,7 @@ export class CameraBrainBehavior extends Script {
     }
 
     if (active.nodeId !== this.currentActiveId) {
-      this.beginBlend(host, active);
+      this.beginBlend(host, active, shown ? shot?.blend : undefined);
       this.currentActiveId = active.nodeId;
     }
 
@@ -137,13 +142,15 @@ export class CameraBrainBehavior extends Script {
     }
   }
 
-  private beginBlend(host: Camera3D, active: VirtualCamera3D): void {
+  /** `ofShot`: the seconds a shot asks for, in place of the camera's own blend. */
+  private beginBlend(host: Camera3D, active: VirtualCamera3D, ofShot?: number): void {
     // An explicit one-shot override (Cutscene Director) beats both the vcam's own
     // blend settings and the authored `blendEnabled` flag; consume it here.
     const override = this.pendingBlendOverride;
     this.pendingBlendOverride = null;
     const blendEnabled = this.config.blendEnabled !== false;
-    const duration = override ? override.duration : blendEnabled ? active.blendDuration : 0;
+    const own = ofShot ?? (blendEnabled ? active.blendDuration : 0);
+    const duration = override ? override.duration : own;
     if (duration <= 0) {
       this.blending = false;
       return;

@@ -11,8 +11,8 @@ import { CLI_VERSION } from './version.ts';
 export const USAGE = `pix3 ${CLI_VERSION}
 
 Usage:
-  pix3 new                         List the starters (2d, 3d)
-  pix3 new <2d|3d> [dir]           Create an empty project (dir defaults to pix3-<2d|3d>)
+  pix3 new                         List the starters (2d, 3d, story)
+  pix3 new <2d|3d|story> [dir]     Create a project: empty, or a scene that talks (default dir pix3-<id>)
         [--name <project name>]    --portrait: 1080×1920 (default --landscape 1920×1080)
         [--portrait|--landscape]
   pix3 editor [--project <dir>]    Find (or start, detached) the project's Vite dev server
@@ -125,10 +125,10 @@ Usage:
 
 /** `pix3 <command> --help`: one entry per command the entry dispatches (spec: `bin-bundle.spec`). */
 export const COMMAND_USAGE = {
-  new: `Usage: pix3 new [2d|3d] [dir] [--name <project name>] [--portrait|--landscape]
+  new: `Usage: pix3 new [2d|3d|story] [dir] [--name <project name>] [--portrait|--landscape]
 
-  Without a starter: list them. With one: create an empty Vite + @pix3/vite-plugin project in dir
-  (default pix3-<2d|3d>) with the agent kit (AGENTS.md, CLAUDE.md, .claude/skills/pix3-*, script
+  Without a starter: list them. With one: create a Vite + @pix3/vite-plugin project in dir —
+  empty (2d, 3d), or a 3D scene with voiced lines, subtitles and shots (story) — (default pix3-<id>) with the agent kit (AGENTS.md, CLAUDE.md, .claude/skills/pix3-*, script
   types). The same as npm create pix3.
 
   --name name    the project name (default: from the folder)

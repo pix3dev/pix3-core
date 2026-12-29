@@ -898,16 +898,19 @@ function parseTableFile(locale: string, text: string): LocaleTable {
     meta?: LocaleTable['meta'];
     strings?: Record<string, unknown>;
     sprites?: Record<string, unknown>;
+    voices?: LocaleTable['voices'];
   };
   return {
     locale,
     strings: toStringRecord(parsed.strings),
     sprites: toStringRecord(parsed.sprites),
+    // As written: the editor does not edit them, and must not lose what it does not understand.
+    ...(parsed.voices ? { voices: parsed.voices } : {}),
     meta: parsed.$meta ?? parsed.meta,
   };
 }
 
-/** Serialize a table to the on-disk format: `$meta` + sorted `strings`/`sprites`. */
+/** Serialize a table to the on-disk format: `$meta` + sorted `strings`/`sprites`, `voices` as they were. */
 function serializeTableFile(table: LocaleTable): string {
   // Keys the editor does not edit (`direction`, `sameAsDefault` for `pix3 validate`) round-trip;
   // `locale` is always the table's own, wherever the file was copied from.
@@ -921,6 +924,7 @@ function serializeTableFile(table: LocaleTable): string {
     $meta: meta,
     strings: sortRecord(table.strings),
     sprites: sortRecord(table.sprites),
+    ...(table.voices ? { voices: table.voices } : {}),
   };
   return `${JSON.stringify(payload, null, 2)}\n`;
 }

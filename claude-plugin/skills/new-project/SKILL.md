@@ -25,6 +25,8 @@ Take what the user said; ask only when the folder would overwrite something.
   `pix3-game`. It must not exist yet, and must not be inside another Pix3 project (no
   `pix3project.yaml` in the current folder or its parents).
 - **2D or 3D**: `2d` unless the user asks for 3D or the idea needs it (a 3D world, a 3D camera).
+  `story` is `3d` with a scene that talks in it (voiced lines, subtitles, camera cuts): for a game
+  that opens with a cutscene.
 - **Orientation**: `--portrait` for a phone game played one-handed (tapper, match-3, runner,
   merge, idle); otherwise leave it out (landscape 1920×1080).
 
@@ -35,7 +37,7 @@ Say what you chose in one line.
 Run these as they are; `--yes` keeps npm and `create-pix3` from prompting.
 
 ```bash
-npm create --yes pix3@latest <folder> -- --template <2d|3d> [--portrait] --yes
+npm create --yes pix3@latest <folder> -- --template <2d|3d|story> [--portrait] --yes
 cd <folder>
 npm install
 npx pix3 agent-setup claude
