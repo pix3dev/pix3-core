@@ -1,4 +1,9 @@
-import type { AssetLoader, AudioService } from '@pix3/runtime';
+import {
+  getActiveLocalization,
+  type AssetLoader,
+  type AudioService,
+  type LocaleTable,
+} from '@pix3/runtime';
 
 /**
  * Opens the sound lab over the running game. The lab itself (page, server, generator) is the
@@ -68,6 +73,21 @@ export const listen = (
   };
 };
 
+/** The game reads a file again that the lab changed: a sound, or the locale table of a new recording. */
+export const readAgain = async (
+  assets: Pick<AssetLoader, 'reloadAudio' | 'getResourceManager'>,
+  file: string
+): Promise<void> => {
+  const locale = /^locales\/(.+)\.json$/.exec(file)?.[1];
+  if (locale === undefined) return assets.reloadAudio(`res://${file}`);
+  const text = await assets.getResourceManager().readText(`res://${file}`);
+  const { $meta: meta, ...table } = JSON.parse(text) as { $meta?: LocaleTable['meta'] } & Pick<
+    LocaleTable,
+    'strings' | 'sprites' | 'voices'
+  >;
+  getActiveLocalization()?.setTable({ locale, meta, ...table });
+};
+
 let opened: Promise<void> | null = null;
 
 export const openSoundLab = (link: {
@@ -100,7 +120,8 @@ export const openSoundLab = (link: {
         api,
         played: heard.take,
         changed: file => {
-          game?.assets.reloadAudio(`res://${file}`).catch((error: unknown) => {
+          if (!game) return;
+          readAgain(game.assets, file).catch((error: unknown) => {
             console.warn(`[pix3] The game keeps the old ${file}:`, error);
           });
         },

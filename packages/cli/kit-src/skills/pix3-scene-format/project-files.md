@@ -213,7 +213,7 @@ Lines, voices, subtitles, cuts and movement are one clip of a `core:AnimationPla
    }
    ```
 
-   A line without a recording lasts as long as it takes to read: lay the scene out and show it
+   Recordings and their entries are made by `pix3 voice` ("Voices" below). A line without one lasts as long as it takes to read: lay the scene out and show it
    before anything is recorded. A language without recordings speaks with the fallback locale's.
 2. **Cameras**: `core:CameraBrain` on the `Camera3D`, a `VirtualCamera3D` for every shot, below the
    node that will hold the player.
@@ -388,9 +388,33 @@ from the lab. Adding one to a list that exists: read the file, insert the entry,
    prompt by it, delete the comment, `npx pix3 sound gen --sound door`. Takes of one
    prompt sound alike: for another sound change the words, not the seed (`--more`). The lab may be open meanwhile: change one entry at a time, never write back a list
    read earlier.
-5. A voice or a sound from an outside service (Gemini TTS, ElevenLabs) with the human's key: call
+5. A sound from an outside service (ElevenLabs; spoken lines: "Voices" below) with the human's key: call
    it yourself, then `npx pix3 sound import door file.wav --source ElevenLabs` makes it a take.
 6. Play it by `res://audio/door.wav` (`scene.audio.play`, `AudioPlayer`, `core:PlaySound`).
+
+## Voices (`design/voices.json`)
+
+Recordings of the lines of cutscenes and conversations. The lines are found by themselves; the
+words are those of the locale tables.
+
+1. `npx pix3 voice list`: what there is to record. Lay the scene out before recording anything.
+2. Takes come from files (`npx pix3 voice import intro.back actor.wav`) or from a command of the
+   project, when the human has a voice service. Pix3 knows none: write a small script with them.
+   ```json
+   { "version": 1, "command": "node tools/speak.mjs", "locales": ["en"],
+     "speakers": { "ann": { "voice": "<id of the service>", "manner": "calm" } },
+     "lines": { "intro.back": { "manner": "surprised" } } }
+   ```
+   It reads `{ line, locale, text, speaker, voice, manner, out }` (JSON) from standard input and
+   writes a sound file to `out`; the service's key comes from the environment, never from this file.
+   `npx pix3 voice gen --all` then makes a take for every line that needs one. It may cost money:
+   say how many lines `list` shows and ask first.
+3. The human listens in the lab ("Pix3 editor" → **Sounds** → tab **Voices**), as with sounds:
+   `npx pix3 voice list --wait` in the background brings their comments. `rework`: change the
+   `manner` (or the text), delete the comment, `npx pix3 voice gen --line intro.back`.
+4. `pick` writes the WAV and the line's `voices` entry with its length; do not write either by hand.
+   You cannot hear: a pick of yours is without `--heard`, and you say so.
+5. You changed a line's text: `list` shows it `stale` until a new take is picked.
 
 ## Pictures from an image model
 

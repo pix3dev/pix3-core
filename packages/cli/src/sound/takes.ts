@@ -22,7 +22,12 @@ export type TakeOrigin =
       readonly seconds: number;
       readonly seed: number;
     }
-  | { readonly source: string };
+  | {
+      readonly source: string;
+      /** Of a recorded line: the words, and how they were to be said. */
+      readonly text?: string;
+      readonly manner?: string;
+    };
 
 export interface TakeRequest {
   readonly path: string;
@@ -98,6 +103,17 @@ export const listTakes = (root: string, soundId: string): Take[] =>
   origins(takesDir(root, soundId))
     .filter(({ path }) => existsSync(path))
     .map(({ path, origin }) => ({ name: basename(path, '.wav'), path, origin }));
+
+/**
+ * `<number>-<digest of the sound>`, for takes that have no prompt to be named by. Takes stay on the
+ * machine that made them and picks do not: the digest tells another machine's take 1 from this one.
+ * The number of a deleted take is not used again.
+ */
+export const nextTakeName = (root: string, id: string, samples: Float32Array): string => {
+  const numbers = origins(takesDir(root, id)).map(({ path }) => parseInt(basename(path), 10));
+  const digest = sha256Hex(encodeWav16(samples, SAMPLE_RATE)).slice(0, 6);
+  return `${Math.max(0, ...numbers.filter(Number.isInteger)) + 1}-${digest}`;
+};
 
 /** The sound goes, its origin stays: `nextSeed` then does not make the same take again. */
 export const deleteTake = (take: Take): void => rmSync(take.path, { force: true });

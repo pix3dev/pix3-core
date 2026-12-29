@@ -26,6 +26,7 @@ pix3 image gen "<prompt>" [--ref <f>] [--bg transparent|opaque|auto] [--out <f.p
 pix3 image status                             which keys are set, models, prices
 pix3 sound gen "<prompt>" [--seconds <n>] [--takes <n>] [--seed <n>] [--out <f.wav>] [--json]
 pix3 sound list | gen --all | import <id> <file> | pick <id> <take> | build   # design/sounds.json
+pix3 voice list | gen --all | import <line> <file> | pick <line> <take> | build   # design/voices.json
 pix3 sfx <preset|"text"> [--out <f.wav>] [--seed <n>] [--json]
                                               synthesize a sound effect to WAV, offline
 pix3 gap "<what was missing>" [--kind …] [--list] record what the agent had to work around
@@ -302,7 +303,7 @@ where a take is missing, `build` keeps the finished file.
 ### The sound lab: listening and choosing over the running game
 
 On the dev server the menu of the "Pix3 editor" link has **Sounds**: a panel over the game that
-keeps running. It shows the list with states, and for a sound its takes, a waveform to trim, the
+keeps running, with a tab for the sounds and one for the voices (`pix3 voice` below). It shows the list with states, and for a sound its takes, a waveform to trim, the
 level, the volume and the loop, a meter (the bar is the loudest 50 ms, the tick the peak, blue what
 sounds now), **Use in the game** and, beside it, a comment for the agent. The prompt is above the
 takes; **+** at their end queues one more take of it, each press another, so changed words can be
@@ -321,6 +322,53 @@ a process of its own between requests and is let go after 5 idle minutes.
 
 `src/sound/onnx-patch.ts` sets one attribute in the downloaded graph that makes ONNX Runtime use
 its integer kernels: ~13 s a take becomes ~5 s.
+
+## `pix3 voice` — recordings of the spoken lines
+
+```text
+pix3 voice list                          # every line and language, with its state
+pix3 voice gen --all                     # a take for each line that has none for its present words
+pix3 voice gen --line intro.back --takes 3
+pix3 voice import intro.back actor.wav   # a take from a file
+pix3 voice pick intro.back 2 --heard     # -> audio/voice/en/intro.back.wav + the table's entry
+```
+
+The lines are not listed by hand: they are those of the dialogue tracks in the scenes and of
+`dialogues/*.json`, and their words are in the locale tables. A picked take is trimmed and levelled
+like a sound (`normal`), written as a WAV and entered in `voices` of the table with its length, so
+everything anchored to the line in a cutscene moves by itself. What the project does not say
+elsewhere is in `design/voices.json` (in git), every key optional:
+
+```json
+{
+  "version": 1,
+  "command": "node tools/speak.mjs",
+  "locales": ["en"],
+  "speakers": { "ann": { "voice": "…", "manner": "calm, a little hoarse" } },
+  "lines": { "intro.back": { "manner": "surprised" } }
+}
+```
+
+- **Pix3 calls no voice service.** `command` is the project's own: run by the shell in the project's
+  root, it reads `{ line, locale, text, speaker, voice, manner, out }` as JSON from its standard input
+  and writes a sound file to `out`. `voice` is the speaker's entry as it stands, so it holds
+  whatever the service wants. A key of a service belongs to the command's environment. No command:
+  `import` still works.
+- `locales`: languages that are recorded. By default those whose table has `voices`, else the
+  default one; the others speak with the fallback's recordings.
+- The state is derived, as with sounds, with one more: `stale`, when the words in the table are no
+  longer those the take was picked for. Picking a take again, the same one too, settles it. A
+  recording made before there was a list counts as `accepted`.
+- The recording goes to the `.wav` the table names already, or to `audio/voice/<locale>/<line>.wav`
+  when it names none, another format, or a file that two entries share.
+- `gen --all` skips a line that has a take of its present words, so it can be run again after a
+  failure. The default is one take a line: a command may cost money.
+- Takes are in `.pix3/sounds/takes/voice/<locale>/<line>/<number>-<digest>.wav`, not in git; `pick` takes
+  the number. The digest keeps `build` from taking another machine's take 1 for the picked one.
+
+In the lab the tab **Voices** has the same takes, trimming and comments, the words above and a field
+for the manner; an accepted recording and changed words reach the running game without a reload.
+`pix3 voice list --wait` is for the comments left there. Code: `src/voice/`.
 
 ## `pix3 sfx` — synthesized blips, instant and offline
 

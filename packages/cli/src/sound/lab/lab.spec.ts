@@ -1,14 +1,17 @@
 // @vitest-environment node
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { encodeWav16 } from '../../sfx/synth.ts';
 import { SAMPLE_RATE } from '../finish.ts';
-import { readSounds, waitForComment } from '../project-sounds.ts';
+import { waitForComment } from '../comments.ts';
+import { readSounds, soundComments } from '../project-sounds.ts';
 import { SOUND_MODEL } from '../catalog.ts';
 import { writeTake, type TakeRequest } from '../takes.ts';
 import type { LabSound, LabStateAnswer } from './api.ts';
@@ -83,6 +86,20 @@ const work = (index = 0): void => {
   }
   say({ type: 'done' });
 };
+
+it('its bundles load in Node: a CommonJS dependency inside may `require`', () => {
+  const out = join(root, 'lab');
+  const script = fileURLToPath(new URL('../../../scripts/build-sound-lab.mjs', import.meta.url));
+  const built = spawnSync(process.execPath, [script, out], { encoding: 'utf8' });
+  expect(built.status, built.stderr).toBe(0);
+  const load = join(root, 'load.mjs');
+  writeFileSync(
+    load,
+    `await import(${JSON.stringify(pathToFileURL(join(out, 'server.js')).href)});`
+  );
+  const run = spawnSync(process.execPath, [load], { encoding: 'utf8' });
+  expect(run.status, run.stderr).toBe(0);
+}, 30_000);
 
 describe('the sound lab', () => {
   it('asks for the license once, then makes takes one job after another', async () => {
@@ -196,7 +213,7 @@ describe('the sound lab', () => {
 
   it('says whether an agent is waiting for comments', async () => {
     expect((await state()).state.agentWaiting).toBe(false);
-    const waiting = waitForComment(root, 5000);
+    const waiting = waitForComment(root, 'sounds', soundComments, 5000);
     expect((await state()).state.agentWaiting).toBe(true);
     await post('update', { id: 'door', comment: 'too high' });
     expect((await sound('door')).given).toBe(false);
@@ -250,5 +267,41 @@ describe('the sound lab', () => {
     writeFileSync(join(root, 'design/sounds.json'), '{');
     const changed = (await (await fetch(`${base}state?tag=${tag}`)).json()) as LabStateAnswer;
     expect(changed.state.problem).toContain('design/sounds.json');
+  });
+
+  it('spoken lines are heard, recorded and picked as sounds are', async () => {
+    const write = (file: string, data: unknown): void => {
+      mkdirSync(join(root, file, '..'), { recursive: true });
+      writeFileSync(join(root, file), typeof data === 'string' ? data : JSON.stringify(data));
+    };
+    const id = 'voice/en/hi';
+    const voice = async (): Promise<LabSound> => (await state()).state.voices[0];
+    write('dialogues/a.json', { nodes: { a: { lines: [{ line: 'hi', speaker: 'ann' }] } } });
+    write('locales/en.json', { strings: { hi: 'Hi.' } });
+    expect(await voice()).toMatchObject({
+      ...{ id, use: 'Hi.', state: 'new' },
+      voice: { line: 'hi', locale: 'en', speaker: 'ann', text: 'Hi.' },
+    });
+    expect((await post('generate', { id })).message).toContain('"command"');
+
+    writeFileSync(join(root, 'tone.wav'), encodeWav16(tone, SAMPLE_RATE));
+    const code = `process.stdin.on('data', d => require('fs').copyFileSync('tone.wav', JSON.parse(d).out))`;
+    write('speak.cjs', code);
+    write('design/voices.json', { version: 1, command: 'node speak.cjs' });
+    await post('update', { id, prompt: 'softly', comment: 'slower' });
+    expect(await voice()).toMatchObject({ state: 'rework', prompt: 'softly', comment: 'slower' });
+    expect((await post('generate', { id })).status).toBe(200);
+    expect((await state()).state.jobs).toMatchObject([{ id, running: true }]);
+    await expect.poll(async () => (await voice()).takes.length, { timeout: 5000 }).toBe(1);
+    const [take] = (await voice()).takes;
+    expect(workers).toHaveLength(0);
+
+    const cut = { from: 0, to: 0.5, fadeIn: 0, fadeOut: 0, gain: 0 };
+    expect((await post('pick', { id, take, cut })).status).toBe(200);
+    expect(await voice()).toMatchObject({ state: 'accepted', prompts: { [take]: 'Hi.' } });
+    expect((await fetch(`${base}file?id=${id}`)).status).toBe(200);
+    expect((await post('delete', { id, takes: [take] })).status).toBe(409);
+    await post('unpick', { id });
+    expect((await voice()).state).toBe('choose');
   });
 });

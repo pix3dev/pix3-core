@@ -1,6 +1,6 @@
 /** The lab's look: the debug overlay's (dark, translucent), so the two read as one set of tools. */
 export const STYLE = `
-:host { all: initial; }
+:host { all: initial; color-scheme: dark; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 .lab {
@@ -11,7 +11,9 @@ export const STYLE = `
   border-radius: 8px; user-select: none;
 }
 header { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.1); }
-header b { color: #ffcf33; }
+header .tab { background: none; border-color: transparent; color: #a0a0a0; font-weight: 600; }
+header .tab[aria-pressed="true"] { color: #ffcf33; border-color: rgba(255,207,51,0.35); }
+.said { font-size: 14px; user-select: text; overflow-wrap: anywhere; }
 header span { color: #a0a0a0; margin-right: auto; }
 button, input, textarea { font: inherit; color: inherit; }
 button {
@@ -39,6 +41,7 @@ svg { display: block; width: 14px; height: 14px; }
 .dot.choose { background: #ffcf33; border-color: #ffcf33; }
 .dot.picked { border-color: #6fd36f; }
 .dot.accepted { background: #6fd36f; border-color: #6fd36f; }
+.dot.stale { border-color: #ff8a5c; }
 .dot.rework { background: #ff8a5c; border-color: #ff8a5c; }
 .dot.busy { border-color: #6fd3ff; border-right-color: transparent; animation: turn 1s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }

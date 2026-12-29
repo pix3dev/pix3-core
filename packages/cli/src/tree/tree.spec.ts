@@ -98,7 +98,7 @@ describe('pix3 tree on the tapper recipe', () => {
     const bar = lines.findIndex(line => line.includes('Bar2D#lives-bar'));
     expect(lines[bar + 1]).toContain('barColor=#ff4d6d');
     expect(lines[bar + 1]).not.toContain('transform.');
-  });
+  }, 20_000); // a default of every node type: 3 s on an idle machine
 
   it('--json returns the same as a nested structure', async () => {
     const { code, out } = await run(dir, ['scenes/main.pix3scene', '--json']);
@@ -218,7 +218,7 @@ root:
       overrides: 2,
       properties: 2,
     });
-  });
+  }, 20_000); // a default of every node type: 3 s on an idle machine
 
   it('the prefab itself is a prefab in the overview', async () => {
     const { out } = await run(dir, ['--json']);

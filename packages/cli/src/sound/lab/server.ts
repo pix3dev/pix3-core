@@ -6,13 +6,23 @@ import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  addVoiceTake,
+  keepOriginalVoice,
+  pickVoice,
+  readVoices,
+  updateVoice,
+  VOICES_FILE,
+  voiceState,
+  type ProjectVoice,
+} from '../../voice/project-voices.ts';
+import { speak, speakProblem, type Speaking } from '../../voice/speak.ts';
+import { readScript, type Script } from '../../voice/spoken-lines.ts';
 import { SOUND_MODEL } from '../catalog.ts';
+import { forgetGiven, givenComments, isAgentWaiting } from '../comments.ts';
 import {
   buildSound,
-  forgetGiven,
-  givenComments,
   importTake,
-  isAgentWaiting,
   keepOriginal,
   pickTake,
   readSounds,
@@ -22,6 +32,7 @@ import {
   type ProjectSound,
 } from '../project-sounds.ts';
 import { acceptLicense, downloadBytes, isLicenseAccepted, isModelInstalled } from '../store.ts';
+import type { SoundCut } from '../finish.ts';
 import {
   deleteTake,
   listTakes,
@@ -38,6 +49,9 @@ import type { WorkerMessage } from './worker.ts';
  * mounts it at `/__pix3/api/sound/` behind its own guard (host, origin, `X-Pix3`). Everything it
  * does to the project goes through the functions `pix3 sound` uses, so the page and an agent on
  * the command line work on the same list, at the same time.
+ *
+ * A spoken line (`pix3 voice`) goes by the same routes under its id, `voice/<locale>/<line>`; its
+ * takes come from the project's command instead of the model.
  *
  * | Route | |
  * |---|---|
@@ -59,6 +73,8 @@ const MAX_IMPORT = 1 << 26;
 const IDLE_MS = 5 * 60_000;
 /** Waiting for one sound: more is a stuck key. */
 const MAX_QUEUED = 16;
+/** The scenes are looked through for lines this often: the page asks every second. */
+const SCRIPT_FRESH_MS = 3000;
 
 /** The generator process; `worker.ts` behind `fork` outside the tests. */
 export interface LabWorker {
@@ -104,6 +120,8 @@ interface Job {
   /** As they were when the button was pressed: the next press may be for other words. */
   readonly prompt: string;
   readonly seconds: number;
+  /** Of a spoken line: how its take is made. */
+  readonly speak?: () => Speaking;
   note: string;
 }
 
@@ -132,6 +150,7 @@ export const createSoundLab = (options: {
   const queue: Job[] = [];
   const failures = new Map<string, string>();
   let running: Job | null = null;
+  let speaking: Speaking | null = null;
   let worker: LabWorker | null = null;
   let idle: ReturnType<typeof setTimeout> | undefined;
 
@@ -140,6 +159,12 @@ export const createSoundLab = (options: {
     const old = worker;
     worker = null; // first: its exit is then no news
     old?.kill();
+  };
+
+  const stopSpeaking = (): void => {
+    const old = speaking;
+    speaking = null; // as with the worker
+    old?.stop();
   };
 
   const finish = (error?: string): void => {
@@ -174,6 +199,17 @@ export const createSoundLab = (options: {
       return;
     }
     running = job;
+    if (job.speak) {
+      job.note = 'Recording…';
+      const mine = (speaking = job.speak());
+      const ended = (error?: unknown): void => {
+        if (speaking !== mine) return;
+        speaking = null;
+        finish(error === undefined || error instanceof Error ? error?.message : String(error));
+      };
+      mine.done.then(() => ended(), ended);
+      return;
+    }
     try {
       soundOf(job.id); // still in the list
       const takes = requestTakes(model, takesDir(root, job.id), job, {
@@ -193,6 +229,22 @@ export const createSoundLab = (options: {
     return sound;
   };
 
+  let script: { readonly at: number; readonly found: Script } | null = null;
+  const voicesNow = () => {
+    if (!script || Date.now() - script.at > SCRIPT_FRESH_MS)
+      script = { at: Date.now(), found: readScript(root) };
+    return readVoices(root, script.found);
+  };
+  /** The spoken line of this id; null: it is a sound's. */
+  const voiceOf = (id: unknown): ProjectVoice | null => {
+    if (typeof id !== 'string' || !id.startsWith('voice/')) return null;
+    const voice = voicesNow().voices.find(entry => entry.id === id);
+    if (!voice) throw new RequestError(404, `Nobody says "${id}" any more.`);
+    return voice;
+  };
+  const idOf = (id: unknown): string => (voiceOf(id) ?? soundOf(id)).id;
+  const pickOf = (id: unknown) => (voiceOf(id) ?? soundOf(id)).pick;
+
   const takeOf = (id: string, name: unknown) => {
     const take = listTakes(root, id).find(entry => entry.name === name);
     if (!take) throw new RequestError(404, `No take "${String(name)}" of ${id} on this machine.`);
@@ -204,48 +256,104 @@ export const createSoundLab = (options: {
     return stat ? `${stat.mtimeMs}-${stat.size}` : null;
   };
 
+  /** What a sound and a line have in common on the page. */
+  const about = (id: string, file: string, inGame = true) => {
+    const error = failures.get(id);
+    const takes = listTakes(root, id);
+    return {
+      target: file,
+      version: inGame ? version(file) : null,
+      takes: takes.map(take => take.name),
+      prompts: Object.fromEntries(
+        takes.flatMap(({ name, origin }) => {
+          const words = 'prompt' in origin ? origin.prompt : origin.text;
+          return words === undefined ? [] : [[name, words]];
+        })
+      ),
+      ...(error ? { error } : {}),
+    };
+  };
+
+  const soundsState = (): Pick<LabState, 'sounds' | 'problem'> => {
+    try {
+      const given = givenComments(root, 'sounds');
+      const sounds = readSounds(root).sounds.map((sound): LabSound => {
+        keepOriginal(root, sound);
+        return {
+          ...sound,
+          ...about(sound.id, soundFile(sound)),
+          state: soundState(root, sound),
+          given: given(sound),
+        };
+      });
+      return { sounds };
+    } catch (error) {
+      return { sounds: [], problem: error instanceof Error ? error.message : String(error) };
+    }
+  };
+
+  const voicesState = (): Pick<LabState, 'voices' | 'voicesNeed' | 'voicesProblem'> => {
+    try {
+      const given = givenComments(root, 'voices');
+      const { voices, command } = voicesNow();
+      const need = `Lines are recorded by a command of the project: "command" in ${VOICES_FILE}.`;
+      return {
+        voicesNeed: command === null ? need : null,
+        voices: voices.map((voice): LabSound => {
+          keepOriginalVoice(root, voice);
+          const { id, key: line, locale, speaker, text, manner, comment, pick } = voice;
+          return {
+            ...{ id, use: text, prompt: manner, seconds: 0 },
+            ...(comment ? { comment } : {}),
+            ...(pick ? { pick } : {}),
+            // A file no entry names is not what the game plays.
+            ...about(id, voice.recorded ?? voice.file, voice.recorded !== null),
+            voice: { line, locale, speaker, text, seconds: voice.seconds },
+            state: voiceState(root, voice),
+            given: given(voice),
+          };
+        }),
+      };
+    } catch (error) {
+      const voicesProblem = error instanceof Error ? error.message : String(error);
+      return { voices: [], voicesNeed: null, voicesProblem };
+    }
+  };
+
   const state = (): LabState => {
     const jobs = [...(running ? [running] : []), ...queue].map(
       ({ job, id, note }): LabJob => ({ job, id, note, running: job === running?.job })
     );
-    const about = {
+    const license = {
       title: model.title,
       installed: isModelInstalled(model, env),
       licenseAccepted: isLicenseAccepted(model, env),
       license: model.license,
       downloadBytes: downloadBytes(model),
     };
-    try {
-      const given = givenComments(root);
-      const sounds = readSounds(root).sounds.map((sound): LabSound => {
-        const error = failures.get(sound.id);
-        keepOriginal(root, sound);
-        const takes = listTakes(root, sound.id);
-        return {
-          ...sound,
-          state: soundState(root, sound),
-          target: soundFile(sound),
-          version: version(soundFile(sound)),
-          takes: takes.map(take => take.name),
-          prompts: Object.fromEntries(
-            takes.flatMap(({ name, origin }) => ('prompt' in origin ? [[name, origin.prompt]] : []))
-          ),
-          given: given(sound),
-          ...(error ? { error } : {}),
-        };
-      });
-      return { sounds, jobs, model: about, agentWaiting: isAgentWaiting(root) };
-    } catch (error) {
-      const problem = error instanceof Error ? error.message : String(error);
-      return { sounds: [], jobs, model: about, problem };
-    }
+    return {
+      jobs,
+      model: license,
+      agentWaiting: isAgentWaiting(root, 'sounds'),
+      voiceAgentWaiting: isAgentWaiting(root, 'voices'),
+      ...soundsState(),
+      ...voicesState(),
+    };
   };
 
   type Body = Readonly<Record<string, unknown>>;
   const actions: Record<string, (body: Body) => void> = {
     update: body => {
+      const voice = voiceOf(body.id);
+      if (voice) {
+        if (typeof body.comment === 'string') forgetGiven(root, 'voices', voice.id);
+        return updateVoice(root, voice, {
+          ...(typeof body.prompt === 'string' ? { manner: body.prompt } : {}),
+          ...(typeof body.comment === 'string' ? { comment: body.comment } : {}),
+        });
+      }
       const { id } = soundOf(body.id);
-      if (typeof body.comment === 'string') forgetGiven(root, id);
+      if (typeof body.comment === 'string') forgetGiven(root, 'sounds', id);
       const sound = updateSound(root, id, entry => {
         const target: Record<string, unknown> = entry as unknown as Record<string, unknown>;
         for (const key of ['prompt', 'seconds', 'level', 'loop'])
@@ -259,8 +367,14 @@ export const createSoundLab = (options: {
       if (body.level !== undefined || body.loop !== undefined) buildSound(root, sound);
     },
     generate: body => {
-      const { id, prompt, seconds } = soundOf(body.id);
-      if (!isLicenseAccepted(model, env)) {
+      const voice = voiceOf(body.id);
+      const list = voice && voicesNow();
+      const problem = voice && list && speakProblem(list, voice);
+      if (problem) throw new RequestError(409, problem);
+      const { id, prompt, seconds } = voice
+        ? { id: voice.id, prompt: voice.text, seconds: 0 }
+        : soundOf(body.id);
+      if (!voice && !isLicenseAccepted(model, env)) {
         if (body.acceptLicense !== true)
           throw new RequestError(409, 'The license of the model is not accepted yet.');
         acceptLicense(model, env);
@@ -268,7 +382,10 @@ export const createSoundLab = (options: {
       if (queue.filter(job => job.id === id).length >= MAX_QUEUED)
         throw new RequestError(409, `${MAX_QUEUED} takes of ${id} are waiting already.`);
       failures.delete(id);
-      queue.push({ job: (lastJob += 1), id, prompt, seconds, note: 'Waiting…' });
+      queue.push({
+        ...{ job: (lastJob += 1), id, prompt, seconds, note: 'Waiting…' },
+        ...(voice && list ? { speak: () => speak(root, list, voice, true) } : {}),
+      });
       next();
     },
     cancel: body => {
@@ -276,22 +393,29 @@ export const createSoundLab = (options: {
       if (waiting >= 0) queue.splice(waiting, 1);
       if (running && running.job === body.job) {
         // The model cannot be interrupted, its process can.
-        stopWorker();
+        if (speaking) stopSpeaking();
+        else stopWorker();
         finish();
       }
     },
     pick: body => {
+      const cut = body.cut as SoundCut;
+      const voice = voiceOf(body.id);
+      if (voice) return void pickVoice(root, voice, takeOf(voice.id, body.take), cut);
       const { id } = soundOf(body.id);
-      pickTake(root, id, takeOf(id, body.take), body.cut as Parameters<typeof pickTake>[3]);
+      pickTake(root, id, takeOf(id, body.take), cut);
     },
     delete: body => {
-      const { id, pick } = soundOf(body.id);
+      const id = idOf(body.id);
+      const pick = pickOf(id);
       if (!Array.isArray(body.takes)) throw new RequestError(400, '"takes" is a list of names.');
       if (pick && body.takes.includes(pick.take))
         throw new RequestError(409, 'This take is in the game: use another one first.');
       for (const take of body.takes.map(name => takeOf(id, name))) deleteTake(take);
     },
     unpick: body => {
+      const voice = voiceOf(body.id);
+      if (voice) return updateVoice(root, voice, { pick: null });
       updateSound(root, soundOf(body.id).id, entry => {
         delete entry.pick;
       });
@@ -330,23 +454,27 @@ export const createSoundLab = (options: {
           return;
         }
         case 'take':
-          return file(
-            res,
-            takeOf(soundOf(query.get('id')).id, query.get('take')).path,
-            'audio/wav'
-          );
-        case 'file':
-          return file(res, join(root, soundFile(soundOf(query.get('id')))), 'audio/wav');
+          return file(res, takeOf(idOf(query.get('id')), query.get('take')).path, 'audio/wav');
+        case 'file': {
+          const voice = voiceOf(query.get('id'));
+          const target = voice ? voice.recorded : soundFile(soundOf(query.get('id')));
+          if (target === null) throw new RequestError(404, 'The game has no recording of it.');
+          return file(res, join(root, target), 'audio/wav');
+        }
       }
     }
     if (req.method === 'POST' && path === 'import') {
-      const { id } = soundOf(query.get('id'));
+      const voice = voiceOf(query.get('id'));
+      const id = voice?.id ?? soundOf(query.get('id')).id;
       const name = basename(query.get('name') || 'sound.wav');
       const temp = mkdtempSync(join(tmpdir(), 'pix3-sound-'));
       try {
         const copy = join(temp, `in${extname(name)}`);
         writeFileSync(copy, await readBody(req, MAX_IMPORT));
-        return json(res, 200, { take: importTake(root, id, copy, { name }) });
+        const take = voice
+          ? addVoiceTake(root, voice, copy, name)
+          : importTake(root, id, copy, { name });
+        return json(res, 200, { take });
       } finally {
         rmSync(temp, { recursive: true, force: true });
       }
@@ -379,6 +507,7 @@ export const createSoundLab = (options: {
     close: () => {
       queue.length = 0;
       running = null;
+      stopSpeaking();
       stopWorker();
     },
   };

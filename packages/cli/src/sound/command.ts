@@ -3,10 +3,20 @@ import { parseArgs } from 'node:util';
 
 import { writeAtomic } from '../fs-util.ts';
 import type { CliIo } from '../io.ts';
-import { findProjectRoot, resolveProjectRoot } from '../manifest.ts';
+import { findProjectRoot } from '../manifest.ts';
 import { encodeWav16 } from '../sfx/synth.ts';
 import { COMMAND_USAGE } from '../usage.ts';
 import { SOUND_MODEL, type SoundModel } from './catalog.ts';
+import {
+  CUT_FLAGS,
+  cutFromFlags,
+  numberFlag,
+  print,
+  projectRoot,
+  UsageError,
+  wholeFlag,
+} from './cli-args.ts';
+import { waitForComment } from './comments.ts';
 import { defaultCut, finishSound, SAMPLE_RATE } from './finish.ts';
 import { openGenerator, type SoundGenerator } from './generator.ts';
 import {
@@ -17,8 +27,8 @@ import {
   readSounds,
   soundFile,
   SOUNDS_FILE,
+  soundComments,
   soundState,
-  waitForComment,
   type ProjectSound,
 } from './project-sounds.ts';
 import {
@@ -57,8 +67,6 @@ export interface SoundDeps {
 
 const DEPS: SoundDeps = { model: SOUND_MODEL, install: ensureInstalled, open: openGenerator };
 
-/** A wrong command line: printed with the usage, exit 2. */
-class UsageError extends Error {}
 /** The model's license is not accepted: exit 3. */
 class LicenseError extends Error {}
 
@@ -74,11 +82,7 @@ const FLAGS = {
   wait: { type: 'boolean' },
   timeout: { type: 'string' },
   source: { type: 'string' },
-  from: { type: 'string' },
-  to: { type: 'string' },
-  'fade-in': { type: 'string' },
-  'fade-out': { type: 'string' },
-  gain: { type: 'string' },
+  ...CUT_FLAGS,
   'accept-license': { type: 'boolean' },
   json: { type: 'boolean' },
 } as const;
@@ -112,26 +116,7 @@ interface Context {
   readonly flags: Flags;
 }
 
-const numberFlag = (flags: Flags, name: Flag, fallback: number, min: number, max: number) => {
-  const value = Number(flags[name] ?? fallback);
-  if (Number.isFinite(value) && value >= min && value <= max) return value;
-  throw new UsageError(`--${name} takes a number ${min}..${max}`);
-};
-
-const wholeFlag = (flags: Flags, name: Flag, fallback: number, min: number, max: number) => {
-  const value = numberFlag(flags, name, fallback, min, max);
-  if (Number.isInteger(value)) return value;
-  throw new UsageError(`--${name} takes a whole number ${min}..${max}`);
-};
-
 const slash = (path: string): string => path.split(sep).join('/');
-const print = (io: CliIo, value: unknown): void => io.stdout(`${JSON.stringify(value, null, 2)}\n`);
-
-const projectRoot = (io: CliIo): string => {
-  const project = resolveProjectRoot(io.cwd, undefined);
-  if ('error' in project) throw new Error(project.error);
-  return project.root;
-};
 
 const licenseText = (model: SoundModel): string =>
   `${model.title} — ${model.license.name}\n${model.license.url}\n\n${model.license.notice}\n`;
@@ -264,7 +249,7 @@ const list = async ({ io, flags, words }: Context): Promise<number> => {
     throw new UsageError('--timeout goes with --wait');
   const timeout = numberFlag(flags, 'timeout', 3600, 1, 86400);
   const root = projectRoot(io);
-  if (flags.wait && !(await waitForComment(root, timeout * 1000)))
+  if (flags.wait && !(await waitForComment(root, 'sounds', soundComments, timeout * 1000)))
     throw new Error(`no comment in ${timeout} s`);
   const sounds = readSounds(root).sounds.map(sound => ({
     id: sound.id,
@@ -313,15 +298,7 @@ const pick = ({ io, flags, words, deps }: Context): number => {
   const samples = readTake(take.path);
   const auto = defaultCut(samples, SAMPLE_RATE, sound.loop);
   if (!auto) throw new Error(`take ${take.name} is silent`);
-  const length = samples.length / SAMPLE_RATE;
-  const cut = {
-    from: numberFlag(flags, 'from', auto.from, 0, length),
-    to: numberFlag(flags, 'to', auto.to, 0, length),
-    fadeIn: numberFlag(flags, 'fade-in', auto.fadeIn, 0, length),
-    fadeOut: numberFlag(flags, 'fade-out', auto.fadeOut, 0, length),
-    gain: numberFlag(flags, 'gain', auto.gain, -40, 20),
-  };
-  if (cut.to <= cut.from) throw new UsageError('--to must come after --from');
+  const cut = cutFromFlags(flags, auto, samples.length / SAMPLE_RATE);
   const updated = pickTake(root, id, take, cut, !flags.heard);
   if (flags.json) print(io, { id, pick: updated.pick, res: `res://${soundFile(updated)}` });
   else io.stdout(`${id}: ${take.name} -> res://${soundFile(updated)}\n`);

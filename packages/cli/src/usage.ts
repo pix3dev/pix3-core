@@ -64,6 +64,10 @@ Usage:
                                    none, the picked one finished into audio/<id>.wav
   pix3 sound install|status        The model, once per machine (1.3 GB; its own license, which
         [--accept-license]         a person has to accept)
+  pix3 voice list|gen --all|pick <line> <take>|import <line> <file>|build
+        [--locale <id>]            Recordings of the spoken lines, design/voices.json: takes from
+                                   the project's own command or files, the picked one finished
+                                   into a WAV and the locale table's voices
   pix3 sfx <preset|"text">         Synthesize a sound effect offline into a WAV (coin, jump,
         [--out <file.wav>]         hit, explosion, powerup, click, whoosh, chime, win, lose,
                                    deny; or "big explosion")
@@ -414,6 +418,44 @@ The game's sounds: design/sounds.json (in git), written by hand or by an agent:
   build       write the finished files again (after a changed level, loop or file)
 Exit: 0 = done, 1 = failed (network, disk, a silent take, a broken list), 2 = usage, 3 = the license is not
 accepted yet: show it to the person you work for, and repeat with --accept-license if they agree.
+A person listens and chooses in the sound lab: the running game's "Pix3 editor" menu, Sounds.
+`,
+  voice: `Usage: pix3 voice list [--locale <id>] [--wait [--timeout <s>]] [--json]
+       pix3 voice gen (--line <key>… | --speaker <id> | --all) [--locale <id>] [--takes <n>] [--json]
+       pix3 voice import <line> <file> [--locale <id>] [--source <text>] [--json]
+       pix3 voice pick <line> <take> [--locale <id>] [--from <s>] [--to <s>] [--fade-in <s>]
+                  [--fade-out <s>] [--gain=<dB>] [--heard] [--json]
+       pix3 voice build [<line>…] [--locale <id>] [--json]
+
+Recordings of the spoken lines. The lines are found in the dialogue tracks of the scenes and in
+dialogues/*.json, their words in locales/<locale>.json. A picked take becomes a WAV
+(audio/voice/<locale>/<line>.wav, or the file the table names) and the line's entry in "voices" of
+the table: { file, seconds }. What is anchored to the line in a cutscene moves by itself.
+
+What the project does not say elsewhere is in design/voices.json (in git), every key optional:
+  { "version": 1, "command": "node tools/speak.mjs", "locales": ["en"],
+    "speakers": { "ann": { "voice": "…", "manner": "calm, a little hoarse" } },
+    "lines": { "intro.back": { "manner": "surprised" } } }
+  command     makes one take: run by the shell in the project's folder, it reads
+              { line, locale, text, speaker, voice, manner, out } as JSON from standard input
+              (voice: the speaker's entry as it is) and writes a sound file to out. Keys of a
+              service come from its own environment, never from this file
+  locales     languages that are recorded (default: those whose table has "voices", else the
+              default one); the others speak with the fallback's recordings
+  lines       "speaker" for a line only a script says; "recordings" is written by pick and the lab
+  list        each line's state: new, choose (has takes), picked (a pick nobody heard), accepted,
+              stale (its words changed after the take was picked), rework (the listener left a
+              "comment": act on it, delete it, gen again). --wait: return when there is a comment
+              (exit 1 after --timeout, default 3600 s)
+  gen --all   a take for every line that is new or stale and has none for its present words;
+              --speaker: of this speaker's; --line (repeatable): one more, whatever there is.
+              Pix3 does not know what the command costs: ask before a long list
+  import      any WAV (other formats through ffmpeg, if there is one) as a take, for the words
+              as they are now
+  pick        a take by its number: writes the recording and its entry. --heard: a person chose it
+  build       write the picked recordings and entries again
+Takes are .pix3/sounds/takes/voice/<locale>/<line>/<n>-<digest>.wav (not in git).
+Exit: 0 = done, 1 = failed, 2 = usage.
 A person listens and chooses in the sound lab: the running game's "Pix3 editor" menu, Sounds.
 `,
   sfx: `Usage: pix3 sfx <preset|"description"> [--out <file.wav>] [--seed <n>] [--rate <hz>] [--json]

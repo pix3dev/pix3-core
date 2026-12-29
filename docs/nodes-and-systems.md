@@ -251,7 +251,8 @@ in `strings`, recording and `seconds` in `voices`) and a `speaker` (name shown: 
 the render camera needs `core:CameraBrain`. **Timing:** give a key
 `anchor: { line, edge: start | end, offset }` instead of counting seconds, and the clip
 `end: { line, edge, offset }`: a new recording or another language moves the rest by itself. A line
-without a recording lasts as long as it takes to read, so lay the scene out first and record later.
+without a recording lasts as long as it takes to read, so lay the scene out first and record later
+(`pix3 voice`, the lab's tab Voices).
 **From scripts:** the player's node emits `line_started` / `line_finished`;
 `scene.subtitles.enabled = false` is the player's choice in the settings (kept in the save),
 `scene.subtitles.addView(fn)` or `core:Subtitles` on a `Label2D` is a look of your own. A whole
