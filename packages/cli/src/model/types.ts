@@ -1,5 +1,5 @@
 /**
- * The model-job files under `.pix3/model-jobs/` (plan `.plans/model-jobs.md` → "Файлы задания"),
+ * The model-job files under `.pix3/model-jobs/` (plan `.plans/done/model-jobs.md` → "Файлы задания"),
  * format v1: their types and the validators both sides run on every read. The editor's
  * "3D Asset Generator" panel keeps a copy of this module (it does not import the CLI):
  * `packages/editor-core/src/core/model-jobs-format.ts`, with an `index.json` validator added.

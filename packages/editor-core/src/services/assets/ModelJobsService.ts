@@ -87,7 +87,7 @@ const lineHasId = (line: string, fid: string): boolean => {
 };
 
 /**
- * Model jobs (`.pix3/model-jobs/`, plan `.plans/model-jobs.md` Stage 2) for the 3D Asset Generator
+ * Model jobs (`.pix3/model-jobs/`, plan `.plans/done/model-jobs.md` Stage 2) for the 3D Asset Generator
  * panel: reads through the host's file API (`.pix3/` is neither served statically nor in
  * `pix3:fs`), so it polls.
  *

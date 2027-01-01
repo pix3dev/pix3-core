@@ -3,10 +3,18 @@
 Open items with no active plan. A finished plan's follow-ups land here; an item that grows a plan
 moves to its own file.
 
+**Active plans** (2027-01-01): `pix3-core.md` (the phases; next is the C1 dogfood, then P3) and
+`pipeblast-3d-lab-bugs.md` (the look of a 3D scene). Everything else is in `done/`.
+
+**Order** (confirmed by the owner, 2027-01-01):
+
+1. The look of a 3D scene without a script: a scene node `WorldEnvironment` (tone mapping, fog,
+   background, environment, shadow type), the owner's choice over a `render3d` block in
+   `pix3project.yaml`. PipeBlast and Headche both work around it.
+2. The C1 dogfood in Codex.
+
 - **C1 dogfood** (gate P1, `.plans/pix3-core.md` §G.2): the remaining scenarios in Codex,
   plus the "Not yet" list in `CLAUDE.md` → Status.
-- **Codex skill discovery**: `pix3 kit` installs skills only under `.claude/skills/`; Codex reads
-  `.agents/skills/`. Change `packages/cli/src/kit/generate.ts` + `kit --migrate`.
 - **Upstream**: a `pix3project.yaml` fingerprint ahead of the three.js row in
   gamedev-skills/awesome-gamedev-agent-skills' router (owner's call — external PR).
 - **itch.io note**: `build: 'zip'` → `butler push`, five lines in the kit, if anyone ships there.
@@ -39,7 +47,7 @@ From `.plans/done/jam-takeaways.md` (2026-11-21):
   through `RunOverrides` is enough for now.
 - **The game's doc discipline** (`verify-docs`, `codemap-audit`) and `pix3 kit --with …` — on the
   owner's request.
-- **A promo video** (`pix3 play --record` as video) and server time.
+- **Server time.** (A promo video: done as Record mode, 2026-12-26.)
 
 From `.plans/done/play-in-page.md` (S6, 2026-11-18):
 
@@ -85,25 +93,58 @@ From `.plans/done/design-feedback.md` (2026-11-23), review findings left open on
   nodes use (a `core:tint` on spawned sprites) are not held and still relink after the last such
   node is freed (PipeBlast: the tint variant linked twice in a round).
 
-From the PipeBlast 3D style lab (2026-11-24): `.plans/pipeblast-3d-lab-bugs.md` — the editor
-writing invalid YAML into an empty `config: {}` (B1), four smaller bugs, and the renderer, bake and
-editor-preview settings a 3D scene cannot reach without a dev global.
+From the plans closed on 2027-01-01:
+
+- **Model jobs** (`done/model-jobs.md`, stage 3): one job taken to `done` on a real prefab, with
+  `addressedBy` set by the next pass; the writer handed to another tab; `render --job` beside
+  `feedback --wait`. Later, if wanted: GLB as a pass's artifact, comparing two jobs, `prune`,
+  `pix3 model comment`.
+- **Sound lab** (`done/sound-lab.md`): `pix3 sound gen` on Windows, macOS and arm64 is not checked;
+  the owner has not judged the three levels by ear.
+- **Images** (`done/image-gen-cli.md`): OpenAI and the editor's panel were never run for real;
+  `--provider codex` only if wanted; roadlancer could drop its `gen.py`.
+- **Cutscenes** (`done/cutscenes-voice.md`): the standard subtitles are DOM, so a recorded video has
+  none (`core:Subtitles` is in it); in slow motion a voice keeps its speed; a language switched during
+  a clip changes its timing from the next `play()`; `pix3 validate` checks a recording's length for
+  WAV only; the editor's preview shows no subtitles. `release:check` does not build the `story`
+  starter.
+
+From the games' `.pix3/gaps.jsonl`, held against the code of alpha.22 on 2027-01-01 (what is not
+listed is fixed, or stands elsewhere in this file or in `pipeblast-3d-lab-bugs.md`):
+
+- **A playing sound's volume and pitch cannot be changed** (Headche: a motor that follows the speed).
+  `AudioPlayback` has `stop` and `ended` only. Goes with `AudioPlayer.volume` below.
+- **No way between the screen and the 3D world** (Skyways): pointer → point on the ground, 3D point →
+  HUD point. `SceneService` has `screenToWorld2D` only; every 3D game writes its own.
+- **No pause that keeps the UI alive** (SkyDefender): the runner's pause stops input too, and
+  `time.setScale(0)` leaves the game's scripts reading input.
+- **Rewarded ads**: `platform` cannot say whether one is ready before the button is offered (PipeBlast).
+- **`pix3 smoke --bot` refuses `tapAt`** (PipeBlast), so a board game's bot needs a command of its own
+  in Node.
+- **Smaller**: a bot has no wheel (Skyways); `pix3 play --profile` names no worst ticks with their
+  activities, only long animation frames (Skyways); many copies of one `GeometryMesh` before a bake
+  are built one by one (Skyways); `pix3 smoke` cannot compile
+  `(1 << side) | (1 << out)`: esbuild reads `out` as a modifier (PipeBlast; rename the variable).
+
+Found while planning `render3d` (2027-01-01), from the source only:
+
+- **`ambientOcclusion` and `textureFiltering` of `pix3project.yaml` reach the editor, not the game**:
+  only `ProjectService.ts` applies them; the vite plugin and the player do not read them. SkyDefender
+  declares `nearest`, so a fix changes its pixels: decide first.
+
+From the 3D style lab of PipeBlast and from Headche: `.plans/pipeblast-3d-lab-bugs.md` — what a 3D scene
+cannot set without a script or a dev global (tone mapping, background, fog, shadow type, post AA, a
+sun's shadow box that follows a target), the bake's settings, the editor's preview, and one open bug
+(B5). Done in code there and waiting for a look in a browser and a release: the 2D layer without the
+fog and tone mapping of the 3D world (R6), shadow bias and map size on the lights (R7), opacity and
+blending of `GeometryMesh` (R8). After the release Headche drops `scripts/view/clearHud.ts`.
 
 Known behaviour (owner's call): an agent's script or policy edit makes Vite full-reload every game
 page, the human's included. `three` stays a peer dependency of `@pix3/vite-plugin`.
 
 Found while fixing the gaps of the Lakes game (2.0.0-alpha.20, 2026-12-27). "Shown" = reproduced on
-the real classes in Node, "read" = from the code only; none was seen in a running game. First two
-first:
+the real classes in Node, "read" = from the code only; none was seen in a running game:
 
-- **Who owns a press** (shown). One press can act twice: `input.isPointerOverUI(id)` is cleared at the
-  start of every frame and filled by each control in its own tick, so a board that ticks before the
-  HUD never sees it, and `GestureTracker` reports a tap under the button; a wall
-  (`blocksPointerInput`) never counts at all. `ScrollContainer2D` and `Joystick2D` work through a wall
-  and while hidden, and a hidden list claims the pointer. Settle the owner of each pointer once,
-  before anything ticks, from what is drawn on top (`NodeBase.pointerTargetAt` has the order), and let
-  all of them ask that. One change: fixing the first part alone hands every closed shop's list the
-  taps of the board.
 - **Motion on an anchored node or a flow child is lost** (shown; the owner's call, it changes a
   contract). The layout pass writes its position every frame after the scripts, so `juice.shake`,
   `core:Shake`, `core:Sine`, `core:Follow`, `core:PinToNode` and a tween of `x` / `y` / `width` /
@@ -111,12 +152,10 @@ first:
   finger. Either the pass moves a node by the change of its anchored place, as `shiftBySafeOffset`
   does for an unanchored one, or effects keep an offset of their own that is added after it. The
   least: warn once.
-- **A control under a scaled group answers at its own size** (shown): `isPointInBounds` of `Button2D`,
-  `Slider2D`, `Checkbox2D`, `InventorySlot2D` and `Label2D`, `Joystick2D.isWithinBase` and the
-  slider's drag take the node's place in the world with its unscaled `width` / `height` / `radius`,
-  so at ×2 only the middle half of the picture reacts (`ColorRect2D` and the clip rects go through
-  `worldToLocal`). A floating `Joystick2D` also writes the finger's world point into its local
-  position. Settle first what a button that is popping in from 0 answers to: today, its full size.
+- **A button taken out of the tree while pressed leaves its `buttonAction` on** (read): a scene change
+  from `pressed`, a pooled menu. `Button2D` sets the button false only from its own tick, so
+  `input.getButton(action)` stays true. A `Joystick2D`'s axes let go by themselves
+  (`InputService.holdAxis`).
 - **Overlapping fades** (shown): `tween.fadeIn` during a `fadeOut` (a panel closed and reopened at once)
   takes the half-way opacity for the resting one, and the old fade still hides the node at its end;
   `Node2D.hide` / `Node3D.hide` the same (`TweenApi`, `Node2D.hide`).
@@ -164,13 +203,10 @@ first:
   proof and no known failure. Judge every stamp the page reports by the file table, with
   `isEditorModule` asked after the re-import (a helper no longer imported keeps its old stamp), and
   reload the stale modules before asking again; then look at it in a real tab.
-- **Ask for Node 24.16 or newer.** Node 24.15.0 on Windows can die on any outgoing connection, without
-  a word (its libuv, fixed in 24.16.0: nodejs/node#62561). It fits the Windows CI runs that broke off
-  silently: six in the middle of `npm test` since October (in five a spec with real connections was
-  running), one in `npm ci`. `.nvmrc` is past it, and the CI log now keeps the real exit code, should
-  one break off again. What we promise still says 24.15: `engines` in the root, `packages/cli` and
-  `packages/create-pix3`, `README.md`, `claude-plugin/skills/new-project/SKILL.md`, `AGENTS.md` of
-  pix3dev/pix3. Raise them together, with a release.
+- **Node 24.16 in `AGENTS.md` of pix3dev/pix3**, with the next release: it still says 24.15, this
+  repository asks for 24.16. Node 24.15.0 on Windows can die on any outgoing connection, without a
+  word (its libuv, fixed in 24.16.0: nodejs/node#62561). It fits the Windows CI runs that broke off
+  silently; the CI log now keeps the real exit code, should one break off again.
 - **Record mode**: the contact sheet decodes in software, because a Windows laptop's hardware decoder
   gave a green frame; the cut (`export` with `from` / `to`, `preview`) still decodes in hardware. Step
   through a cut on such a machine first.
@@ -199,9 +235,19 @@ first:
 - **A clip inside a clip** (read): the innermost rect alone cuts the drawing, so a `clipChildren` group
   half scrolled out of a list still draws beyond the list's viewport (a press there is refused, as it
   should be). All clip rects are axis-aligned: their intersection is still four planes.
+- **`test:corpus` is red on good code** (shown, before and after the press change): `scene-patch.spec.ts`
+  picks a random property to edit, and the width of a node stretched by its `layout:` is derived, so the
+  merge case fails when it is picked (SkyDefender `battle-pause`). Any new schema property moves the
+  pick. Two more of SkyDefender, eight of Lakes and one of Skyways fail on 2.0.0-alpha.22 as well:
+  not looked into. Headche and DeepCore need `--testTimeout=90000`.
+- **Two presses of one mouse in one frame, in two places** (shown; needs a very slow frame, left
+  alone): of two that both begin in it `GestureTracker` judges the first by what the second is on; a
+  control taken out while held and put back on the very frame that ends one later press and begins
+  another over it clicks for the first.
 - **`ScrollContainer2D`** (shown): a slider in a list lets go once the finger has drifted 6 px along the
   list, so a volume slider in a settings list stops half way (the list should leave a pointer to the
-  control that captures it); hidden rows at its end count for the length; a list emptied with
+  control that captures it); under a scaled group a drag moves the rows by world units, so at ×2 they
+  run ahead of the finger; of two lists one inside the other both scroll; hidden rows at its end count for the length; a list emptied with
   `remove` and refilled in one frame loses its scroll (with `queueFree` it keeps it).
 - **A `Sprite2D` waiting for its picture's size** (read) counts as 0×0 for its children, for the flow
   it stands in and for margins derived in the inspector.

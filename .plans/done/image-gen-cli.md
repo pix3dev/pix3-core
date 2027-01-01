@@ -4,7 +4,8 @@ Why: the editor's Asset Generator can draw, an agent cannot. So every game grows
 (roadlancer: `tools/imgen/gen.py`, Python) or goes through Codex. Owner's request, 2026-12-25.
 Status: **stages 1–3 written 2026-12-25; paid run done 2026-12-26** (Gemini Nano Banana 3, 3 pictures,
 about $0.10: a glowing flask, a sheet of four with `--ref --slice`, an opaque 9:16 backdrop; 7–13 s
-each, real soft alpha). Not run for real: OpenAI, the editor panel. Left: stage 4 if wanted.
+each, real soft alpha). Not run for real: OpenAI, the editor panel. **Closed 2027-01-01**; stage 4 (only
+if wanted) and the unchecked rows are in `.plans/TODO.md`.
 
 ## What exists
 

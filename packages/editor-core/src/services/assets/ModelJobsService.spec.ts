@@ -8,7 +8,7 @@ import { FakeHost, FakeHostError } from '@/host/testing/fake-host';
 import { FeedbackWriterLostError, ModelJobsService } from './ModelJobsService';
 
 /**
- * Reading and polling `.pix3/model-jobs/` and appending feedback (plan `.plans/model-jobs.md`
+ * Reading and polling `.pix3/model-jobs/` and appending feedback (plan `.plans/done/model-jobs.md`
  * Stage 2, "Запись панели") over `FakeHost`, whose conditional writes fail like the plugin's.
  */
 

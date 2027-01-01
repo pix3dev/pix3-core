@@ -7,6 +7,10 @@ Found while building a 3D "toy plastic + liquid" lab scene in PipeBlast
 when the item lands. B1–B4 are fixed (2026-11-24, after alpha.13); B5 is open; R, K and E are
 feature gaps, not started.
 
+**Checked against the code 2027-01-01 (alpha.22): R1–R5, K1 and K3 still stand**; K2, K4 and E1–E3
+were not looked at again, no change is known. A second game, Headche, met the same wall
+(2026-12-27, alpha.20): see R6–R8.
+
 ## Bugs
 
 - **B1. The editor writes invalid YAML when an Inspector edit adds the first key to an empty
@@ -61,10 +65,27 @@ feature gaps, not started.
   `shadowMap.type` to VSM from a script's first `onBeforeRender` happens mid-frame: programs
   compiled for PCF sample a VSM map and WebGL drops those draws (`Mismatch between texture format
   and sampler type`). Lab workaround: set it in `onStart` through `__PIX3_PLAYER__.renderer`.
+  Radius and bias are now properties of the lights (see R7); the type and the environment are open.
 - **R5. No scene-file way to set the 3D background or an environment map.** `SceneRunner`
   hardcodes `scene.background` `#202020` and no environment; a 2D `ColorRect` background draws
   over 3D. Workaround: the script walks up to the three `Scene` and sets `background`,
   `environment` and `environmentIntensity`, restoring them on detach.
+
+- **R6. No fog from a scene file, and fog set by a script tints the HUD** (Headche): the 2D layer is
+  drawn from the same three `Scene`. Workaround: `ShaderChunk.fog_vertex` overridden so that an
+  orthographic camera gets no fog (`Headche/scripts/view/clearHud.ts`).
+  **The tint is done in code** (2027-01-01; not released; seen in Chrome on Adreno, D3D11): fog and tone mapping
+  set by a script no longer reach any 2D pass (`core/flat-pass.ts`), so the override can go with the
+  next release. Fog in a scene file is open.
+- **R7. Light shadows**: `SpotLightNode` has no bias and no map size (stripes on a painted floor);
+  the shadow box of `DirectionalLightNode` cannot follow a target. Workaround: scripts.
+  **Bias and map size are done in code** (2027-01-01; not released; seen in Chrome on Adreno, D3D11): map size,
+  biases, radius and intensity are properties of all three lights, `shadowCameraFar` of a sun. The
+  following box is open.
+- **R8. `GeometryMesh` has no opacity and no blending**: glass, liquid and an additive flame need a
+  script that replaces the material, and the editor shows them opaque.
+  **Done in code** (2027-01-01; not released; seen in Chrome on Adreno, D3D11): `material.opacity` and
+  `material.blending: additive`.
 
 ## Baking (`core:MergeStatic` / `mergeStatic`)
 
@@ -98,5 +119,6 @@ feature gaps, not started.
 
 A 3D scene that wants a tone-mapped, antialiased, softly lit look currently has to reach the
 renderer and the post-processing composer through a dev global. One project-level block
-(`render3d`: tone mapping + exposure, shadow type and softness, environment, background, post AA)
-would remove R1–R5 and E3 together.
+(`render3d`: tone mapping + exposure, shadow type and softness, environment, background, fog, post AA)
+would remove R1–R6 and E3 together. What R6, R7 and R8 ask of the 2D passes, the lights and
+`GeometryMesh` is done in code; the box that follows a target (R7) is a property of its node.

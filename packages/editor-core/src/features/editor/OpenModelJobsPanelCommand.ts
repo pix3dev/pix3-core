@@ -4,7 +4,7 @@ import { CommandBase, type CommandExecutionResult, type CommandMetadata } from '
 
 /**
  * Reveal the 3D Asset Generator panel: the coding agent's model jobs (`pix3 model`), their passes
- * and the human's feedback on them (plan `.plans/model-jobs.md` Stage 2). Revealing a panel is not
+ * and the human's feedback on them (plan `.plans/done/model-jobs.md` Stage 2). Revealing a panel is not
  * an undoable state change, so this returns `didMutate: false` and never creates an Operation.
  */
 export class OpenModelJobsPanelCommand extends CommandBase<void, void> {

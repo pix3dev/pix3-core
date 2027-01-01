@@ -83,7 +83,7 @@ const statusOf = (
 };
 
 /**
- * Window → 3D Asset Generator (plan `.plans/model-jobs.md` Stage 2): the coding agent's model jobs
+ * Window → 3D Asset Generator (plan `.plans/done/model-jobs.md` Stage 2): the coding agent's model jobs
  * as they progress, and the human's answer to them. The list of jobs; the selected job's passes
  * (sheet thumbnail, stage, numbers, change against the previous pass when it was rendered the same
  * way); the selected pass's sheet large, with A/B against the previous pass; marks drawn on the

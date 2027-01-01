@@ -2,6 +2,8 @@
 
 > Moved from `pix3dev/pix3-editor-legacy` `.plans/essential-restructure.md` (commit `13fbab13`, 2026-11-12). Paths and links to 1.x sources and plans refer to that repository.
 
+**Архив (2027-01-01).** План заменён на `.plans/pix3-core.md`; протокол MVP (D.5) перенесён туда, в §G.4.
+
 Дата: 2026-10-07, ревизия 4 после ревью 1–3 (журнал в §G). Статус: план, P0 можно начинать.
 Позиционирование задано brief и не пересматривается. Утверждения о коде проверены по исходникам,
 рядом с каждым указан путь.

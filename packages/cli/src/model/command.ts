@@ -29,7 +29,7 @@ import {
 } from './types.ts';
 
 /**
- * `pix3 model …` — the journal of one model the coding agent builds (plan `.plans/model-jobs.md`):
+ * `pix3 model …` — the journal of one model the coding agent builds (plan `.plans/done/model-jobs.md`):
  * `new` opens a job on a scene or prefab (with a reference), `pix3 render --job` adds passes,
  * `feedback` hands over what the human said in the editor's 3D Asset Generator panel, `next` says
  * where the job stands, `done` closes it. Everything lives in `.pix3/model-jobs/`; no dev server.

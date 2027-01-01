@@ -3,6 +3,8 @@
 Why: procedural effects lose to samples and to a model's output, and every game (myciv3, roadlancer)
 ended up writing its own lab to generate and approve sounds. Owner's request, 2026-12-24.
 
+**Closed 2027-01-01: all four stages done.** What was not checked is in `.plans/TODO.md`.
+
 ## Stage 1 — generation in the CLI (done 2026-12-24)
 
 `pix3 sound gen | install | status`, `packages/cli/src/sound/`. Decisions:
@@ -64,6 +66,7 @@ Not checked: Windows, macOS, arm64.
 - Not done: comparing models side by side (there is one worth it), adding a sound in the lab (the
   agent writes the list).
 
-## Stage 4 — a real game
+## Stage 4 — a real game (done)
 
-Dogfood on PipeBlast or SkyDefender.
+PipeBlast: all 10 sounds of `design/sounds.json` are picked. Lakes (11) and Headche (25) keep their
+lists too, with nothing picked in them yet (2027-01-01).

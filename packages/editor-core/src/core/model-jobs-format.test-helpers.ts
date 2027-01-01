@@ -1,5 +1,5 @@
 /**
- * The example model job and feedback (`.plans/model-jobs.md` Stage 2): the SAME literal as
+ * The example model job and feedback (`.plans/done/model-jobs.md` Stage 2): the SAME literal as
  * `SAMPLE_JOB` / `SAMPLE_FEEDBACK` in `packages/cli/src/model/model.spec.ts`, so both readers of
  * format v1 are checked on one example. Change them together.
  */

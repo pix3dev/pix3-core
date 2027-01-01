@@ -30,7 +30,7 @@ import {
 } from './store.ts';
 import { parseModelFeedback, parseModelJob, type ModelJob } from './types.ts';
 
-/** `pix3 model` and `pix3 render --job` without Chrome (plan `.plans/model-jobs.md`, Stage 1). */
+/** `pix3 model` and `pix3 render --job` without Chrome (plan `.plans/done/model-jobs.md`, Stage 1). */
 
 const scratch = mkdtempSync(join(tmpdir(), 'pix3-model-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
