@@ -7,6 +7,8 @@ export interface PrefabMetadata {
   instanceRootId: string;
   sourcePath: string;
   basePropertiesByLocalId?: Record<string, Record<string, unknown>>;
+  /** On an instance root: the groups only its prefab gives it. A save leaves them out. */
+  inheritedGroups?: string[];
 }
 
 const PREFAB_METADATA_KEY = '__pix3Prefab';

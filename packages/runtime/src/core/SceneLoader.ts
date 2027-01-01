@@ -289,6 +289,8 @@ interface PrefabMarkerMetadata {
   instanceRootId: string;
   sourcePath: string;
   basePropertiesByLocalId?: Record<string, Record<string, unknown>>;
+  /** On an instance root: the groups only its prefab gives it. A save leaves them out. */
+  inheritedGroups?: string[];
 }
 
 export class SceneLoader {
@@ -384,13 +386,7 @@ export class SceneLoader {
 
     const node = this.createNodeFromDefinition(definition);
     await this.loadNodeFiles(node, instanceStack);
-    if (Array.isArray(definition.groups)) {
-      for (const group of definition.groups) {
-        if (typeof group === 'string' && group.trim().length > 0) {
-          node.addToGroup(group);
-        }
-      }
-    }
+    this.addGroupsFromDefinition(node, definition);
     index.set(node.nodeId, node);
 
     // Load components (unresolved types are parked, never dropped — see component-hydration).
@@ -513,10 +509,12 @@ export class SceneLoader {
     );
 
     clonedRoot.name = definition.name ?? clonedRoot.name;
+    // The scene's own groups first: a save writes them in this order, without the prefab's.
     this.addGroupsFromDefinition(clonedRoot, definition);
+    const inheritedGroups = [...sourceRoot.groups].filter(group => clonedRoot.addToGroup(group));
     this.mergeMetadata(clonedRoot, definition.metadata ?? {});
     this.remapNodeReferences(clonedRoot);
-    this.snapshotPrefabBaseProperties(clonedRoot);
+    this.snapshotPrefabBase(clonedRoot, inheritedGroups);
     this.applyLegacyInstanceRootProperties(clonedRoot, definition.properties ?? {});
     this.applyInstanceOverrides(clonedRoot, definition.overrides ?? null);
     // After the overrides: an instance with its own picture shows that one, not the prefab's.
@@ -642,6 +640,10 @@ export class SceneLoader {
     definition.metadata = metadataWithMarker;
 
     const node = this.createNodeFromDefinition(definition);
+    // The root's wait for the groups of the instance itself (instantiateInstanceNode).
+    if (runtimeId !== instanceRootId) {
+      this.addGroupsFromDefinition(node, definition);
+    }
     this.populateNodeComponents(node, definition.components ?? []);
 
     for (const child of sourceNode.children) {
@@ -785,7 +787,7 @@ export class SceneLoader {
     }
   }
 
-  private snapshotPrefabBaseProperties(root: NodeBase): void {
+  private snapshotPrefabBase(root: NodeBase, inheritedGroups: string[]): void {
     const basePropertiesByLocalId: Record<string, Record<string, unknown>> = {};
     this.walkSubtree(root, node => {
       const marker = this.getPrefabMarker(node);
@@ -803,6 +805,7 @@ export class SceneLoader {
     const nextMarker: PrefabMarkerMetadata = {
       ...rootMarker,
       basePropertiesByLocalId,
+      ...(inheritedGroups.length > 0 ? { inheritedGroups } : {}),
     };
     (root.metadata as Record<string, unknown>).__pix3Prefab = nextMarker;
   }

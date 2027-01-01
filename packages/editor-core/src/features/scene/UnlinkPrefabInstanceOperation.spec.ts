@@ -223,6 +223,7 @@ version: 1.0.0
 root:
   - id: inner-root
     type: Node3D
+    groups: [inner-root]
     children:
       - id: inner-child
         type: Node3D
@@ -237,6 +238,7 @@ root:
     children:
       - id: nested
         instance: res://prefabs/inner.pix3scene
+        groups: [axles]
 `;
     const sceneText = `
 version: 1.0.0
@@ -271,10 +273,15 @@ root:
     expect(isPrefabInstanceRoot(nested!)).toBe(true);
 
     const savedDoc = parseYaml(sceneManager.serializeScene(graph)) as {
-      root: Array<{ instance?: string; children?: Array<{ instance?: string }> }>;
+      root: Array<{
+        instance?: string;
+        children?: Array<{ instance?: string; groups?: string[] }>;
+      }>;
     };
     const savedRoot = savedDoc.root[0];
     expect(savedRoot.instance).toBeUndefined();
     expect(savedRoot.children?.[0]?.instance).toBe('res://prefabs/inner.pix3scene');
+    // Its own prefab's groups stay in that prefab's file.
+    expect(savedRoot.children?.[0]?.groups).toEqual(['axles']);
   });
 });

@@ -55,6 +55,8 @@ interface PrefabMarkerMetadata {
   instanceRootId: string;
   sourcePath: string;
   basePropertiesByLocalId?: Record<string, Record<string, unknown>>;
+  /** On an instance root: the groups only its prefab gives it. A save leaves them out. */
+  inheritedGroups?: string[];
 }
 
 export class SceneSaver {
@@ -146,16 +148,17 @@ export class SceneSaver {
   }
 
   private serializeInstanceNode(node: NodeBase): SceneNodeDefinition {
+    const marker = this.getPrefabMarker(node);
+    const ownGroups = [...node.groups].filter(group => !marker?.inheritedGroups?.includes(group));
     const definition: SceneNodeDefinition = {
       id: node.nodeId,
       type: node.type !== 'Group' ? node.type : undefined,
       name: node.name,
       instance: node.instancePath ?? undefined,
-      groups: node.groups.size > 0 ? Array.from(node.groups.values()) : undefined,
+      groups: ownGroups.length > 0 ? ownGroups : undefined,
       metadata: this.serializeMetadata(node.metadata),
     };
 
-    const marker = this.getPrefabMarker(node);
     const baseMap = marker?.basePropertiesByLocalId ?? {};
     const currentMap = this.captureInstanceComparableMap(node);
     const normalizedRootKey = marker ? marker.effectiveLocalId : this.normalizeLocalId(node.nodeId);
@@ -539,6 +542,8 @@ export class SceneSaver {
       if (node.baseColor !== '#ffffff') props.baseColor = node.baseColor;
       if (node.handleColor !== '#cccccc') props.handleColor = node.handleColor;
       if (node.floating !== false) props.floating = node.floating;
+      if (node.slideInPress) props.slideInPress = true;
+      else delete props.slideInPress;
     } else if (node instanceof Button2D) {
       this.serializeCommonUIControlProps(node, props);
       props.width = node.width;
@@ -944,6 +949,8 @@ export class SceneSaver {
 
   private serializeCommonUIControlProps(node: UIControl2D, props: Record<string, unknown>): void {
     if (node.enabled !== true) props.enabled = node.enabled;
+    if (node.slideInPress) props.slideInPress = true;
+    else delete props.slideInPress;
     if (node.label !== '') props.label = node.label;
     if (node.labelKey !== '') props.labelKey = node.labelKey;
     if (node.labelFontFamily !== 'Arial') props.labelFontFamily = node.labelFontFamily;
