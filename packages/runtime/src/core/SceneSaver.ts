@@ -702,6 +702,8 @@ export class SceneSaver {
       const { far } = node.light.shadow.camera;
       if (far !== DEFAULT_SHADOW_FAR) props.shadowCameraFar = far;
       else delete props.shadowCameraFar;
+      if (node.shadowFollowTargetId) props.shadowFollowTargetId = node.shadowFollowTargetId;
+      else delete props.shadowFollowTargetId;
     } else if (node instanceof PointLightNode) {
       props.color = '#' + node.light.color.getHexString();
       props.intensity = node.light.intensity;

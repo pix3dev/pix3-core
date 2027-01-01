@@ -167,6 +167,7 @@ export interface DirectionalLightNodeProperties extends LightShadowProps {
   castShadow?: boolean;
   shadowCameraSize?: number;
   shadowCameraFar?: number;
+  shadowFollowTargetId?: string;
 }
 
 export interface PointLightNodeProperties extends LightShadowProps {
@@ -1646,6 +1647,7 @@ export class SceneLoader {
             typeof props.shadowCameraSize === 'number' ? props.shadowCameraSize : 20,
           shadowCameraFar:
             typeof props.shadowCameraFar === 'number' ? props.shadowCameraFar : undefined,
+          shadowFollowTargetId: this.asString(props.shadowFollowTargetId) ?? '',
           ...readLightShadow(props),
         });
       }

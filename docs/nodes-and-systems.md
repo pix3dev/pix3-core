@@ -154,7 +154,8 @@ cost is per skeleton per frame, so budget dozens, not hundreds. Full property ta
 - `VirtualCamera3D` — non-rendering "virtual camera" rigs selected by priority (§4 Camera system).
 - `DirectionalLightNode`, `PointLightNode`, `SpotLightNode`, `AmbientLightNode`, `HemisphereLightNode`.
   The first three cast shadows, tuned on the node (`shadowMapSize`, `shadowBias`, `shadowNormalBias`,
-  `shadowRadius`, `shadowIntensity`; a sun's box `shadowCameraSize` / `shadowCameraFar`).
+  `shadowRadius`, `shadowIntensity`; a sun's box `shadowCameraSize` / `shadowCameraFar`,
+  around a moving node with `shadowFollowTargetId`).
 
 **Other**
 

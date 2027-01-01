@@ -1035,6 +1035,8 @@ field works for every primitive:
 | `lathe`    | Unused                                               |
 | `tube`     | Unused                                               |
 
+`plane` takes `shape.segments` (steps along each side, default 1 = one quad), so that baked light,
+`vertexColors` or a `noise` modifier has vertices to work on: 72 is a 73 × 73 grid.
 `sphere` / `cylinder` / `cone` / `torus` take `shape.segments` (sides around, default 32) — with
 `shading: flat` and a `noise` modifier that is a faceted rock. `cylinder` / `cone` also take
 `shape.capSegments` (default 1): concentric rings across each flat cap, which is otherwise one fan
@@ -1112,12 +1114,15 @@ are split first (`subdivide`, −1 = automatic) so a house can shade its yard. A
 (`basic`) material — a lit window, glowing lava — keeps its own colour in the bake (it still casts
 shadow). Config: `bake`,
 `sunDirection` (world, toward the sun), `shadows`, `aoSamples` (24), `subdivide`, `exposure`,
-`saturation`, `cacheKey` (identical models share one bake). `exposure` (1) and `saturation` (1,
+`saturation`, `cacheKey` (identical models share one bake), and the light itself: `sunColor` (#fff0d8),
+`sunIntensity` (1), `sunSize` (0; degrees, 4–10 = soft shadow edges), `skyColor` (#b8c6e0) and
+`groundColor` (#8a7a66, brown) with `ambient` (0.65), `aoDistance` (−1 = automatic), `aoStrength` (0.9),
+`aoBackFaces` (true), `aoFalloff` (false; even gradients instead of blotches), `flatFaces` (false; one
+tone per flat polygon); only changed ones are saved. `exposure` (1) and `saturation` (1,
 around Rec.709 luma; 0 = grey) grade each lit vertex's finished colour in linear RGB, after shadows
 and AO, then clip it to 0..1 — a brighter, richer picture without touching the palette; at 1 / 1
 the bake is unchanged. Scripts call the same thing: `mergeStatic(node, { bake: { sunDirection,
-aoSamples, subdivide, sunColor, skyColor, groundColor, ambient, aoDistance, aoStrength,
-aoBackFaces, exposure, saturation }, cacheKey })` and `unmergeStatic(node)` before re-merging a
+sunColor, … }, cacheKey })` (the names of the config) and `unmergeStatic(node)` before re-merging a
 model that changed (exported from `@pix3/runtime`, `src/nodes/3D/static-merge.ts`).
 `aoBackFaces: false` lets only front faces occlude AO rays: for models of overlapping parts, where a
 vertex buried in another part goes black and smears dark across its large face (an open shell — a
@@ -1325,6 +1330,7 @@ A light source that emits parallel rays in a single direction, like the sun. Ill
 | `castShadow`       | boolean | true    | Enable shadow casting                                                          |
 | `shadowCameraSize` | number  | 20      | Half-size of the shadowed box around the light's axis, world units             |
 | `shadowCameraFar`  | number  | 500     | How far from the light shadows reach, from 0.2                                 |
+| `shadowFollowTargetId` | node | —      | Node the shadow box stays around during play; empty = the box stays at the light |
 | `shadowMapSize`    | number  | 2048    | Shadow map resolution in pixels, width and height, from 64                     |
 | `shadowBias`       | number  | 0       | Depth offset; a small negative value (-0.0005) removes stripes on lit surfaces |
 | `shadowNormalBias` | number  | 0       | Offset along the surface normal (0.02); too much detaches the shadow           |
@@ -1337,8 +1343,14 @@ A light source that emits parallel rays in a single direction, like the sun. Ill
 - Good for outdoor lighting and sun simulation
 - Constant illumination regardless of distance
 - Shadows are drawn in a box around the light: `shadowCameraSize` to each side of its axis,
-  `shadowCameraFar` along it. The box does not follow the camera. A smaller box gives sharper
+  `shadowCameraFar` along it. A smaller box gives sharper
   shadows than a bigger `shadowMapSize`, and costs nothing
+- In a world bigger than the box name a node in `shadowFollowTargetId` (the hero, or an empty node the
+  camera rig carries): the box stays around it, about half of `shadowCameraFar` to each side along the rays, and
+  moves in whole pixels of the map so that the edges do not crawl. Only where the shadows are drawn moves,
+  not the node, its direction or the saved file. A target without an id:
+  `sun.setShadowFollowTarget(object)`, `null` = back to the property. Put the target ahead of the camera,
+  where the shadows are seen. The editor draws the box at the light
 - Of the shadow settings a saved file carries those that differ from the default (and a sun's
   `shadowCameraSize` and `shadowMapSize`, always). From a script: `sun.light.shadow.bias`,
   `.normalBias`, `.radius`, `.intensity`. three.js reads the map size once, so after
@@ -1776,7 +1788,7 @@ filter).
 | Sprite3D             | texture, width, height (world units), billboard, billboardRoll, opacity                            |
 | AnimatedSprite3D     | width, height, fps, playing, loop, freeOnFinish, billboard (default true)                          |
 | InstancedMesh3D      | maxInstances, enablePerInstanceColor, material.type/color (bulk write\*/flush from scripts)        |
-| DirectionalLightNode | color, intensity, castShadow, shadowCameraSize, shadowCameraFar, shadow\*                          |
+| DirectionalLightNode | color, intensity, castShadow, shadowCameraSize, shadowCameraFar, shadowFollowTargetId, shadow\*    |
 | AmbientLightNode     | color, intensity (flat fill, no shadows)                                                           |
 | HemisphereLightNode  | skyColor, groundColor, intensity                                                                   |
 | PointLightNode       | color, intensity, distance, decay, castShadow, shadow\*                                            |

@@ -177,11 +177,26 @@ describe('PaintGate: the picture', () => {
     changed();
     expect(changed()).toBe(false);
     for (const property of DirectionalLightNode.getPropertySchema().properties) {
-      if (property.ui?.group !== 'Shadow') continue;
+      if (property.ui?.group !== 'Shadow' || property.type !== 'number') continue;
       property.setValue(sun, Number(property.getValue(sun)) / 2 + 0.25);
       expect(changed(), property.name).toBe(true);
       expect(changed()).toBe(false);
     }
+  });
+
+  it('rests while a shadow box follows a target that stands still', () => {
+    const sun = new DirectionalLightNode({ id: 'sun', name: 'Sun' });
+    sun.rotation.set(-0.7, 0.3, 0.2);
+    const hero = new Group();
+    scene.add(sun, hero);
+    sun.setShadowFollowTarget(hero);
+    const step = (x: number): boolean => {
+      hero.position.x = x;
+      sun.followShadowTarget();
+      return changed();
+    };
+    expect(step(13.7)).toBe(true);
+    for (let frame = 0; frame < 5; frame += 1) expect(step(13.7)).toBe(false);
   });
 
   it('sees every setting of a WorldEnvironment change', () => {

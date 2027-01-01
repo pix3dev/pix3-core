@@ -1,5 +1,6 @@
-import { Color, DirectionalLight, Vector3, Quaternion } from 'three';
+import { Color, DirectionalLight, Matrix4, Vector3, Quaternion, type Object3D } from 'three';
 import { Node3D, type Node3DProps } from '../Node3D';
+import { NodeBase } from '../NodeBase';
 import type { PropertySchema } from '../../fw/property-schema';
 import { defineProperty, mergeSchemas } from '../../fw/property-schema';
 import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
@@ -23,10 +24,17 @@ export interface DirectionalLightNodeProps extends Omit<Node3DProps, 'type'>, Li
   shadowCameraSize?: number;
   /** Far plane of the shadow camera, from the light. Default: 500. */
   shadowCameraFar?: number;
+  /** Node the shadow box stays around during play. Default: '' = the box stays at the light. */
+  shadowFollowTargetId?: string;
 }
 
 export class DirectionalLightNode extends Node3D {
   readonly light: DirectionalLight;
+  /** Id of the node the shadow box stays around during play; '' = none. */
+  shadowFollowTargetId: string;
+  private shadowTarget: Object3D | null = null;
+  /** Where the light looks, in its own space, while the box is away from it. */
+  private aim: Vector3 | null = null;
 
   constructor(props: DirectionalLightNodeProps) {
     super(props, 'DirectionalLight');
@@ -49,6 +57,7 @@ export class DirectionalLightNode extends Node3D {
     this.light.shadow.camera.updateProjectionMatrix();
 
     applyLightShadow(this.light.shadow, props, 2048);
+    this.shadowFollowTargetId = props.shadowFollowTargetId ?? '';
 
     this.add(this.light);
     this.add(this.light.target);
@@ -64,7 +73,60 @@ export class DirectionalLightNode extends Node3D {
     installReactiveSchemaProperties(this, DirectionalLightNode.getPropertySchema);
   }
 
+  /** Keep the shadow box around `object` (`null`: back to {@link shadowFollowTargetId}). */
+  setShadowFollowTarget(object: Object3D | null): void {
+    this.shadowTarget = object;
+  }
+
+  /**
+   * @internal The runner calls it once a frame, after the scripts. Moves the three.js light inside,
+   * not the node: a sun lights by its direction alone. In whole texels of the map, along the axes
+   * three.js draws it by, or every edge would crawl as the target moves.
+   */
+  followShadowTarget(): void {
+    const { light } = this;
+    const { camera, mapSize } = light.shadow;
+    const own = this.shadowTarget;
+    if (own instanceof NodeBase && own.isDisposed) this.shadowTarget = null;
+    const id = this.shadowFollowTargetId;
+    const target = this.shadowTarget ?? (id ? (this.scene?.findNode(id) ?? null) : null);
+    if (!target) {
+      if (!this.aim) return;
+      light.position.set(0, 0, 0);
+      light.target.position.copy(this.aim);
+      camera.up.set(0, 1, 0);
+      this.aim = null;
+      return;
+    }
+    this.aim ??= light.target.position.clone();
+    this.updateWorldMatrix(true, false);
+    const center = target.getWorldPosition(new Vector3());
+    const ahead = this.localToWorld(this.aim.clone())
+      .sub(new Vector3().setFromMatrixPosition(this.matrixWorld))
+      .normalize();
+    // Straight down three.js has no side to turn the map by, and a rounding error would choose it.
+    if (Math.abs(ahead.y) > 0.999) camera.up.set(0, 0, 1);
+    else camera.up.set(0, 1, 0);
+    const [right, up] = [new Vector3(), new Vector3()];
+    new Matrix4().lookAt(new Vector3(), ahead, camera.up).extractBasis(right, up, new Vector3());
+    const texel = (camera.right - camera.left) / mapSize.width;
+    for (const axis of [right, up]) {
+      const along = center.dot(axis);
+      center.addScaledVector(axis, Math.round(along / texel) * texel - along);
+    }
+    // The target in the middle of the depth range.
+    const position = center.clone().addScaledVector(ahead, -(camera.near + camera.far) / 2);
+    light.position.copy(this.worldToLocal(position.clone()));
+    light.target.position.copy(this.worldToLocal(position.addScaledVector(ahead, TARGET_DISTANCE)));
+    light.updateMatrixWorld(true);
+    light.target.updateMatrixWorld(true);
+  }
+
   getTargetPosition(): Vector3 {
+    if (this.aim) {
+      this.updateWorldMatrix(true, false);
+      return this.localToWorld(this.aim.clone());
+    }
     this.light.target.updateMatrixWorld(true);
     return this.light.target.getWorldPosition(new Vector3());
   }
@@ -82,7 +144,7 @@ export class DirectionalLightNode extends Node3D {
 
     const localTarget = constrainedTarget.clone();
     this.worldToLocal(localTarget);
-    this.light.target.position.copy(localTarget);
+    (this.aim ?? this.light.target.position).copy(localTarget);
     this.light.target.updateMatrixWorld(true);
   }
 
@@ -150,6 +212,18 @@ export class DirectionalLightNode extends Node3D {
           },
         }),
         ...lightShadowSchema(),
+        defineProperty('shadowFollowTargetId', 'node', {
+          ui: {
+            label: 'Shadow Follows',
+            description: 'Node the shadow box stays around during play (empty = the light)',
+            group: 'Shadow',
+          },
+          getValue: node => (node as DirectionalLightNode).shadowFollowTargetId,
+          setValue: (node, value) => {
+            (node as DirectionalLightNode).shadowFollowTargetId =
+              typeof value === 'string' ? value : '';
+          },
+        }),
       ],
       groups: {
         Light: { label: 'Light', expanded: true },

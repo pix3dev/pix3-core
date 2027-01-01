@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { WebGLRenderTarget, type OrthographicCamera } from 'three';
+import { Euler, Object3D, Vector3, WebGLRenderTarget, type OrthographicCamera } from 'three';
 import { AssetLoader } from '../../core/AssetLoader';
 import { AudioService } from '../../core/AudioService';
 import { ResourceManager } from '../../core/ResourceManager';
@@ -7,7 +7,8 @@ import { SceneLoader } from '../../core/SceneLoader';
 import { SceneSaver } from '../../core/SceneSaver';
 import { ScriptRegistry } from '../../core/ScriptRegistry';
 import { getNodePropertySchema } from '../../fw/property-schema-utils';
-import { DirectionalLightNode } from './DirectionalLightNode';
+import { DirectionalLightNode, type DirectionalLightNodeProps } from './DirectionalLightNode';
+import { Node3D } from '../Node3D';
 import { PointLightNode } from './PointLightNode';
 import { SpotLightNode } from './SpotLightNode';
 
@@ -144,5 +145,140 @@ describe('shadowCameraFar of a sun', () => {
     set(node, 'shadowCameraFar', 60);
     set(node, 'shadowCameraFar', 0);
     expect(camera.far).toBe(far);
+  });
+});
+
+describe('the shadow box that follows a target', () => {
+  const sunOf = (props: Partial<DirectionalLightNodeProps> = {}): DirectionalLightNode =>
+    new DirectionalLightNode({
+      id: 'sun',
+      name: 'Sun',
+      position: new Vector3(3, 20, -4),
+      rotation: new Euler(-0.9, 0.4, 0.7), // with a roll
+      shadowCameraSize: 10,
+      shadowMapSize: 256,
+      ...props,
+    });
+  /** The map's x and y of a fixed point of the world, in texels, and the depth of the target. */
+  const mapped = (sun: DirectionalLightNode, point: Vector3): Vector3 => {
+    const { shadow } = sun.light;
+    sun.updateMatrixWorld(true);
+    shadow.updateMatrices(sun.light as never);
+    return point
+      .clone()
+      .applyMatrix4(shadow.matrix)
+      .multiply(new Vector3(shadow.mapSize.x, shadow.mapSize.y, 1));
+  };
+  const off = (value: number): number => Math.abs(value - Math.round(value));
+
+  it.each([
+    ['a rolled sun', {}],
+    ['a sun straight above', { rotation: new Euler(-Math.PI / 2, 0, 0) }],
+    ['a sun in a turned and scaled group', { group: true }],
+  ])('%s keeps the target in the middle and steps in whole texels', (_, props) => {
+    const { group, ...rest } = props as { group?: boolean } & Partial<DirectionalLightNodeProps>;
+    const sun = sunOf(rest);
+    if (group) {
+      const parent = new Object3D();
+      parent.rotation.set(0.3, 1, 0);
+      parent.scale.setScalar(2);
+      parent.add(sun);
+      parent.updateMatrixWorld(true);
+    }
+    const direction = (): Vector3 =>
+      sun.light
+        .getWorldPosition(new Vector3())
+        .sub(sun.light.target.getWorldPosition(new Vector3()));
+    const aimed = direction().normalize();
+    const hero = new Object3D();
+    sun.setShadowFollowTarget(hero);
+    const rock = new Vector3(1, 0, 2);
+    let first: Vector3 | null = null;
+    for (let step = 0; step < 200; step += 1) {
+      hero.position.set(step * 0.137, Math.sin(step) * 0.3, step * -0.0611);
+      sun.followShadowTarget();
+      const at = mapped(sun, hero.position);
+      expect(Math.abs(at.x - 128)).toBeLessThan(0.51);
+      expect(Math.abs(at.y - 128)).toBeLessThan(0.51);
+      expect(at.z).toBeCloseTo(0.5, 4);
+      const still = mapped(sun, rock);
+      first ??= still;
+      expect(off(still.x - first.x)).toBeLessThan(1e-3);
+      expect(off(still.y - first.y)).toBeLessThan(1e-3);
+      expect(direction().normalize().distanceTo(aimed)).toBeLessThan(1e-9);
+    }
+  });
+
+  it('leaves the node and the saved file alone, and comes back', () => {
+    const sun = sunOf();
+    sun.updateMatrixWorld(true);
+    const at = [
+      sun.position.toArray(),
+      sun.quaternion.toArray(),
+      sun.getTargetPosition().toArray(),
+    ];
+    const file = JSON.stringify(savedKeys(sun));
+    const inside = [sun.light.position.toArray(), sun.light.target.position.toArray()];
+    const hero = new Object3D();
+    hero.position.set(40, 0, 7);
+    sun.setShadowFollowTarget(hero);
+    sun.followShadowTarget();
+    expect(sun.light.position.length()).toBeGreaterThan(1);
+    sun
+      .getTargetPosition()
+      .toArray()
+      .forEach((value, i) => {
+        expect(value).toBeCloseTo((at[2] as number[])[i], 9);
+      });
+    expect([sun.position.toArray(), sun.quaternion.toArray()]).toEqual(at.slice(0, 2));
+    expect(JSON.stringify(savedKeys(sun))).toBe(file);
+    sun.setShadowFollowTarget(null);
+    sun.followShadowTarget();
+    expect([sun.light.position.toArray(), sun.light.target.position.toArray()]).toEqual(inside);
+  });
+
+  it('turns with the sun while it follows', () => {
+    const sun = sunOf();
+    const hero = new Object3D();
+    sun.setShadowFollowTarget(hero);
+    sun.followShadowTarget();
+    sun.setTargetPosition(new Vector3(3, 0, 10));
+    sun.followShadowTarget();
+    const ray = sun.light.target.getWorldPosition(new Vector3());
+    ray.sub(sun.light.getWorldPosition(new Vector3())).normalize();
+    const wanted = new Vector3(0, -20, 14).normalize();
+    expect(ray.distanceTo(wanted)).toBeLessThan(1e-6);
+  });
+
+  it('keeps the target in the middle of a shallow box', () => {
+    const sun = sunOf({ shadowCameraFar: 1 });
+    sun.light.shadow.camera.near = 0.5;
+    sun.light.shadow.camera.updateProjectionMatrix();
+    const hero = new Object3D();
+    sun.setShadowFollowTarget(hero);
+    sun.followShadowTarget();
+    expect(mapped(sun, hero.position).z).toBeCloseTo(0.5, 4);
+  });
+
+  it('lets a freed target go', () => {
+    const sun = sunOf();
+    const hero = new Node3D({ id: 'hero', name: 'Hero' });
+    sun.setShadowFollowTarget(hero);
+    sun.followShadowTarget();
+    hero.dispose();
+    sun.followShadowTarget();
+    expect(Object.values(sun)).not.toContain(hero);
+    expect(sun.light.position.length()).toBe(0);
+  });
+
+  it('reads and writes shadowFollowTargetId', async () => {
+    const node = (await load(
+      'DirectionalLightNode',
+      '{ shadowFollowTargetId: hero }'
+    )) as DirectionalLightNode;
+    expect(node.shadowFollowTargetId).toBe('hero');
+    expect(savedKeys(node).shadowFollowTargetId).toBe('hero');
+    set(node, 'shadowFollowTargetId', '');
+    expect(savedKeys(node)).not.toHaveProperty('shadowFollowTargetId');
   });
 });

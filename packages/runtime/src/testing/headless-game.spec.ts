@@ -3,9 +3,13 @@ import { join, relative, resolve, sep } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { Vector3 } from 'three';
+
 import { Script } from '../core/ScriptComponent';
 import { GestureTracker, type Gesture } from '../core/gestures';
 import type { PropertySchema } from '../fw/property-schema';
+import type { Node3D } from '../nodes/Node3D';
+import type { DirectionalLightNode } from '../nodes/3D/DirectionalLightNode';
 import { createHeadlessGame, type HeadlessGame } from './index';
 
 /**
@@ -221,4 +225,43 @@ describe('headless harness — Carrom', () => {
     expect(strike?.contacts ?? 0, 'the break reaches the rack').toBeGreaterThan(0);
     expect(game.errors).toEqual([]);
   });
+});
+
+it('keeps the shadow box of a sun around the node it names, where the scripts of the frame left it', async () => {
+  class Runner extends Script {
+    override onUpdate(dt: number): void {
+      (this.node as Node3D).position.x += 60 * dt;
+    }
+  }
+  const game = await createHeadlessGame({
+    files: {
+      'main.pix3scene': `version: 1.0.0
+root:
+  - id: sun
+    type: DirectionalLightNode
+    properties:
+      shadowFollowTargetId: hero
+      shadowCameraFar: 100
+      transform: { rotationEuler: [-90, 0, 0] }
+  - id: hero
+    type: Group
+    components: [{ type: 'user:Runner' }]
+`,
+    },
+    scripts: { Runner },
+  });
+  try {
+    await game.start('main.pix3scene');
+    // The harness prepares no frame of its own.
+    game.runner.setTimeMode({ mode: 'manual', renderEveryNTicks: 1 });
+    await game.step(30);
+    const [sun, hero] = ['sun', 'hero'].map(id => game.scene.findNode(id) as Node3D);
+    const at = (sun as DirectionalLightNode).light.getWorldPosition(new Vector3());
+    expect(hero.position.x).toBeGreaterThan(25);
+    expect(Math.abs(at.x - hero.position.x)).toBeLessThan(0.02); // a texel: 40 / 2048
+    expect(at.y).toBeCloseTo((0.1 + 100) / 2, 3); // the middle of near and far
+    expect(sun.position.length()).toBe(0);
+  } finally {
+    game.dispose();
+  }
 });

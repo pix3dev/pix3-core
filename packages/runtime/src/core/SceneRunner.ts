@@ -33,6 +33,7 @@ import { AnimatedSprite3D } from '../nodes/3D/AnimatedSprite3D';
 import { Particles3D } from '../nodes/3D/Particles3D';
 import { InstancedMesh3D } from '../nodes/3D/InstancedMesh3D';
 import { AudioPlayer } from '../nodes/AudioPlayer';
+import type { DirectionalLightNode } from '../nodes/3D/DirectionalLightNode';
 import { PostProcess } from '../nodes/PostProcess';
 import { WorldEnvironment, WorldLook } from '../nodes/WorldEnvironment';
 import { GeometryMesh } from '../nodes/3D/GeometryMesh';
@@ -2089,7 +2090,8 @@ export class SceneRunner implements PlatformHost {
       this.runTap?.input({ kind: 'resize', width: cssWidth, height: cssHeight });
     }
 
-    const { post, meshes, hasWorld } = this.surveyGraph();
+    const { post, meshes, suns, hasWorld } = this.surveyGraph();
+    for (const sun of suns) sun.followShadowTarget();
     this.applyWorldLook(hasWorld);
     // AO-mode cascade (scene tier): suppress baked aoMaps when the scene's
     // PostProcess node resolves to a non-baked mode (realtime SSAO / off), so
@@ -2310,9 +2312,15 @@ export class SceneRunner implements PlatformHost {
   private lastAOSuppress: boolean | null = null;
 
   /** The one walk a frame makes for what shapes the look of the whole picture. */
-  private surveyGraph(): { post: PostProcess | null; meshes: GeometryMesh[]; hasWorld: boolean } {
+  private surveyGraph(): {
+    post: PostProcess | null;
+    meshes: GeometryMesh[];
+    suns: DirectionalLightNode[];
+    hasWorld: boolean;
+  } {
     let post: PostProcess | null = null;
     const meshes: GeometryMesh[] = [];
+    const suns: DirectionalLightNode[] = [];
     let hasWorld = false;
     const stack: NodeBase[] = [...(this.runtimeGraph?.rootNodes ?? [])];
     while (stack.length > 0) {
@@ -2326,12 +2334,15 @@ export class SceneRunner implements PlatformHost {
         meshes.push(node);
       } else if (node instanceof WorldEnvironment) {
         hasWorld = true;
+      } else if (node instanceof NodeBase && node.type === 'DirectionalLight') {
+        // Not three.js' own light inside it, which has that type too.
+        suns.push(node as DirectionalLightNode);
       }
       for (const child of node.children) {
         stack.push(child);
       }
     }
-    return { post, meshes, hasWorld };
+    return { post, meshes, suns, hasWorld };
   }
 
   /** Background, fog, tone mapping and shadow type, as the scene's WorldEnvironment says. */
