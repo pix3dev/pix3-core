@@ -201,6 +201,22 @@ describe('kit drift', () => {
     );
   });
 
+  it('gives Codex a pointer to every skill, with the very same front matter', () => {
+    const of = (root: string): string[] =>
+      kit.manifest.files.filter(f => f.startsWith(`${root}/skills/`) && f.endsWith('/SKILL.md'));
+    const skills = of('.claude');
+    expect(skills.length).toBeGreaterThan(0);
+    expect(of('.agents')).toEqual(skills.map(file => file.replace('.claude', '.agents')));
+    expect(kit.manifest.files.filter(f => f.startsWith('.agents/'))).toEqual(of('.agents'));
+    const frontMatter = (file: string): string => text(file).split('\n---\n')[0];
+    for (const file of skills) {
+      const pointer = file.replace('.claude', '.agents');
+      expect(frontMatter(pointer), pointer).toBe(frontMatter(file));
+      expect(text(pointer), pointer).toContain(`\`${file}\``);
+      expect(text(pointer).split('\n').length, pointer).toBeLessThan(12);
+    }
+  });
+
   it('every skill fits the Agent Skills limits and every relative link resolves (kit and checkout)', () => {
     // Agent Skills spec: a description is at most 1024 characters, and a SKILL.md is loaded whole
     // on activation, so it stays under 500 lines (depth goes into a reference beside it).
@@ -227,6 +243,15 @@ describe('kit drift', () => {
       if (!front) problems.push(`${label}: front matter is not name + one-line description`);
       else if (front[2].length > 1024)
         problems.push(`${label}: description ${front[2].length} > 1024 chars`);
+      // A strict reader parses it as YAML, where an unquoted `: ` is an error.
+      try {
+        expect(parse(source.split('\n---\n')[0])).toEqual({
+          name: front?.[1],
+          description: front?.[2],
+        });
+      } catch (error) {
+        problems.push(`${label}: front matter as YAML: ${String(error)}`);
+      }
       const lines = source.split('\n').length;
       if (lines > 500) problems.push(`${label}: ${lines} lines > 500`);
       for (const [, target] of source.matchAll(/\]\(([^)\s]+)\)/g)) {
@@ -1355,6 +1380,58 @@ describe('pix3 kit', () => {
     expect(existsSync(join(root, KIT_PROJECT_MANIFEST))).toBe(true);
     // Builds a whole kit from a copied kit-src and installs it twice: over 5 s on a Windows runner.
   }, 60_000);
+
+  it('--update adds the Codex pointers to a project whose kit had none, and keeps an edited one', () => {
+    const root = freshRecipe(true);
+    const pointers = kit.manifest.files.filter(f => f.startsWith('.agents/'));
+    rmSync(join(root, '.agents'), { recursive: true });
+    const record = join(root, KIT_PROJECT_MANIFEST);
+    const before = JSON.parse(readFileSync(record, 'utf8')) as { files: Record<string, string> };
+    for (const file of pointers) delete before.files[file];
+    writeFileSync(record, JSON.stringify(before));
+
+    const update = (): Map<string, string> =>
+      new Map(
+        installKit(root, kit, { update: true, runtimeTypes: ensureRuntimeTypes() }).files.map(f => [
+          f.path,
+          f.action,
+        ])
+      );
+    const first = update();
+    for (const file of pointers) {
+      expect(first.get(file), file).toBe('written');
+      expect(readFileSync(join(root, file), 'utf8')).toBe(text(file));
+    }
+    expect(Object.keys(readProjectKitManifest(root)?.files ?? {})).toEqual(
+      expect.arrayContaining(pointers)
+    );
+    writeFileSync(join(root, pointers[0]), 'ours\n');
+    const second = update();
+    expect(second.get(pointers[0])).toBe('skipped-edited');
+    expect(second.get(pointers[1])).toBe('unchanged');
+  });
+
+  it.each([
+    ['.agents', '.claude'],
+    ['.claude', '.agents'],
+  ])('writes the skills and no pointers where %s/skills is a link to %s/skills', (link, real) => {
+    const root = freshRecipe(false);
+    mkdirSync(join(root, real, 'skills'), { recursive: true });
+    mkdirSync(join(root, link));
+    // 'junction': a directory link Windows makes without special rights.
+    symlinkSync(join(root, real, 'skills'), join(root, link, 'skills'), 'junction');
+    const skills = kit.manifest.files.filter(f => f.startsWith('.claude/'));
+    for (const action of ['written', 'unchanged']) {
+      const report = installKit(root, kit, { update: true, runtimeTypes: ensureRuntimeTypes() });
+      const outcomes = new Map(report.files.map(f => [f.path, f.action]));
+      for (const file of skills) {
+        expect(outcomes.get(file), file).toBe(action);
+        expect(readFileSync(join(root, file), 'utf8'), file).toBe(text(file));
+      }
+      const paths = [...outcomes.keys(), ...Object.keys(readProjectKitManifest(root)?.files ?? {})];
+      expect(paths.filter(f => f.startsWith('.agents/'))).toEqual([]);
+    }
+  });
 
   it("a bot policy in a starter type-checks under pix3 check with the kit's declarations", async () => {
     const template = listTemplates().find(t => t.id === '2d');

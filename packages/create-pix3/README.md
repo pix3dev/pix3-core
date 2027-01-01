@@ -6,7 +6,7 @@ npm create pix3@latest [dir] -- [--template 2d|3d|story] [--name <project name>]
 
 Creates a Pix3 game project — empty (`2d`, `3d`), or `story`, a 3D scene that talks: a Vite + TypeScript project with `@pix3/runtime`, the Pix3
 editor (`@pix3/vite-plugin` + `@pix3/editor-core`) and the agent kit (`AGENTS.md`, `CLAUDE.md`,
-`.claude/skills/`). In a terminal it asks for the starter and the folder; `--yes` (or no TTY) takes `2d`
+`.claude/skills/`, `.agents/skills/` for Codex). In a terminal it asks for the starter and the folder; `--yes` (or no TTY) takes `2d`
 and `pix3-game`. The design viewport is 1920×1080; `--portrait` makes it 1080×1920 (phone games:
 match-3, tappers, runners). Nothing in it plays a game — the coding agent builds that. `story` is there to be rewritten: two
 people by a fire, five voiced lines with subtitles in two languages, three cameras — a cutscene to

@@ -216,7 +216,7 @@ const removeRetiredKitFiles = (
     if (!existsSync(path)) continue;
     if (sha256Hex(readFileSync(path)) === hash) {
       rmSync(path);
-      pruneEmptyDirs(dirname(path), join(root, '.claude'));
+      pruneEmptyDirs(dirname(path), join(root, file.split('/')[0])); // `.claude`, `.agents`
       steps.push({ path: file, action: 'removed', detail: 'a file the 2.x kit no longer ships' });
     } else {
       steps.push({

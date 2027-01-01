@@ -40,9 +40,9 @@ the sha256 of every file you wrote, or (no editor) `pix3 smoke <the scene>`.
 Everything refers to files by path, and nothing rewrites those paths for you.
 
 1. Find every reference first, in every text file of the project (not `node_modules/`,
-   `.pix3/`, `dist/`, `.git/`, and not the kit's own docs in `.claude/`):
-   `grep -rn "sprites/coin.png" --exclude-dir={node_modules,.pix3,dist,.git,.claude} .` — for
-   a folder, search it with its trailing slash (`sprites/coin/`), which `sprites/coins/` does
+   `.pix3/`, `dist/`, `.git/`, and not the kit's own docs in `.claude/`, `.agents/`):
+   `grep -rn "sprites/coin.png" --exclude-dir={node_modules,.pix3,dist,.git,.claude,.agents} .` —
+   for a folder, search it with its trailing slash (`sprites/coin/`), which `sprites/coins/` does
    not match.
    — scenes and prefabs (`res://…`), `.pix3anim` frame paths, `locales/*.json` `sprites`,
    scripts, and `pix3project.yaml` (which writes paths **without** `res://`:

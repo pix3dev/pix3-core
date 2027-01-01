@@ -8,11 +8,12 @@ description: Create a new Pix3 game project and hand over to a session inside it
 Pix3 is an HTML5 2D/3D game engine with a visual editor. A game is a plain Vite + TypeScript
 project; the editor runs on the same dev server at `/__pix3/`. This skill only creates the
 project. Everything about building the game lives in the project itself (`AGENTS.md`,
-`CLAUDE.md`, `.claude/skills/pix3-*`), versioned with the engine the project uses.
+`CLAUDE.md`, `.claude/skills/pix3-*`, for Codex `.agents/skills/pix3-*`), versioned with the engine
+the project uses.
 
 ## 1. Check the machine
 
-- `node -v` must be 24.15 or newer within Node 24. If Node is missing or older, tell the user to
+- `node -v` must be 24.16 or newer within Node 24. If Node is missing or older, tell the user to
   install Node 24 LTS from https://nodejs.org/ and stop.
 - Google Chrome is needed later, for the editor the agent drives. Mention it if it is not
   installed; it does not block creating the project.

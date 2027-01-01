@@ -6,7 +6,7 @@ Pix3 2.x: the Pix3 editor as a Vite plugin. A game is a plain Vite + TypeScript 
 
 ## Quick start: make a game with an AI agent
 
-You need [Node.js 24](https://nodejs.org/) (24.15 or newer), Google Chrome and a coding agent
+You need [Node.js 24](https://nodejs.org/) (24.16 or newer), Google Chrome and a coding agent
 (Claude Code or Codex).
 
 ### Create a new game

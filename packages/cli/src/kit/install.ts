@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseDocument } from 'yaml';
 
@@ -20,7 +20,8 @@ import type { KitSource } from './kit-source.ts';
  * that does the same for a fresh one.
  *
  * What lands in the project:
- * - the generated kit files: `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), `.claude/skills/pix3-*` —
+ * - the generated kit files: `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), `.claude/skills/pix3-*` and
+ *   the pointers to them in `.agents/skills/pix3-*` (Codex; none where the two folders are linked) —
  *   except that a project which already has an `AGENTS.md` of its own keeps it and gets
  *   `AGENTS.pix3.md` instead (and a `CLAUDE.md` of its own is never touched: the report says which
  *   line to add);
@@ -38,6 +39,7 @@ export const KIT_PROJECT_MANIFEST = '.pix3/kit-manifest.json';
 export const AGENTS_FILE = 'AGENTS.md';
 export const AGENTS_ALT_FILE = 'AGENTS.pix3.md';
 export const CLAUDE_FILE = 'CLAUDE.md';
+const CODEX_DIR = '.agents/';
 const GITIGNORE = '.gitignore';
 /** Bookkeeping ignored; the kit's record and the template record travel with the checkout. */
 const GITIGNORE_BLOCK = [
@@ -207,7 +209,22 @@ export const installKit = (
   const agentsTarget =
     owned[AGENTS_ALT_FILE] !== undefined || !ownsAgents ? AGENTS_ALT_FILE : AGENTS_FILE;
 
-  for (const file of source.manifest.files) {
+  // The skills before the pointers to them: a pointer is checked against its skill on disk.
+  const isPointer = (file: string): boolean => file.startsWith(CODEX_DIR);
+  const files = [
+    ...source.manifest.files.filter(file => !isPointer(file)),
+    ...source.manifest.files.filter(isPointer),
+  ];
+  for (const file of files) {
+    if (isPointer(file)) {
+      // A project that links the two skill folders: Codex reads the skill itself there.
+      const path = join(projectRoot, file);
+      const skill = join(projectRoot, file.replace(CODEX_DIR, '.claude/'));
+      if (existsSync(path) && realpathSync(path) === realpathSync(skill)) {
+        delete owned[file];
+        continue;
+      }
+    }
     const contents = readFileSync(join(source.filesDir, file), 'utf8');
     if (file === AGENTS_FILE) {
       const alt = agentsTarget === AGENTS_ALT_FILE;

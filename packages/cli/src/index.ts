@@ -116,8 +116,8 @@ const runNew = async (args: ParsedArgs, argv: readonly string[]): Promise<number
       '  npm run build        # dist/index.html\n' +
       '  npm run editor       # the editor in Chrome for your coding agent (starts dev if needed)\n' +
       '  npx pix3 agent-setup # once per project: connects Codex / Claude Code to that Chrome\n\n' +
-      'AGENTS.md / CLAUDE.md and .claude/skills/ tell the agent how, `npm run check` (pix3 check)\n' +
-      'verifies its work.\n'
+      'AGENTS.md / CLAUDE.md and the skills (.claude/, .agents/) tell the agent how,\n' +
+      '`npm run check` (pix3 check) verifies its work.\n'
   );
   return 0;
 };

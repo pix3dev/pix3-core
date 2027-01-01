@@ -1,6 +1,6 @@
 ---
 name: pix3-scripts
-description: How to write a Pix3 game script (scripts/*.ts, `export class X extends Script`, attached as `user:X`) — lifecycle, the required getPropertySchema, config, node lookup, signals, transforms, spawning, input, juice/tweens/audio, 2D physics, scene changes, the app lifecycle and back button (scene.app), the save (scene.storage), haptics, analytics, portal ads (platform), the built-in core:* components and their config keys (reference.md), and the traps that compile clean and break at runtime. Use BEFORE writing or editing any file in scripts/ or attaching a core: component.
+description: How to write a Pix3 game script (scripts/*.ts, `export class X extends Script`, attached as `user:X`) — lifecycle, the required getPropertySchema, config, node lookup, signals, transforms, spawning, input, juice/tweens/audio, 2D physics, scene changes, the app lifecycle and back button (scene.app), the save (scene.storage), haptics, analytics, portal ads (platform), the built-in core:* components and their config keys (reference.md), and the traps that compile clean and break at runtime. Use BEFORE writing or editing any file in scripts/ or attaching a `core:*` component.
 ---
 
 <!-- Pix3 agent kit {{version}} -->

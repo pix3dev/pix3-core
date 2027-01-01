@@ -9,6 +9,7 @@ describe('the project file set', () => {
     for (const path of [
       '.scratch/shots/menu.png',
       '.claude/skills/pix3-nodes/SKILL.md',
+      '.agents/skills/pix3-nodes/SKILL.md',
       '.github/workflows/ci.yml',
       'design/.notes/a.md',
       '.pix3/dev.json',

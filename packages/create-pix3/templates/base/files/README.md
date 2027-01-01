@@ -26,5 +26,6 @@ address in use is what `npm run dev` / `npm run editor` prints, and `.pix3/dev.j
 - `design/` — `GDD.md`, the design record the agent keeps (pitch, hypothesis, loop, decisions, scope), plus notes and references
 - `src/main.ts` — boots the entry scene (`startGame` from `@pix3/vite-plugin/player`)
 - `pix3project.yaml` — the project manifest (viewport, quality, entry scene)
-- `AGENTS.md`, `CLAUDE.md`, `.claude/skills/`, `design/tests/bots/` — the agent kit: rules, skills
-  and bot-policy types for coding agents (`pix3 kit --update` refreshes it)
+- `AGENTS.md`, `CLAUDE.md`, `.claude/skills/`, `.agents/skills/` (the same skills for Codex),
+  `design/tests/bots/` — the agent kit: rules, skills and bot-policy types for coding agents
+  (`pix3 kit --update` refreshes it)

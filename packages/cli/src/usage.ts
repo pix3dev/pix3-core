@@ -51,8 +51,9 @@ Usage:
         --rows R --cols C          parent, row 0 on top; --checker for alternate cells,
         [--step W[xH]] [--replace] --replace rewrites an earlier run's cells
   pix3 kit [--update]              Install (or update) the agent kit: AGENTS.md, CLAUDE.md,
-        [--migrate]                .claude/skills/pix3-*, script types; --migrate: a 1.x kit
-        [--project <dir>]          → 2.x (drops the pix3 mcp server, retired files, pix3Hybrid)
+        [--migrate]                .claude/skills/pix3-* (.agents/skills for Codex), script types;
+        [--project <dir>]          --migrate: a 1.x kit → 2.x (drops the pix3 mcp server, retired
+                                   files, pix3Hybrid)
   pix3 character-compile <spec>    A 2D character from frame PNGs: <slug>.pix3anim with
         [--dry-run] [--force]      <variant>.<state> clips + a prefab with
         [--json] [--project <dir>] core:CharacterVisual2D (refuses to overwrite)
@@ -132,8 +133,8 @@ export const COMMAND_USAGE = {
   new: `Usage: pix3 new [2d|3d|story] [dir] [--name <project name>] [--portrait|--landscape]
 
   Without a starter: list them. With one: create a Vite + @pix3/vite-plugin project in dir —
-  empty (2d, 3d), or a 3D scene with voiced lines, subtitles and shots (story) — (default pix3-<id>) with the agent kit (AGENTS.md, CLAUDE.md, .claude/skills/pix3-*, script
-  types). The same as npm create pix3.
+  empty (2d, 3d), or a 3D scene with voiced lines, subtitles and shots (story) — (default pix3-<id>) with the agent kit (AGENTS.md, CLAUDE.md, .claude/skills/pix3-*,
+  .agents/skills/pix3-* for Codex, script types). The same as npm create pix3.
 
   --name name    the project name (default: from the folder)
   --portrait     a 1080×1920 design viewport (phone games: match-3, tappers, runners)
@@ -333,9 +334,9 @@ export const COMMAND_USAGE = {
 `,
   kit: `Usage: pix3 kit [--update] [--migrate] [--project <dir>]
 
-  Install the agent kit into a project: AGENTS.md, CLAUDE.md, .claude/skills/pix3-*, the script
-  types (.pix3/types). An existing file is left alone unless --update; a file you edited is never
-  overwritten.
+  Install the agent kit into a project: AGENTS.md, CLAUDE.md, .claude/skills/pix3-*, pointers to
+  them for Codex in .agents/skills/pix3-*, the script types (.pix3/types). An existing file is
+  left alone unless --update; a file you edited is never overwritten.
 
   --update       replace kit files that are unedited and out of date
   --migrate      a 1.x kit → 2.x: drop the pix3 mcp server from .mcp.json, the retired files and

@@ -25,7 +25,8 @@ import { dirname, join, relative, sep } from 'node:path';
  * that too. No dependencies: string work over the files.
  *
  * Output: `<outDir>/files/<project path>` (a `kit-src/skills/<name>/…` template lands at
- * `.claude/skills/<name>/…`) and `<outDir>/kit.json`.
+ * `.claude/skills/<name>/…`, and each `SKILL.md` gets a {@link codexSkillPointer}) and
+ * `<outDir>/kit.json`.
  */
 
 import {
@@ -308,6 +309,23 @@ const walk = (root: string, dir = root): string[] => {
 export const projectPathOfTemplate = (templatePath: string): string =>
   templatePath.startsWith('skills/') ? `.claude/${templatePath}` : templatePath;
 
+const SKILL_TEMPLATE = /^skills\/([^/]+)\/SKILL\.md$/;
+const FRONT_MATTER = /^---\n[\s\S]*?\n---\n/;
+
+/**
+ * Codex reads skills only from `.agents/skills/`: the same front matter there, so that it picks the
+ * skill by the same words, and a body that sends it to the real one. No symlink (Windows), no copy.
+ */
+const codexSkillPointer = (name: string, skill: string, version: string): string => {
+  const frontMatter = FRONT_MATTER.exec(skill)?.[0];
+  if (!frontMatter) throw new KitTemplateError(`skills/${name}/SKILL.md: no front matter`);
+  return `${frontMatter}
+<!-- Pix3 agent kit ${version} -->
+The skill itself is \`.claude/skills/${name}/SKILL.md\`, from the project root. Read that file in full
+now and follow it. The files it names beside itself are in \`.claude/skills/${name}/\`.
+`;
+};
+
 /** The template files of `kit-src` (project-relative source paths). */
 export const listTemplates = (kitSrcDir: string): string[] => walk(kitSrcDir);
 
@@ -319,15 +337,21 @@ export const generateKit = (options: GenerateKitOptions): KitManifestFile => {
   try {
     const files: string[] = [];
     const sources = new Set<string>();
+    const emit = (projectPath: string, text: string): void => {
+      const target = join(staging, KIT_FILES_DIR, projectPath);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, text.endsWith('\n') ? text : `${text}\n`);
+      files.push(projectPath);
+    };
     for (const templatePath of listTemplates(options.kitSrcDir)) {
       const template = readFileSync(join(options.kitSrcDir, templatePath), 'utf8');
       const expanded = expandTemplate(template, `kit-src/${templatePath}`, options);
       for (const source of expanded.sources) sources.add(source);
-      const projectPath = projectPathOfTemplate(templatePath);
-      const target = join(staging, KIT_FILES_DIR, projectPath);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, expanded.text.endsWith('\n') ? expanded.text : `${expanded.text}\n`);
-      files.push(projectPath);
+      emit(projectPathOfTemplate(templatePath), expanded.text);
+      const skill = SKILL_TEMPLATE.exec(templatePath)?.[1];
+      if (skill) {
+        emit(`.agents/${templatePath}`, codexSkillPointer(skill, expanded.text, options.version));
+      }
     }
     const manifest: KitManifestFile = {
       format: KIT_FORMAT,

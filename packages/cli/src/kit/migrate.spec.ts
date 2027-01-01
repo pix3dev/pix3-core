@@ -69,7 +69,8 @@ const ONE_X_VERIFY =
 let counter = 0;
 /** A starter dressed as a 1.x project: the 1.x kit files, manifest, .mcp.json, pix3Hybrid. */
 const oneXProject = (
-  options: { editVerify?: boolean; extraServer?: boolean; editRetired?: boolean } = {}
+  options: { editVerify?: boolean; extraServer?: boolean; editRetired?: boolean } = {},
+  extraKitFiles: Record<string, string> = {}
 ): string => {
   const template = listTemplates().find(t => t.id === '2d');
   if (!template) throw new Error('2d starter missing');
@@ -81,6 +82,7 @@ const oneXProject = (
     '.claude/skills/pix3-verify/SKILL.md': ONE_X_VERIFY,
     '.claude/skills/pix3-live/SKILL.md': 'The 1.x live channel skill.\n',
     '.claude/skills/pix3-recipes/notes.md': 'Recipe notes.\n',
+    ...extraKitFiles,
   };
   for (const [path, text] of Object.entries(files)) write(root, path, text);
   write(
@@ -203,6 +205,27 @@ describe('pix3 kit --migrate', () => {
     expect(again.steps).toEqual([]);
     expect(again.kit.files.every(f => f.action === 'unchanged')).toBe(true);
     expect(formatMigrationReport(again, root)).toContain('nothing of the 1.x kit left to remove');
+  }, 60_000);
+
+  it('adds the Codex pointers, drops a retired one, and flags a 1.x skill copied there by hand', () => {
+    const retired = '.agents/skills/pix3-live/SKILL.md';
+    const copied = '.agents/skills/pix3-verify/SKILL.md';
+    const root = oneXProject({}, { [retired]: 'The pointer of a skill that is gone.\n' });
+    write(root, copied, ONE_X_VERIFY);
+    const report = migrateKit(root, kit, { runtimeTypes: ensureRuntimeTypes() });
+    const inKit = (file: string): string => readFileSync(join(kit.filesDir, file), 'utf8');
+
+    const added = '.agents/skills/pix3-editor/SKILL.md';
+    expect(readFileSync(join(root, added), 'utf8')).toBe(inKit(added));
+    expect(existsSync(join(root, '.agents/skills/pix3-live'))).toBe(false);
+    expect(readFileSync(join(root, copied), 'utf8')).toBe(ONE_X_VERIFY);
+    expect(readFileSync(join(root, MIGRATE_STAGING_DIR, copied), 'utf8')).toBe(inKit(copied));
+    expect(report.steps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: retired, action: 'removed' }),
+        expect.objectContaining({ path: copied, action: 'staged' }),
+      ])
+    );
   }, 60_000);
 
   it('never clobbers an edit: other servers stay, edited files are kept and flagged', () => {

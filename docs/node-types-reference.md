@@ -1328,7 +1328,7 @@ A light source that emits parallel rays in a single direction, like the sun. Ill
 | `shadowMapSize`    | number  | 2048    | Shadow map resolution in pixels, width and height, from 64                     |
 | `shadowBias`       | number  | 0       | Depth offset; a small negative value (-0.0005) removes stripes on lit surfaces |
 | `shadowNormalBias` | number  | 0       | Offset along the surface normal (0.02); too much detaches the shadow           |
-| `shadowRadius`     | number  | 1       | Softness of the shadow's edge                                                  |
+| `shadowRadius`     | number  | 1       | Softness of the shadow's edge, from 0                                          |
 | `shadowIntensity`  | number  | 1       | Darkness of the shadow, 0-1                                                    |
 
 **Usage Notes:**
@@ -1343,7 +1343,7 @@ A light source that emits parallel rays in a single direction, like the sun. Ill
   `shadowCameraSize` and `shadowMapSize`, always). From a script: `sun.light.shadow.bias`,
   `.normalBias`, `.radius`, `.intensity`. three.js reads the map size once, so after
   `shadow.mapSize.set(1024, 1024)` in a running game also free the old map:
-  `shadow.dispose(); shadow.map = null`
+  `shadow.dispose(); shadow.map = null; shadow.mapPass = null; shadow.needsUpdate = true`
 - Shadows are drawn only with `quality.shadows` on in `pix3project.yaml`
 - From a script the three.js light inside holds the look: `sun.light.intensity = 2`,
   `sun.light.color.set('#ffd9a0')`. `sun.castShadow = false` works on the node.
@@ -1368,7 +1368,7 @@ A light source that emits rays in all directions from a single point. Like a lig
 | `shadowMapSize`    | number  | 512     | Shadow map resolution in pixels, width and height, from 64                     |
 | `shadowBias`       | number  | 0       | Depth offset; a small negative value (-0.0005) removes stripes on lit surfaces |
 | `shadowNormalBias` | number  | 0       | Offset along the surface normal (0.02); too much detaches the shadow           |
-| `shadowRadius`     | number  | 1       | Softness of the shadow's edge                                                  |
+| `shadowRadius`     | number  | 1       | Softness of the shadow's edge, from 0                                          |
 | `shadowIntensity`  | number  | 1       | Darkness of the shadow, 0-1                                                    |
 
 **Usage Notes:**
@@ -1402,7 +1402,7 @@ A light source that emits a cone of light in a specific direction. Like a flashl
 | `shadowMapSize`    | number  | 512     | Shadow map resolution in pixels, width and height, from 64                     |
 | `shadowBias`       | number  | 0       | Depth offset; a small negative value (-0.0005) removes stripes on lit surfaces |
 | `shadowNormalBias` | number  | 0       | Offset along the surface normal (0.02); too much detaches the shadow           |
-| `shadowRadius`     | number  | 1       | Softness of the shadow's edge                                                  |
+| `shadowRadius`     | number  | 1       | Softness of the shadow's edge, from 0                                          |
 | `shadowIntensity`  | number  | 1       | Darkness of the shadow, 0-1                                                    |
 
 **Usage Notes:**

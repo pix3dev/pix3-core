@@ -25,7 +25,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=24.15.0 <25"
+    "node": ">=24.16.0 <25"
   },
   "scripts": {
     "start": "node src/index.ts",
