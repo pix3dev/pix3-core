@@ -403,6 +403,9 @@ export class SceneRunner implements PlatformHost {
     this.renderer = renderer;
     this.assetLoader = assetLoader;
     this.inputService = new InputService();
+    this.inputService.setPressPicker((x, y) =>
+      Node2D.pressTargetIn(this.runtimeGraph?.rootNodes ?? [], x, y)
+    );
     this.sceneService = new SceneService();
     this.ecsService = new ECSService();
     this.audioService = audioService;
@@ -1675,6 +1678,7 @@ export class SceneRunner implements PlatformHost {
     this.currentFrameProfilerActivities = NO_FRAME_PROFILER_ACTIVITIES;
 
     this.inputService.beginFrame();
+    this.settlePressesSafe();
     this.frameNumber += 1;
     this.elapsedTime += dt;
     this.fixedTimeAccumulator += dt;
@@ -1780,13 +1784,28 @@ export class SceneRunner implements PlatformHost {
       this.updateNodes(dt);
       this.lastTickErrorMessage = null;
     } catch (thrown) {
-      const { message, stack } = describeThrown(thrown);
-      if (message !== this.lastTickErrorMessage) {
-        this.lastTickErrorMessage = message;
-        console.error('[SceneRunner] Error during game update:', thrown);
-        reportScriptError({ phase: 'tick', message, stack });
-      }
+      this.reportTickError(thrown);
     }
+  }
+
+  /**
+   * Whose each new press is, before anything ticks and by the transforms of the last picture: what
+   * the player touched. Behind the same boundary, for a hit test of the game's own may throw.
+   */
+  private settlePressesSafe(): void {
+    try {
+      this.inputService.settleUIPresses();
+    } catch (thrown) {
+      this.reportTickError(thrown);
+    }
+  }
+
+  private reportTickError(thrown: unknown): void {
+    const { message, stack } = describeThrown(thrown);
+    if (message === this.lastTickErrorMessage) return;
+    this.lastTickErrorMessage = message;
+    console.error('[SceneRunner] Error during game update:', thrown);
+    reportScriptError({ phase: 'tick', message, stack });
   }
 
   /**

@@ -1,21 +1,12 @@
-import {
-  Mesh,
-  MeshBasicMaterial,
-  CanvasTexture,
-  Vector2,
-  Vector3,
-  PlaneGeometry,
-  type Object3D,
-} from 'three';
+import { Mesh, MeshBasicMaterial, CanvasTexture, Vector2, Vector3, PlaneGeometry } from 'three';
 import { Node2D, type Node2DProps } from '../../Node2D';
 import { configure2DTexture } from '../../../core/configure-2d-texture';
 import { applyTextStyle, drawStyledText, styledTextPadding } from '../../../core/styled-text';
 import { resolveLocalizedText } from '../../../core/localization/active-localization';
 import type { PropertySchema } from '../../../fw/property-schema';
 import type { InteractionDescriptor, Interactive } from '../../../fw/interactive';
-import type { InputPointerFrameEvent, InputService } from '../../../core/InputService';
+import { LEGACY_POINTER_ID, type InputService } from '../../../core/InputService';
 import { ScrollContainer2D } from './ScrollContainer2D';
-import { ColorRect2D } from '../ColorRect2D';
 
 /**
  * The pseudo-pointer a semantic interaction (agent/script `press`, `hover`, `click`) owns while it
@@ -27,12 +18,6 @@ import { ColorRect2D } from '../ColorRect2D';
  * Negative so it can never collide with a DOM `pointerId`.
  */
 export const SEMANTIC_POINTER_ID = -1;
-
-/**
- * The stand-in for the shared, un-addressed pointer (`isPointerDown` + `pointerPosition`) used when
- * the addressed map is empty. See {@link UIControl2D.collectCandidatePointers}.
- */
-const LEGACY_POINTER_ID = -2;
 
 /** A pointer a control may consider this frame, in input/screen units. */
 interface CandidatePointer {
@@ -60,6 +45,7 @@ interface ResolvedPointer {
 
 export interface UIControl2DProps extends Node2DProps {
   enabled?: boolean;
+  slideInPress?: boolean;
   label?: string;
   labelKey?: string;
   labelFontFamily?: string;
@@ -106,6 +92,12 @@ export abstract class UIControl2D extends Node2D implements Interactive {
   protected acceptsPointerInput = true;
   // Control state
   private _enabled: boolean = true;
+  /**
+   * Also press when a finger that is down already slides onto the control: a d-pad, a piano. Off, a
+   * control takes only a press that began on it. The finger has to come from the free board or from
+   * another control with this flag, never from a wall, a list or a plain button.
+   */
+  slideInPress: boolean;
   // Label state is exposed through accessors that re-render on change. As plain fields these were a
   // trap: the inspector wrote them through a schema `setValue` that called `updateLabel()` by hand,
   // so authoring worked, while a script's `btn.label = 'X'` changed the field and drew nothing —
@@ -304,6 +296,7 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     super(props, nodeType);
 
     this._enabled = props.enabled ?? true;
+    this.slideInPress = props.slideInPress ?? this.properties.slideInPress === true;
     // Backing fields, not the setters: nothing is renderable yet this early.
     this._label = props.label ?? '';
     this._labelKey = props.labelKey ?? '';
@@ -370,12 +363,38 @@ export abstract class UIControl2D extends Node2D implements Interactive {
 
   /**
    * Check if a world position is within the control bounds.
-   * Subclasses should override for custom hit shapes.
+   * Subclasses should override for custom hit shapes, and measure them from {@link pressPoint}.
    */
   protected isPointInBounds(_worldPoint: Vector2): boolean {
     // Default: check against bounding box
     // Subclasses override with custom shapes (circle, rectangle, etc.)
     return false;
+  }
+
+  /**
+   * A world point in the control's own units, for {@link isPointInBounds}: a press area is the
+   * picture, scaled and turned as it is drawn in this frame. So a button popping in from 0 answers
+   * to what is there of it (null at 0: to nothing), like a wall or a clip; an invisible button must
+   * not take a tap meant for what the player sees.
+   *
+   * While the control is held it does not get smaller than it was when it was pressed: a squash on
+   * `pressed` would drop the finger near its edge.
+   */
+  protected pressPoint(worldPoint: Vector2): Vector2 | null {
+    const own = this.worldPointToOwn(worldPoint);
+    if (own && this.isPressed) {
+      const { x, y } = this.measureWorldScale();
+      own.x *= Math.min(1, x / this.pressedScale.x);
+      own.y *= Math.min(1, y / this.pressedScale.y);
+    }
+    return own;
+  }
+
+  private readonly pressedScale = new Vector2(1, 1);
+
+  private measureWorldScale(): { x: number; y: number } {
+    const m = this.matrixWorld.elements;
+    return { x: Math.hypot(m[0], m[1]), y: Math.hypot(m[4], m[5]) };
   }
 
   /**
@@ -394,11 +413,10 @@ export abstract class UIControl2D extends Node2D implements Interactive {
    * with the other" work; reading a single global `isPointerDown` made every control on screen
    * react to every finger anywhere.
    *
-   * - **Claim** — free control + a pointer that is *down* + its world point inside
-   *   {@link isPointInBounds}. Deliberately the down **state**, not a down **event**: that is what
-   *   preserves the slide-in press (a finger that wanders onto a button presses it).
-   *   The input service reserves that gesture for its first accepting control until it ends;
-   *   showing another control under the held finger cannot activate that control too.
+   * - **Claim** — free control + a pointer that is *down* inside {@link isPointInBounds} + a press
+   *   that is this control's (`UIPress`: settled by the input service before anything ticks, from
+   *   where the pointer came down). The down **state**, not the **event**: a finger that slid
+   *   off and comes back presses again. {@link slideInPress} also takes a finger from elsewhere.
    * - **Follow** — the owned pointer is followed wherever it goes; whether leaving the bounds
    *   cancels the press is {@link capturesPointer}'s call, exactly as before.
    * - **Terminal** — `'up'` releases (and clicks, if it ended in bounds); `'cancel'`, or the
@@ -436,12 +454,18 @@ export abstract class UIControl2D extends Node2D implements Interactive {
 
     const owned = this.ownedPointerId;
     if (owned !== null) {
-      const current = candidates.find(candidate => candidate.pointerId === owned);
-      if (current) {
+      // The same id down again (a mouse, two clicks in a frame): the press that was followed is
+      // over, and the new one is claimed below like any other.
+      if (input.startedAnew(owned)) {
+        this.finishOwnedPointer(owned);
+      } else if (!this.holdsPress(owned)) {
+        this.cancelPointerInteraction();
+      } else {
+        const current = candidates.find(candidate => candidate.pointerId === owned);
+        if (!current) return this.finishOwnedPointer(owned);
         const resolved = this.resolveCandidate(current);
         return resolved ? this.driveWithPointer(resolved) : false;
       }
-      return this.finishOwnedPointer(owned);
     }
 
     const claimant = this.findClaimingPointer(candidates);
@@ -451,7 +475,7 @@ export abstract class UIControl2D extends Node2D implements Interactive {
       // A flash tap's release is already in this frame's events: finish the press now, or the
       // control would wait a frame for a finger whose `'up'` will be gone by then.
       if (flash && this.ownedPointerId === claimant.pointerId) {
-        return this.finishOwnedPointer(claimant.pointerId);
+        return this.finishOwnedPointer(claimant.pointerId, 'new');
       }
       return driven;
     }
@@ -496,30 +520,21 @@ export abstract class UIControl2D extends Node2D implements Interactive {
 
   /**
    * Pointers whose `'down'` and a later `'up'` both arrived this frame (and that are no longer
-   * down): taps faster than a frame. A `'cancel'` is not a tap and makes no candidate.
+   * down): taps faster than a frame. A `'cancel'` is not a tap and makes no candidate. Of several
+   * of one id the last counts, as in the input service.
    */
   private static collectFlashTaps(
     input: InputService,
     active: readonly { pointerId: number }[]
   ): CandidatePointer[] {
-    const events = input.pointerEvents;
-    if (events.length < 2) return [];
-    const flashes: CandidatePointer[] = [];
-    for (let index = 0; index < events.length; index += 1) {
-      const down = events[index];
-      if (down.type !== 'down') continue;
-      if (active.some(pointer => pointer.pointerId === down.pointerId)) continue;
-      if (flashes.some(flash => flash.pointerId === down.pointerId)) continue;
-      const end = events.find(
-        (event, later) =>
-          later > index &&
-          event.pointerId === down.pointerId &&
-          (event.type === 'up' || event.type === 'cancel')
-      );
-      if (end?.type !== 'up') continue;
-      flashes.push({ pointerId: down.pointerId, x: down.x, y: down.y, down: true, flash: true });
+    if (input.pointerEvents.length < 2) return [];
+    const flashes = new Map<number, CandidatePointer>();
+    for (const { type, pointerId, x, y } of input.pointerEvents) {
+      if (type !== 'down' || active.some(pointer => pointer.pointerId === pointerId)) continue;
+      if (input.pressEnd(pointerId, 'new')?.type !== 'up') continue;
+      flashes.set(pointerId, { pointerId, x, y, down: true, flash: true });
     }
-    return flashes;
+    return [...flashes.values()];
   }
 
   /** Unproject a candidate's screen coordinates into world units. */
@@ -536,23 +551,35 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     };
   }
 
-  /** The first pointer that satisfies the claim rule: down, and inside this control's bounds. */
+  /** The first pointer that satisfies the claim rule: down inside the bounds, its press ours. */
   private findClaimingPointer(candidates: readonly CandidatePointer[]): ResolvedPointer | null {
-    if (!this.enabled || !this.isVisibleInTree()) return null;
+    if (!this.enabled || !this.isVisibleInTree() || this.isUnderScrollingList()) return null;
     for (const candidate of candidates) {
       if (!candidate.down) continue;
       const resolved = this.resolveCandidate(candidate);
       if (!resolved) return null;
-      if (
-        this.showsAt(this.candidateWorld) &&
-        !this.isUnderScrollingList() &&
-        this.input?.claimUIPointer(candidate.pointerId, this, () =>
-          this.pointerTargetAt(candidate.x, candidate.y)
-        )
-      )
-        return resolved;
+      if (this.showsAt(this.candidateWorld) && this.takesPressOf(resolved)) return resolved;
     }
     return null;
+  }
+
+  private takesPressOf(pointer: ResolvedPointer): boolean {
+    const press = this.uiPress(pointer.pointerId);
+    if (!press?.primary) return false;
+    const slidesIn = this.slideInPress && UIControl2D.givesToSlideIn(press.holder);
+    if (press.holder !== this && !slidesIn) return false;
+    // Nor from under what came up over this control since.
+    if (this.hoverTargetOf(pointer) !== this) return false;
+    this.input?.takeUIPress(pointer.pointerId, this);
+    return true;
+  }
+
+  /** The free board gives its finger to a {@link slideInPress} control, and so does another such. */
+  private static givesToSlideIn(holder: object | null): boolean {
+    return (
+      holder === null ||
+      (holder instanceof UIControl2D && holder.slideInPress && !holder.capturesPointer())
+    );
   }
 
   /**
@@ -561,10 +588,10 @@ export abstract class UIControl2D extends Node2D implements Interactive {
    * {@link pointerTargetAt} asks of every control. Public for whatever measures the press areas
    * as the runtime picks them (`pix3 play --screens`); a game has no use for it.
    */
-  acceptsPressAt(screenX: number, screenY: number): boolean {
+  override acceptsPressAt(screenX: number, screenY: number): boolean {
     if (!this.acceptsPointerInput || !this.enabled || !this.isVisibleInTree()) return false;
     const point = this.screenPointToWorld(screenX, screenY, this.candidateWorld);
-    return !!point && this.showsAt(point) && !this.isUnderScrollingList();
+    return !!point && this.showsAt(point);
   }
 
   /**
@@ -585,41 +612,12 @@ export abstract class UIControl2D extends Node2D implements Interactive {
   }
 
   /**
-   * By the innermost clip, and by every list further up: a card with a clip of its own is drawn past
-   * the window of the list it stands in, under a header perhaps, and the press there is the header's.
+   * The node a press at this point (input units) goes to: the topmost control, list or fixed stick
+   * that accepts it or `ColorRect2D` that blocks it, in paint order (the overlay band above, then
+   * z). Public for the same measuring.
    */
-  private isCutAwayAt(worldPoint: Vector2): boolean {
-    if (this.isClippedAt(worldPoint)) return true;
-    for (let above = this.parent; above; above = above.parent) {
-      if (above instanceof ScrollContainer2D && !above.isPointInViewportBounds(worldPoint)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * The node a press at this point (input units) goes to: the topmost control that accepts it or
-   * a `ColorRect2D` that blocks it, in paint order (the overlay band above, then z). Hit-tested
-   * before a callback can reveal another control under the pointer; public for the same measuring.
-   */
-  pointerTargetAt(screenX: number, screenY: number): UIControl2D | ColorRect2D | null {
-    let root: Object3D = this;
-    while (root.parent) root = root.parent;
-    const sceneRoots = this.scene?.getRootNodes();
-    const roots = sceneRoots?.length ? sceneRoots : [root];
-    let target: UIControl2D | ColorRect2D | null = null;
-    for (const sceneRoot of roots) {
-      sceneRoot.traverse(node => {
-        if (node instanceof ColorRect2D) {
-          if (!node.blocksPointerAt(screenX, screenY)) return;
-        } else if (node instanceof UIControl2D) {
-          if (!node.acceptsPressAt(screenX, screenY)) return;
-        } else return;
-        if (!target || node.comparePaintOrder(target) >= 0) target = node;
-      });
-    }
-    return target;
+  pointerTargetAt(screenX: number, screenY: number): Node2D | null {
+    return this.pressTargetAt(screenX, screenY);
   }
 
   /**
@@ -632,8 +630,9 @@ export abstract class UIControl2D extends Node2D implements Interactive {
    * interaction does not silently keep a claim alive.
    */
   private driveWithPointer(pointer: ResolvedPointer): boolean {
-    const target = this.getPhysicalHoverTarget(pointer);
-    if (target !== this && (!this.capturesPointer() || target instanceof ColorRect2D)) {
+    // Sliding off, or something coming up over it, takes the press from a control; a held slider
+    // goes on over anything, the backdrop of its own window too.
+    if (!this.capturesPointer() && this.hoverTargetOf(pointer) !== this) {
       this.cancelPointerInteraction();
       return true;
     }
@@ -656,51 +655,29 @@ export abstract class UIControl2D extends Node2D implements Interactive {
    *   detach, a lost frame) is exactly the case where treating silence as a release invents a click
    *   the user never made.
    */
-  private finishOwnedPointer(ownedPointerId: number): boolean {
-    const terminal = this.findTerminalEvent(ownedPointerId);
+  private finishOwnedPointer(ownedPointerId: number, press: 'held' | 'new' = 'held'): boolean {
+    const end = this.input?.pressEnd(ownedPointerId, press);
     this.ownedPointerId = null;
     this.currentPointerId = null;
-    if (terminal?.type === 'up') {
-      const world = this.screenPointToWorld(terminal.x, terminal.y, this.candidateWorld);
-      if (world) {
-        const target = this.getPhysicalHoverTarget({
-          pointerId: ownedPointerId,
-          down: false,
-          worldX: world.x,
-          worldY: world.y,
-          screenX: terminal.x,
-          screenY: terminal.y,
-        });
-        if (target !== this && !this.capturesPointer()) {
-          this.cancelPointerInteraction();
-          return true;
-        }
-        this.currentPointerId = ownedPointerId;
-        this.updatePointerState(world.x, world.y, false);
-        this.currentPointerId = null;
-        return true;
-      }
+    const released =
+      end?.type === 'up'
+        ? this.resolveCandidate({ pointerId: ownedPointerId, x: end.x, y: end.y, down: false })
+        : null;
+    if (!released || (!this.capturesPointer() && this.hoverTargetOf(released) !== this)) {
+      this.cancelPointerInteraction();
+      return true;
     }
-    this.cancelPointerInteraction();
+    this.currentPointerId = ownedPointerId;
+    this.updatePointerState(released.worldX, released.worldY, false);
+    this.currentPointerId = null;
     return true;
-  }
-
-  /** The last `'up'` / `'cancel'` this frame carried for the given pointer, if any. */
-  private findTerminalEvent(pointerId: number): InputPointerFrameEvent | null {
-    const events = this.input?.pointerEvents;
-    if (!events) return null;
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index];
-      if (event.pointerId !== pointerId) continue;
-      if (event.type === 'up' || event.type === 'cancel') return event;
-    }
-    return null;
   }
 
   /**
    * No pointer was claimed, so run one frame with `down` forced false: hover still has to enter and
    * leave, but nothing may press. Prefers a pointer over the control (that is what hover is about)
-   * and otherwise takes the first, so a hover that walked away is cleared.
+   * and otherwise clears a hover that walked away. A finger whose press is someone else's hovers
+   * nothing; the right button over this control does.
    */
   private observeWithoutOwnership(candidates: readonly CandidatePointer[]): boolean {
     if (!this.enabled || !this.isVisibleInTree()) {
@@ -709,12 +686,10 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     }
     let chosen: ResolvedPointer | null = null;
     for (const candidate of candidates) {
+      if (candidate.down && this.uiPress(candidate.pointerId)?.holder !== this) continue;
       const resolved = this.resolveCandidate(candidate);
       if (!resolved) continue;
-      if (
-        this.isPointInBounds(this.candidateWorld) &&
-        this.getPhysicalHoverTarget(resolved) === this
-      ) {
+      if (this.isPointInBounds(this.candidateWorld) && this.hoverTargetOf(resolved) === this) {
         chosen = resolved;
         break;
       }
@@ -729,12 +704,8 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     return true;
   }
 
-  private getPhysicalHoverTarget(pointer: ResolvedPointer): object | null {
-    return (
-      this.input?.getUIHoverTarget(pointer.pointerId, pointer.screenX, pointer.screenY, () =>
-        this.pointerTargetAt(pointer.screenX, pointer.screenY)
-      ) ?? null
-    );
+  private hoverTargetOf({ pointerId, screenX, screenY }: ResolvedPointer): object | null {
+    return this.hoverTargetAt(pointerId, screenX, screenY);
   }
 
   /**
@@ -810,6 +781,8 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     return (
       this.enabled &&
       this.isVisibleInTree() &&
+      // Drawn at no size: there is nothing to press.
+      this.worldPointToOwn(point) !== null &&
       // A slider that is held follows the point out of the clip, as it does a finger.
       ((this.isPressed && this.capturesPointer()) || !this.isCutAwayAt(point)) &&
       !this.isUnderScrollingList()
@@ -895,10 +868,9 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     // Hiding a panel has to make its controls inert, and nothing upstream does that for us:
     // `NodeBase.tick` recurses into invisible children on purpose (components on a hidden node keep
     // running), and three.js only skips the subtree when it RENDERS. Without this gate a button
-    // under a hidden overlay still hovers, presses and clicks — and registers a hover, so
-    // `isPointerOverUI` reports the finger as being over UI that nobody can see. That is not
-    // hypothetical: a hidden end-screen sits over the middle of the playfield in every scene built
-    // from the game recipes, and a drag across it opened its menu button mid-run.
+    // under a hidden overlay still hovers, presses and clicks. That is not hypothetical: a hidden
+    // end-screen sits over the middle of the playfield in every scene built from the game recipes,
+    // and a drag across it opened its menu button mid-run.
     if (!this.isVisibleInTree()) {
       this.cancelPointerInteraction();
       return;
@@ -935,22 +907,15 @@ export abstract class UIControl2D extends Node2D implements Interactive {
       }
     }
 
-    if (this.isHovering && this.input) {
-      // Attribute the hover to the finger that produced it, so `isPointerOverUI(id)` can answer
-      // per-pointer — the whole point being that a thumb on a joystick is not "over UI" just
-      // because another finger rests on a button. Pseudo-pointers (semantic latch, the legacy
-      // un-addressed pointer) carry no real id, so they fall back to the aggregate.
-      const pointerId = this.currentPointerId;
-      if (pointerId !== null && pointerId >= 0) {
-        this.input.registerHover(this.nodeId, pointerId);
-      } else {
-        this.input.registerHover(this.nodeId);
-      }
+    // A pretended pointer has no press for `isHoveringUI` to ask; a real one's answers by itself.
+    if (this.isHovering && this.currentPointerId !== null && this.currentPointerId < 0) {
+      this.input?.registerHover(this.nodeId, this.currentPointerId);
     }
 
     // Handle pressed state
     if (isInBounds && isDown && !this.isPressed) {
       this.isPressed = true;
+      this.pressedScale.copy(this.measureWorldScale());
       this.emit('pointerdown');
       this.emit('pressed');
       this.onPressed?.();
@@ -1221,6 +1186,21 @@ export abstract class UIControl2D extends Node2D implements Interactive {
           getValue: n => (n as UIControl2D).enabled,
           setValue: (n, v) => {
             (n as UIControl2D).enabled = Boolean(v);
+          },
+        },
+        {
+          name: 'slideInPress',
+          type: 'boolean',
+          defaultValue: false,
+          ui: {
+            label: 'Slide-in Press',
+            group: 'Control',
+            description:
+              'Also press when a finger already down slides onto it from the free board or from another such control (a d-pad)',
+          },
+          getValue: n => (n as UIControl2D).slideInPress,
+          setValue: (n, v) => {
+            (n as UIControl2D).slideInPress = Boolean(v);
           },
         },
         {

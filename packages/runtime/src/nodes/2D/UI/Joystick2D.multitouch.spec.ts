@@ -229,7 +229,7 @@ describe('Joystick2D pointer ownership (multi-touch)', () => {
     });
     const { button } = createButton();
 
-    // The button ticks first, so its hover is registered against finger 1 before the stick looks.
+    // No runner here to settle the press first: the button, asked first, takes finger 1 as its own.
     down(1, 60, 0);
     frame(button, stick);
     expect(input.getButton('Fire')).toBe(true);

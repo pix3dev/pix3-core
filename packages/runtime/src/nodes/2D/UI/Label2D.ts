@@ -211,16 +211,14 @@ export class Label2D extends UIControl2D {
 
   override isPointInBounds(worldPoint: Vector2): boolean {
     const state = this.renderState;
-    if (!state) return false;
-
-    this.getWorldPosition(this.tmpWorldPos);
-    const dx = Math.abs(worldPoint.x - this.tmpWorldPos.x);
-    const dy = Math.abs(worldPoint.y - this.tmpWorldPos.y);
+    const own = state && this.pressPoint(worldPoint);
+    if (!own) return false;
 
     // The glow/outline bleed grows the canvas, not the authored box — a glowing
     // label must not become a wider tap target than the same label without glow.
     return (
-      dx <= (state.boxWidth - state.pad * 2) / 2 && dy <= (state.boxHeight - state.pad * 2) / 2
+      Math.abs(own.x) <= (state.boxWidth - state.pad * 2) / 2 &&
+      Math.abs(own.y) <= (state.boxHeight - state.pad * 2) / 2
     );
   }
 

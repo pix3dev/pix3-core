@@ -247,6 +247,21 @@ root:
     });
   });
 
+  it('measures a button under a scaled group at the size it is drawn', async () => {
+    const scaled = `version: 1.0.0
+root:
+  - id: root
+    type: Group2D
+    properties: { width: 390, height: 844, transform: { position: [0, 0], scale: [0.5, 2], rotation: 0 } }
+    children:
+      - id: small
+        type: Button2D
+        properties: { width: 120, height: 24, label: "", transform: { position: [0, 0], scale: [1, 1], rotation: 0 } }
+`;
+    const { measure } = await measureAt({ width: 390, height: 844 }, 1, undefined, scaled);
+    expectSides(measure, 60, 48);
+  });
+
   it('measures a partly covered target by the strip a finger still reaches', async () => {
     // A 100×60 button with a 90×60 one drawn over its right part: 10×60 of it is left.
     const covered = `version: 1.0.0

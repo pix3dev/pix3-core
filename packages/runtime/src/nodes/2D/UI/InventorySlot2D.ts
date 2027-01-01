@@ -205,10 +205,8 @@ export class InventorySlot2D extends UIControl2D {
   }
 
   override isPointInBounds(worldPoint: Vector2): boolean {
-    this.getWorldPosition(this.tmpWorldPos);
-    const dx = Math.abs(worldPoint.x - this.tmpWorldPos.x);
-    const dy = Math.abs(worldPoint.y - this.tmpWorldPos.y);
-    return dx <= this.width / 2 && dy <= this.height / 2;
+    const own = this.pressPoint(worldPoint);
+    return !!own && Math.abs(own.x) <= this.width / 2 && Math.abs(own.y) <= this.height / 2;
   }
 
   override tick(dt: number): void {

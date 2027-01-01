@@ -574,12 +574,37 @@ suppresses the browser context menu. `buttons` is the held-buttons mask now
 (1 left, 2 right, 4 middle): a right button pressed during a left drag arrives
 only as a `'move'` whose mask gained 2 — check it to cancel the drag.
 
-Each physical gesture also belongs to only one control: the uppermost enabled,
-visible control under the pointer wins (overlay band, effective `zIndex`, then
-tree paint order). Labels and bars do not intercept input. That target keeps the
-gesture until release/cancel, even if it hides or opens another panel. A modal's
-close button therefore needs a fresh press; no debounce or opening delay is needed.
-An unclaimed pointer can still slide onto a control; another finger is independent.
+**Every press has one owner, settled before anything ticks.** At the start of the
+frame of the `'down'` the runner picks what is drawn on top where the pointer came
+down (overlay band, effective `zIndex`, then tree paint order) among the enabled,
+visible controls, the lists, the fixed sticks and the walls (`ColorRect2D` with
+`blocksPointerInput`); labels and bars do not count, and a list stands behind its own
+rows. That is the press's until release/cancel, even if it hides or opens another
+panel, so a modal's close button needs a fresh press and no debounce or opening delay.
+Every finger has a press of its own. What follows from it:
+
+- `isPointerOverUI(id)` is right on the frame of the `'down'`, whoever asks and wherever
+  it stands in the tree, and does not change until the frame of the `'up'`: a press that
+  began on a button, a list, a fixed stick or a wall is the UI's wherever the finger goes,
+  and one that began on the board is the board's.
+- A control is pressed only by a press that **began on it**. Sliding off cancels, sliding
+  back presses again. A finger from the board that wanders onto a button and lets go there
+  presses nothing. For a d-pad or a piano set `slideInPress: true` on the keys: they also
+  take a finger that slides in from the free board or from another such key. On a fixed
+  `Joystick2D` the same flag takes a finger that landed beside the base.
+- Only the primary button of a mouse presses controls, lists and sticks. The others are in
+  `pointerEvents` for the game, and `isPointerOverUI` answers for them too.
+- Nothing works through a wall: not a list (the wheel neither) nor a stick under it. A drag that
+  began before the wall came up runs on; one that was let go is not taken up again under it.
+- A floating `Joystick2D` comes only to a finger that landed on nothing else.
+- A list takes the finger over from its row when it starts to scroll; the row is not clicked.
+
+**The press area is the picture**, through every scale and rotation above the control, as it
+is drawn in that frame. A button popping in from scale 0 answers to what is there of it, and
+at 0 to nothing: it must not take a tap meant for what the player still sees under it. A
+held control does not get smaller than it was when it was pressed, so a squash on press keeps the
+finger. A control class of your own measures `isPointInBounds` from
+`this.pressPoint(worldPoint)`, which is the point in the control's own units (or null).
 
 Hover follows the same topmost hit-test, rather than lighting every overlapping
 control. For a modal, set `blocksPointerInput: true` on its full-screen
@@ -589,7 +614,8 @@ opacity alone does not, so fades remain isolated. No per-button disable loop is 
 
 The shared values are summaries: `isPointerDown` means "**any** finger is down", `pointerPosition` and
 `activePointerId` (`@deprecated`) describe the **primary** finger only, and
-`isHoveringUI` is the aggregate over all of them — gating a gesture on it is what
+`isHoveringUI` is the aggregate over all of them (with nothing down, whether the resting mouse
+is over UI) — gating a gesture on it is what
 makes "hold a button with one thumb, drag the stick with the other" impossible, so
 ask `isPointerOverUI(myPointerId)` instead. `Action_Primary` stays one shared
 button raised on the first finger down and dropped by the last one up.
@@ -613,14 +639,15 @@ authored design size, to keep a floating panel on screen, and read it again in
 `scene.onViewportChanged(cb)`, which is called on a resize and on the frame after a
 `setDesignFit`. Spec → "2D transform and anchor layout" (the "Design fit" paragraph).
 
-**A hidden control takes no input.** `UIControl2D` gates both channels — a real
-finger and a semantic `invokeInteraction` — on `visible` being true on the control
+**A hidden control takes no input.** `UIControl2D`, `Joystick2D` and `ScrollContainer2D` gate
+both channels — a real finger and a semantic `invokeInteraction` — on `visible` being true on the control
 _and every ancestor_ (`NodeBase.isVisibleInTree()`, the Godot
 `is_visible_in_tree` line: boolean only, a fully transparent control still
 responds). So hiding a panel is enough to take its buttons out of play; you do not
-also have to disable them, and a hidden control no longer registers hover, so
-`isPointerOverUI` stops claiming a finger that is over nothing. Nor does a control
-take a press where a scroll viewport or a `Group2D` with `clipChildren` cuts it
+also have to disable them, and `isPointerOverUI` does not claim a finger for a panel
+that nobody sees. A stick or a list hidden while it is held lets go: the axes return to zero, the
+list stops. The axes of a stick taken out of the tree or left behind by `changeScene` return to
+zero too, a frame later. Nor does a control take a press where a scroll viewport or a `Group2D` with `clipChildren` cuts it
 away. Note what this does **not** change: `tick` still runs on hidden nodes on
 purpose, so components on a hidden node (a spawner, a timer, a state machine) keep
 working.
@@ -643,8 +670,8 @@ origin, through its whole transform, overlay band or Camera2D; false where the n
 clipped away) and `node.screenPointToWorld(x, y,
 target?)` — pass your own `target`, the default is a shared scratch vector. Which UI node a press
 takes: `control.acceptsPressAt(x, y)` (enabled, visible, inside its bounds and what clips it)
-and `control.pointerTargetAt(x, y)` (the topmost control that accepts it or `ColorRect2D` that
-blocks it) — the runtime's own pick, which `pix3 play --screens` measures press targets with
+and `control.pointerTargetAt(x, y)` (the topmost control, list or fixed stick that accepts it, or
+`ColorRect2D` that blocks it) — the runtime's own pick, which `pix3 play --screens` measures press targets with
 (`input.syncElementSize()` first takes the canvas size as a press would). `Label2D.textSize` is
 the laid-out text size, to fit a background to a label.
 

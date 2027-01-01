@@ -145,9 +145,6 @@ export const STRIPPABLE_RUNTIME_MODULES: readonly StrippableRuntimeModule[] = [
   {
     modulePath: 'nodes/2D/ColorRect2D',
     keepWhenMentioned: ['ColorRect2D'],
-    // `UIControl2D.findPointerTarget` only tests `instanceof ColorRect2D`; against the stub that is
-    // false for every node, which is exactly right when no scene places one.
-    lazyValueImporters: ['nodes/2D/UI/UIControl2D'],
     // The tooltip's background panel.
     importers: ['behaviors/TooltipBehavior'],
   },

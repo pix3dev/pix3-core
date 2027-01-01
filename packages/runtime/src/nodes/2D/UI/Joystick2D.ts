@@ -1,6 +1,6 @@
 import { Mesh, MeshBasicMaterial, CircleGeometry, Vector2, Vector3 } from 'three';
 import { Node2D, type Node2DProps } from '../../Node2D';
-import type { InputService } from '../../../core/InputService';
+import { LEGACY_POINTER_ID, type InputService, type UIPress } from '../../../core/InputService';
 import type { PropertySchema } from '../../../fw/property-schema';
 import {
   readNumberArg,
@@ -19,13 +19,6 @@ import { installReactiveSchemaProperties } from '../../../fw/reactive-schema-pro
  * Negative so it can never collide with a DOM `pointerId`.
  */
 const SEMANTIC_POINTER_ID = -1;
-
-/**
- * The stand-in for the shared, un-addressed pointer (`isPointerDown` + `pointerPosition`), used
- * when the addressed pointer map is empty — a mouse, and the long-standing habit of tests and
- * harnesses driving nodes by assigning those two fields directly. Mirrors `UIControl2D`'s.
- */
-const LEGACY_POINTER_ID = -2;
 
 /** A pointer the joystick may consider this frame, in input/screen units. */
 interface CandidatePointer {
@@ -52,6 +45,7 @@ export interface Joystick2DProps extends Node2DProps {
   baseColor?: string;
   handleColor?: string;
   floating?: boolean;
+  slideInPress?: boolean;
 }
 
 export class Joystick2D extends Node2D implements Interactive {
@@ -67,6 +61,8 @@ export class Joystick2D extends Node2D implements Interactive {
   baseColor: string;
   handleColor: string;
   floating: boolean;
+  /** A fixed stick: also take a finger that lands beside the base and slides onto it. */
+  slideInPress: boolean;
 
   private baseMesh: Mesh;
   private handleMesh: Mesh;
@@ -81,6 +77,8 @@ export class Joystick2D extends Node2D implements Interactive {
   private visibilityAlpha = 1;
   private visibilityTarget = 1;
   private tmpWorldPos = new Vector3();
+  private readonly tmpCenter = new Vector2();
+  private readonly tmpOffset = new Vector2();
   private pendingResetAfterHide = false;
 
   /**
@@ -116,6 +114,7 @@ export class Joystick2D extends Node2D implements Interactive {
     this.baseColor = props.baseColor ?? '#ffffff';
     this.handleColor = props.handleColor ?? '#cccccc';
     this.floating = props.floating ?? false;
+    this.slideInPress = props.slideInPress ?? this.properties.slideInPress === true;
 
     // Create Visuals
     const baseGeo = new CircleGeometry(this.radius, 32);
@@ -174,18 +173,16 @@ export class Joystick2D extends Node2D implements Interactive {
    *
    * ## Ownership
    *
-   * - **Claim** ({@link findClaimingPointer}) — a *fixed* stick takes any pointer that is down
-   *   inside its base (a state, not an event, so a finger that wanders onto the base still takes the
-   *   stick, as it always has). A *floating* stick takes a pointer whose `'down'` landed **this
-   *   frame** and that is not over UI, asked per pointer via `isPointerOverUI(id)`. That last part
-   *   is the whole fix: gating on the `isHoveringUI` aggregate made "hold a button with one thumb,
-   *   plant the stick with the other" impossible, because the button's own hover blocked the stick.
+   * - **Claim** ({@link findClaimingPointer}) — a *fixed* stick takes a pointer whose press began on
+   *   its base (`slideInPress`: also one from the free board that slides onto it). A *floating*
+   *   stick takes a pointer whose `'down'` landed **this frame** on nothing else, asked per pointer:
+   *   one thumb may hold a button while the other plants the stick.
    * - **Follow** — while owned, every other pointer is invisible to this joystick, so a second
    *   finger landing in the base cannot disturb the axes and two sticks can be driven at once.
    * - **Terminal** — see {@link finishOwnedPointer}.
    */
   private updateFromPointers(): void {
-    if (!this.enabled) {
+    if (!this.enabled || !this.isVisibleInTree()) {
       this.abortDrag();
       return;
     }
@@ -230,17 +227,18 @@ export class Joystick2D extends Node2D implements Interactive {
     const owned = this.ownedPointerId;
     if (owned !== null) {
       const current = candidates.find(candidate => candidate.pointerId === owned);
-      if (!current) {
-        this.finishOwnedPointer();
+      // The same id down again (a mouse) is another press: the one that was followed is over.
+      if (current && !input.startedAnew(owned) && this.holdsPress(owned)) {
+        const world = this.screenPointToWorld(current.x, current.y, this.candidateWorld);
+        if (!world) return;
+        this.driveDragFrame(
+          { pointerId: owned, worldX: world.x, worldY: world.y, down: current.down },
+          false
+        );
         return;
       }
-      const world = this.screenPointToWorld(current.x, current.y, this.candidateWorld);
-      if (!world) return;
-      this.driveDragFrame(
-        { pointerId: owned, worldX: world.x, worldY: world.y, down: current.down },
-        false
-      );
-      return;
+      // And on to the claim: a floating stick comes only to a finger that lands in this frame.
+      this.finishOwnedPointer();
     }
 
     const claimant = this.findClaimingPointer(input, candidates, legacyDownEdge);
@@ -283,38 +281,61 @@ export class Joystick2D extends Node2D implements Interactive {
   ): StickPointer | null {
     for (const candidate of candidates) {
       if (!candidate.down) continue;
-      const isLegacy = candidate.pointerId === LEGACY_POINTER_ID;
-      if (this.floating) {
-        // The un-addressed pointer carries no events and no id to ask about, so its rising edge and
-        // the `isHoveringUI` aggregate stand in — the pre-multi-touch behaviour, unchanged.
-        const startsNow = isLegacy
-          ? legacyDownEdge
-          : Joystick2D.hasDownEventThisFrame(input, candidate.pointerId);
-        if (!startsNow) continue;
-        const overUI = isLegacy ? input.isHoveringUI : input.isPointerOverUI(candidate.pointerId);
-        if (overUI) continue;
-      }
+      const press = this.uiPress(candidate.pointerId);
+      if (!press?.primary) continue;
       const world = this.screenPointToWorld(candidate.x, candidate.y, this.candidateWorld);
       if (!world) return null;
-      if (!this.floating && !this.isWithinBase(world.x, world.y)) continue;
-      return { pointerId: candidate.pointerId, worldX: world.x, worldY: world.y, down: true };
+      const claim = {
+        pointerId: candidate.pointerId,
+        worldX: world.x,
+        worldY: world.y,
+        down: true,
+      };
+      const takes = this.floating
+        ? press.holder === null && this.mayPlantUnder(input, candidate.pointerId, legacyDownEdge)
+        : this.takesPressOf(press, candidate, world);
+      if (!takes) continue;
+      input.takeUIPress(candidate.pointerId, this);
+      return claim;
     }
     return null;
   }
 
-  private static hasDownEventThisFrame(input: InputService, pointerId: number): boolean {
-    for (const event of input.pointerEvents) {
-      if (event.type === 'down' && event.pointerId === pointerId) return true;
+  /** A fixed stick takes the press on its base, and under `slideInPress` a free finger there. */
+  private takesPressOf(press: UIPress, pointer: CandidatePointer, world: Vector2): boolean {
+    const own = press.target === this;
+    if (!own && !(this.slideInPress && press.holder === null && this.isWithinBase(world))) {
+      return false;
     }
-    return false;
+    // Not from under what came up over the base since. Its own press is asked about where it landed:
+    // a quick thumb is off the base in its first frame.
+    const { x, y } = own ? press : pointer;
+    return this.hoverTargetAt(pointer.pointerId, x, y) === this;
   }
 
-  /** Whether a world point is inside the base circle — the fixed stick's claim area. */
-  private isWithinBase(worldX: number, worldY: number): boolean {
-    this.getWorldPosition(this.tmpWorldPos);
-    const dx = worldX - this.tmpWorldPos.x;
-    const dy = worldY - this.tmpWorldPos.y;
-    return Math.sqrt(dx * dx + dy * dy) < this.radius;
+  /** A floating stick comes to a finger that landed this frame, off the game's own overlays too. */
+  private mayPlantUnder(input: InputService, pointerId: number, legacyDownEdge: boolean): boolean {
+    // The un-addressed pointer carries no events and no id to ask about: its rising edge and the
+    // `isHoveringUI` aggregate stand in.
+    return pointerId === LEGACY_POINTER_ID
+      ? legacyDownEdge && !input.isHoveringUI
+      : input.startedAnew(pointerId) && !input.isPointerOverUI(pointerId);
+  }
+
+  /**
+   * @internal A fixed stick takes the presses on its base. A floating one has no place of its own:
+   * it comes to a finger that landed on nothing else.
+   */
+  override acceptsPressAt(screenX: number, screenY: number): boolean {
+    if (this.floating || !this.enabled || !this.isVisibleInTree()) return false;
+    const point = this.screenPointToWorld(screenX, screenY, this.candidateWorld);
+    return !!point && this.isWithinBase(point) && !this.isCutAwayAt(point);
+  }
+
+  /** Whether a world point is inside the base circle as it is drawn: a fixed stick's press area. */
+  private isWithinBase(worldPoint: { x: number; y: number }): boolean {
+    const own = this.worldPointToOwn(worldPoint);
+    return !!own && own.length() < this.radius;
   }
 
   /**
@@ -351,14 +372,29 @@ export class Joystick2D extends Node2D implements Interactive {
     this.visibilityTarget = 1;
   }
 
-  /** Deflect the stick towards the owned pointer: from the drag centre when floating, else from self. */
+  /**
+   * Deflect the stick towards the owned pointer: from the drag centre when floating, else from self.
+   * How far is measured in the stick's own units, as its base is drawn; the axes point where the
+   * finger went on the screen, in a turned or mirrored parent too.
+   */
   private continueDrag(worldX: number, worldY: number): void {
-    if (this.floating) {
-      this.updateHandleAndAxes(worldX - this.dragCenterWorld.x, worldY - this.dragCenterWorld.y);
-      return;
+    let center = this.dragCenterWorld;
+    if (!this.floating) {
+      this.getWorldPosition(this.tmpWorldPos);
+      center = this.tmpCenter.set(this.tmpWorldPos.x, this.tmpWorldPos.y);
     }
-    this.getWorldPosition(this.tmpWorldPos);
-    this.updateHandleAndAxes(worldX - this.tmpWorldPos.x, worldY - this.tmpWorldPos.y);
+    const offset = this.worldPointToOwn({ x: worldX, y: worldY }, this.tmpOffset);
+    const centerOwn = this.worldPointToOwn(center);
+    if (!offset || !centerOwn) return;
+    offset.sub(centerOwn).clampLength(0, this.radius);
+    this.handleMesh.position.x = offset.x;
+    this.handleMesh.position.y = offset.y;
+
+    this.inputVector
+      .set(worldX - center.x, worldY - center.y)
+      .setLength(offset.length() / this.radius);
+    this.input?.holdAxis(this.axisHorizontal, this.inputVector.x);
+    this.input?.holdAxis(this.axisVertical, this.inputVector.y);
   }
 
   /**
@@ -382,7 +418,7 @@ export class Joystick2D extends Node2D implements Interactive {
     }
   }
 
-  /** Drop a drag the joystick may no longer run at all (it was disabled mid-gesture). */
+  /** Drop a drag the joystick may no longer run at all (it was disabled or hidden mid-gesture). */
   private abortDrag(): void {
     if (!this.isDragging && this.ownedPointerId === null && this.semanticPointer === null) return;
     this.releaseDrag();
@@ -431,9 +467,9 @@ export class Joystick2D extends Node2D implements Interactive {
   }
 
   invokeInteraction(name: string, args?: Record<string, unknown>): boolean {
-    // A disabled stick accepts nothing, so an invocation reports the refusal rather than pretending
-    // it happened — the rule every `UIControl2D` already follows.
-    if (!this.enabled) return false;
+    // A disabled or hidden stick accepts nothing, so an invocation reports the refusal rather than
+    // pretending it happened — the rule every `UIControl2D` already follows.
+    if (!this.enabled || !this.isVisibleInTree()) return false;
     switch (name) {
       case 'setStick': {
         const direction = this.resolveDirection(args?.dir);
@@ -480,15 +516,15 @@ export class Joystick2D extends Node2D implements Interactive {
    */
   private pushStick(direction: [number, number], magnitude: number): boolean {
     this.getWorldPosition(this.tmpWorldPos);
-    const centerX = this.tmpWorldPos.x;
-    const centerY = this.tmpWorldPos.y;
+    const { x, y } = this.tmpWorldPos;
+    const [dx, dy] = direction;
+    // How much of the stick's own units one world unit in that direction is.
+    const unit = this.worldPointToOwn({ x: x + dx, y: y + dy })?.length();
+    if (!unit) return false;
 
-    this.runSemanticStickFrame(centerX, centerY);
-
-    const reach = this.radius * magnitude;
-    const targetX = centerX + direction[0] * reach;
-    const targetY = centerY + direction[1] * reach;
-    this.runSemanticStickFrame(targetX, targetY);
+    this.runSemanticStickFrame(x, y);
+    const reach = (this.radius * magnitude) / unit;
+    this.runSemanticStickFrame(x + dx * reach, y + dy * reach);
     return true;
   }
 
@@ -503,7 +539,7 @@ export class Joystick2D extends Node2D implements Interactive {
     this.ownedPointerId = SEMANTIC_POINTER_ID;
     // The press still has to land inside the base — a press outside the radius correctly fails to
     // start a drag, exactly as a finger's does.
-    const claim = this.floating || this.isWithinBase(worldX, worldY);
+    const claim = this.floating || this.isWithinBase({ x: worldX, y: worldY });
     this.driveDragFrame({ pointerId: SEMANTIC_POINTER_ID, worldX, worldY, down: true }, claim);
     if (!this.isDragging) {
       // The press was refused; a latch with no drag behind it would ignore real fingers for nothing.
@@ -516,23 +552,6 @@ export class Joystick2D extends Node2D implements Interactive {
   private releaseStick(): boolean {
     this.releaseDrag();
     return true;
-  }
-
-  private updateHandleAndAxes(dx: number, dy: number): void {
-    const angle = Math.atan2(dy, dx);
-    const dist = Math.sqrt(dx * dx + dy * dy);
-    const clampDist = Math.min(dist, this.radius);
-
-    const stickX = Math.cos(angle) * clampDist;
-    const stickY = Math.sin(angle) * clampDist;
-
-    this.handleMesh.position.x = stickX;
-    this.handleMesh.position.y = stickY;
-
-    this.inputVector.set(stickX / this.radius, stickY / this.radius);
-
-    this.input?.setAxis(this.axisHorizontal, this.inputVector.x);
-    this.input?.setAxis(this.axisVertical, this.inputVector.y);
   }
 
   private endDrag(): void {
@@ -582,7 +601,9 @@ export class Joystick2D extends Node2D implements Interactive {
   }
 
   private setCenterFromWorld(worldX: number, worldY: number): void {
-    this.position.set(worldX, worldY, this.position.z);
+    const local = this.tmpWorldPos.set(worldX, worldY, 0);
+    this.parent?.worldToLocal(local);
+    this.position.set(local.x, local.y, this.position.z);
     this.dragCenterWorld.set(worldX, worldY);
   }
 
@@ -646,6 +667,21 @@ export class Joystick2D extends Node2D implements Interactive {
               joystick.visibilityTarget = 1;
             }
             joystick.applyVisibility();
+          },
+        },
+        {
+          name: 'slideInPress',
+          type: 'boolean',
+          defaultValue: false,
+          ui: {
+            label: 'Slide-in Press',
+            group: 'Joystick',
+            description:
+              'A fixed stick also takes a finger that lands beside the base and slides onto it',
+          },
+          getValue: n => (n as Joystick2D).slideInPress,
+          setValue: (n, v) => {
+            (n as Joystick2D).slideInPress = Boolean(v);
           },
         },
         {

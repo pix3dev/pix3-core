@@ -1327,7 +1327,7 @@ renders them. A **model job** gives that loop an order and a memory — stages i
 without a reason, every pass's sheet and numbers, and the human's feedback from the editor's
 3D Asset Generator panel, which the agent cannot fail to notice. All of it is files in
 `.pix3/model-jobs/` (local, ignored by git; no dev server needed); the plan is
-`.plans/model-jobs.md`, the format `src/model/types.ts` (v1, validated on every read; the panel
+`.plans/done/model-jobs.md`, the format `src/model/types.ts` (v1, validated on every read; the panel
 keeps a copy), the methodology the kit's `pix3-model` skill.
 
 - `new <id>` (`[a-z0-9-]`, ≤ 64; a taken id is refused) — `--target` a scene or prefab that

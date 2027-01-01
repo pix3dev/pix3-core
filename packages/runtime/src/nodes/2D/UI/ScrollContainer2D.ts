@@ -10,7 +10,7 @@ import {
 
 import { Group2D, type Group2DProps } from '../Group2D';
 import { Node2D, type Node2DLayoutSize, type Node2DSafeInsets } from '../../Node2D';
-import type { InputService } from '../../../core/InputService';
+import { LEGACY_POINTER_ID, type InputService } from '../../../core/InputService';
 import { OVERLAY_2D_FLAG } from '../../../core/render-order-2d';
 import { coerceTextureResource, type TextureResourceRef } from '../../../core/TextureResource';
 import { configure2DTexture } from '../../../core/configure-2d-texture';
@@ -51,13 +51,6 @@ type PointerDragMode = 'content' | 'thumb' | null;
  */
 const SEMANTIC_POINTER_ID = -1;
 
-/**
- * The stand-in for the shared, un-addressed pointer (`isPointerDown` + `pointerPosition`), used
- * when the addressed pointer map is empty — a mouse (wheel scrolling has no pointer down at all),
- * and harnesses/tests that drive those two fields directly. Mirrors `UIControl2D`'s.
- */
-const LEGACY_POINTER_ID = -2;
-
 /** A pointer the container may consider this frame, in input/screen units. */
 interface CandidatePointer {
   pointerId: number;
@@ -68,7 +61,6 @@ interface CandidatePointer {
 
 /** The pointer the drag machine runs on this frame, in 2D world units. */
 interface DrivingPointer {
-  pointerId: number;
   worldX: number;
   worldY: number;
   down: boolean;
@@ -83,6 +75,8 @@ interface RowPlace {
 }
 
 export class ScrollContainer2D extends Group2D implements Interactive {
+  override readonly isPressRegion = true;
+
   dragScrollEnabled: boolean;
   wheelScrollEnabled: boolean;
   inertiaEnabled: boolean;
@@ -421,12 +415,13 @@ export class ScrollContainer2D extends Group2D implements Interactive {
    * beginning and an end is the whole interaction; only the inertia it leaves behind belongs to the
    * frames that follow.
    *
-   * Returns false when drag scrolling is switched off — the gesture genuinely cannot be delivered.
+   * Returns false when drag scrolling is switched off or the list is hidden — the gesture genuinely
+   * cannot be delivered.
    * A container whose content already fits returns true and simply does not move, exactly like a
    * finger dragging a short list.
    */
   private dragScrollBy(delta: number, releaseVelocity: number): boolean {
-    if (!this.dragScrollEnabled) {
+    if (!this.dragScrollEnabled || !this.isVisibleInTree()) {
       return false;
     }
 
@@ -661,18 +656,39 @@ export class ScrollContainer2D extends Group2D implements Interactive {
     };
   }
 
+  /** @internal A list takes the presses in its window, on its rows (see `isPressRegion`) or not. */
+  override acceptsPressAt(screenX: number, screenY: number): boolean {
+    if (!this.isVisibleInTree()) return false;
+    const point = this.screenPointToWorld(screenX, screenY, this.candidateWorld);
+    return !!point && this.isPointInViewportBounds(point) && !this.isCutAwayAt(point);
+  }
+
+  /** Whether this list, or a node that stands in it, is the one a press or the wheel goes to. */
+  private isTarget(target: object | null): boolean {
+    for (let node = target as Object3D | null; node; node = node.parent) {
+      if (node === this) return true;
+    }
+    return false;
+  }
+
   private updatePointerAndScroll(dt: number): void {
+    if (!this.isVisibleInTree()) {
+      this.ownedPointerId = null;
+      this.dragMode = null;
+      this.pointerWasDown = false;
+      this.pointerStartedInside = false;
+      this.scrollVelocity = 0;
+      return;
+    }
     const input = this.input;
     // A semantic interaction stands in for the finger; everything below is the untouched drag
     // machine, so a scripted scroll goes through the same threshold, capture, clamp and inertia a
     // real drag does.
     const semantic = this.semanticPointer;
     let isPointerDown: boolean;
-    let pointerId: number;
     if (semantic) {
       this.pointerWorld.set(semantic.x, semantic.y);
       isPointerDown = semantic.down;
-      pointerId = SEMANTIC_POINTER_ID;
     } else {
       if (!input) {
         this.pointerWasDown = false;
@@ -680,27 +696,12 @@ export class ScrollContainer2D extends Group2D implements Interactive {
         return;
       }
       const driving = this.resolveDrivingPointer(input);
-      if (!driving) {
-        this.pointerWasDown = false;
-        return;
-      }
-      this.pointerWorld.set(driving.worldX, driving.worldY);
-      isPointerDown = driving.down;
-      pointerId = driving.pointerId;
+      if (driving) this.pointerWorld.set(driving.worldX, driving.worldY);
+      isPointerDown = driving?.down ?? false;
     }
 
     const pointerWorld = this.pointerWorld;
     const pointerInBounds = this.isPointInViewportBounds(pointerWorld);
-    if (pointerInBounds || this.dragMode !== null) {
-      // Attribute the hover to the finger that produced it, so a *different* finger elsewhere is not
-      // reported as "over UI" (that is what lets a floating joystick start next to a scrolling list).
-      // Pseudo-pointers carry no real id and fall back to the aggregate.
-      if (pointerId >= 0) {
-        input?.registerHover(this.nodeId, pointerId);
-      } else {
-        input?.registerHover(this.nodeId);
-      }
-    }
 
     if (!this.pointerWasDown && isPointerDown) {
       this.pointerStartedInside = pointerInBounds;
@@ -720,7 +721,7 @@ export class ScrollContainer2D extends Group2D implements Interactive {
       this.ownedPointerId = null;
     }
 
-    if (this.wheelScrollEnabled && input && pointerInBounds && input.wheelDelta.y !== 0) {
+    if (!semantic && input && this.takesWheel(input)) {
       this.scrollY += input.wheelDelta.y * this.wheelSensitivity;
       this.scrollVelocity = 0;
     }
@@ -770,18 +771,15 @@ export class ScrollContainer2D extends Group2D implements Interactive {
   /**
    * The pointer this frame's drag machine runs on — the one this container owns.
    *
-   * - **Claim** — a pointer that is down inside the viewport (thumb included). A press that lands
-   *   outside is not claimed at all, which is the old `pointerStartedInside === false` case: it can
-   *   never scroll the list.
+   * - **Claim** — a pointer whose press began on this list or on a node in it (thumb included). A
+   *   press that began outside, or on a wall over the list, can never scroll it.
    * - **Follow** — the owned pointer is followed wherever it goes, out of the viewport included,
    *   and while it is owned no other finger exists for this container: a second finger landing in
    *   the list cannot add to the scroll or restart the threshold.
    * - **Terminal** — `'up'` is a normal release (the velocity it left behind becomes a fling);
    *   `'cancel'`, or the pointer vanishing with no terminal event at all, drops the velocity first,
    *   because an interrupted gesture must not fling the list.
-   * - **Nothing owned** — one observer frame with `down` forced false, so wheel scrolling and the
-   *   hover registration still work with no pointer down (the mouse case) without a stray finger
-   *   outside the viewport being able to start a drag.
+   * - **Nothing owned** — null: the machine runs on with no pointer, for the inertia.
    */
   private resolveDrivingPointer(input: InputService): DrivingPointer | null {
     const candidates = this.collectCandidatePointers(input);
@@ -789,27 +787,34 @@ export class ScrollContainer2D extends Group2D implements Interactive {
     const owned = this.ownedPointerId;
     if (owned !== null) {
       const current = candidates.find(candidate => candidate.pointerId === owned);
-      if (current) {
-        return this.resolveCandidate(current);
+      // The same id down again (a mouse) is another press: the one that was followed is over.
+      const press = this.uiPress(owned);
+      if (!current || input.startedAnew(owned) || (press && !this.isTarget(press.target))) {
+        return this.finishOwnedPointer(input, owned);
       }
-      return this.finishOwnedPointer(input, owned);
+      return this.resolveCandidate(current);
     }
 
-    let observed: DrivingPointer | null = null;
     for (const candidate of candidates) {
+      if (!candidate.down) continue;
       const resolved = this.resolveCandidate(candidate);
-      if (!resolved) continue;
-      const inBounds = this.isPointInViewportBounds(this.candidateWorld);
-      if (candidate.down && inBounds) {
-        this.ownedPointerId = candidate.pointerId;
-        return resolved;
-      }
-      if (inBounds || observed === null) {
-        observed = { ...resolved, down: false };
-      }
-      if (inBounds) break;
+      if (!resolved || !this.isPointInViewportBounds(this.candidateWorld)) continue;
+      const press = this.uiPress(candidate.pointerId);
+      if (!press?.primary || !this.isTarget(press.target)) continue;
+      // Not under what came up over the list since.
+      if (!this.isTarget(this.hoverTargetAt(candidate.pointerId, candidate.x, candidate.y)))
+        continue;
+      this.ownedPointerId = candidate.pointerId;
+      return resolved;
     }
-    return observed;
+    return null;
+  }
+
+  /** Whether the wheel turned over this list. The hit test runs only in a frame it did. */
+  private takesWheel(input: InputService): boolean {
+    if (!this.wheelScrollEnabled || input.wheelDelta.y === 0) return false;
+    const { x, y } = input.pointerPosition;
+    return this.isTarget(this.hoverTargetAt(LEGACY_POINTER_ID, x, y));
   }
 
   /**
@@ -841,46 +846,20 @@ export class ScrollContainer2D extends Group2D implements Interactive {
   private resolveCandidate(candidate: CandidatePointer): DrivingPointer | null {
     const world = this.screenPointToWorld(candidate.x, candidate.y, this.candidateWorld);
     if (!world) return null;
-    return {
-      pointerId: candidate.pointerId,
-      worldX: world.x,
-      worldY: world.y,
-      down: candidate.down,
-    };
+    return { worldX: world.x, worldY: world.y, down: candidate.down };
   }
 
   /** Close the gesture the way the owned pointer ended (see {@link resolveDrivingPointer}). */
   private finishOwnedPointer(input: InputService, ownedPointerId: number): DrivingPointer {
-    const terminal = ScrollContainer2D.findTerminalEvent(input, ownedPointerId);
-    if (terminal?.type === 'up') {
-      const world = this.screenPointToWorld(terminal.x, terminal.y, this.candidateWorld);
-      if (world) {
-        return { pointerId: ownedPointerId, worldX: world.x, worldY: world.y, down: false };
-      }
+    const end = input.pressEnd(ownedPointerId);
+    if (end?.type === 'up') {
+      const world = this.screenPointToWorld(end.x, end.y, this.candidateWorld);
+      if (world) return { worldX: world.x, worldY: world.y, down: false };
     } else {
       this.scrollVelocity = 0;
     }
     // No usable terminal coordinates: end the gesture where the pointer was last seen.
-    return {
-      pointerId: ownedPointerId,
-      worldX: this.pointerWorld.x,
-      worldY: this.pointerWorld.y,
-      down: false,
-    };
-  }
-
-  /** The last `'up'` / `'cancel'` this frame carried for the given pointer, if any. */
-  private static findTerminalEvent(
-    input: InputService,
-    pointerId: number
-  ): { type: string; x: number; y: number } | null {
-    const events = input.pointerEvents;
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index];
-      if (event.pointerId !== pointerId) continue;
-      if (event.type === 'up' || event.type === 'cancel') return event;
-    }
-    return null;
+    return { worldX: this.pointerWorld.x, worldY: this.pointerWorld.y, down: false };
   }
 
   private getScrollableChildren(): Node2D[] {

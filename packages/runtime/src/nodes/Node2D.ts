@@ -1,4 +1,4 @@
-import { MathUtils, type Material, Vector2, Vector3 } from 'three';
+import { MathUtils, type Material, type Object3D, Vector2, Vector3 } from 'three';
 
 import { NodeBase, type NodeBaseProps } from './NodeBase';
 import type { PropertyDefinition, PropertySchema } from '../fw/property-schema';
@@ -8,6 +8,7 @@ import {
   setNodePropertyValue,
 } from '../fw/property-schema-utils';
 import { LAYER_2D } from '../constants';
+import type { UIPress } from '../core/InputService';
 import {
   applyBlendMode2DToMaterial,
   normalizeBlendMode2D,
@@ -134,7 +135,7 @@ export class Node2D extends NodeBase {
   /** Shared scratch for pointer unprojection (single-threaded, reused per call). */
   private static readonly scratchUnproject = new Vector3();
   private static readonly scratchContains = new Vector2();
-  private static readonly scratchLocal = new Vector3();
+  private static readonly scratchOwn = new Vector2();
   /**
    * Marks this node as a CanvasLayer2D boundary — its subtree renders in the
    * fixed overlay band (LAYER_2D_OVERLAY) through the identity overlay camera,
@@ -738,6 +739,117 @@ export class Node2D extends NodeBase {
     return false;
   }
 
+  /**
+   * Whether this node is cut away at a world point for a press: by the innermost clip, and by every
+   * list further up. A card with a clip of its own is drawn past the window of the list it stands
+   * in, under a header perhaps, and the press there is the header's.
+   */
+  protected isCutAwayAt(worldPoint: Vector2): boolean {
+    if (this.isClippedAt(worldPoint)) return true;
+    for (let above = this.parent; above; above = above.parent) {
+      if (!(above instanceof Node2D) || !above.isPressRegion) continue;
+      if (above.showsChildrenAt(worldPoint) === false) return true;
+    }
+    return false;
+  }
+
+  /**
+   * @internal A region that takes presses between the nodes that stand in it, and gives way to
+   * those whatever their z (a `ScrollContainer2D` and its rows).
+   */
+  readonly isPressRegion: boolean = false;
+
+  /** @internal Whether a press at this point (input units) lands on this node by its own test. */
+  acceptsPressAt(_screenX: number, _screenY: number): boolean {
+    return false;
+  }
+
+  /**
+   * @internal The node a press at a point (input units) goes to: of those that accept it, the one
+   * drawn on top (the overlay band, then z, then the tree). One walk of the visible tree.
+   */
+  static pressTargetIn(
+    roots: readonly Object3D[],
+    screenX: number,
+    screenY: number
+  ): Node2D | null {
+    let top: Node2D | null = null;
+    let region: Node2D | null = null;
+    let regionIsLater = false;
+    for (const root of roots) {
+      root.traverseVisible(node => {
+        if (!(node instanceof Node2D) || !node.acceptsPressAt(screenX, screenY)) return;
+        const best = node.isPressRegion ? region : top;
+        if (best && node.comparePaintOrder(best) < 0) return;
+        regionIsLater = node.isPressRegion;
+        if (node.isPressRegion) region = node;
+        else top = node;
+      });
+    }
+    return Node2D.topOfRegion(top, region, regionIsLater);
+  }
+
+  /** The list or what is in front of it: a row of its own always is, by z or not. */
+  private static topOfRegion(
+    top: Node2D | null,
+    region: Node2D | null,
+    regionIsLater: boolean
+  ): Node2D | null {
+    if (!top || !region) return top ?? region;
+    for (let above = top.parent; above; above = above.parent) if (above === region) return top;
+    const order = region.comparePaintOrder(top);
+    return order > 0 || (order === 0 && regionIsLater) ? region : top;
+  }
+
+  /** @internal {@link pressTargetIn} over the scene; over this node's own tree without one. */
+  pressTargetAt(screenX: number, screenY: number): Node2D | null {
+    const roots = this.scene?.getRootNodes();
+    if (roots?.length) return Node2D.pressTargetIn(roots, screenX, screenY);
+    let root: Object3D = this;
+    while (root.parent) root = root.parent;
+    return Node2D.pressTargetIn([root], screenX, screenY);
+  }
+
+  /** @internal The press of a pointer, settled: what it began on and who may act on it. */
+  protected uiPress(pointerId: number): UIPress | null {
+    return this.input?.uiPress(pointerId, (x, y) => this.pressTargetAt(x, y)) ?? null;
+  }
+
+  /**
+   * @internal Whether the press of a pointer this node follows is still its own. Not so when the node
+   * was out of the tree, missed the end of its press, and the same id (a mouse's) is down again.
+   */
+  protected holdsPress(pointerId: number): boolean {
+    const press = this.uiPress(pointerId);
+    return !press || press.holder === this;
+  }
+
+  /** @internal The node on top under a pointer: one hit test per pointer position per frame. */
+  protected hoverTargetAt(pointerId: number, screenX: number, screenY: number): object | null {
+    return (
+      this.input?.getUIHoverTarget(pointerId, screenX, screenY, (x, y) =>
+        this.pressTargetAt(x, y)
+      ) ?? null
+    );
+  }
+
+  /**
+   * A 2D world point in this node's own units, through its whole transform: what every press area
+   * is measured in. Null while the node is drawn at no size (a scale of 0), where no point is its.
+   */
+  protected worldPointToOwn(
+    worldPoint: { x: number; y: number },
+    target: Vector2 = Node2D.scratchOwn
+  ): Vector2 | null {
+    this.updateWorldMatrix(true, false);
+    const m = this.matrixWorld.elements;
+    const determinant = m[0] * m[5] - m[1] * m[4];
+    if (!(Math.abs(determinant) > 1e-10)) return null;
+    const dx = worldPoint.x - m[12];
+    const dy = worldPoint.y - m[13];
+    return target.set((m[5] * dx - m[4] * dy) / determinant, (m[0] * dy - m[1] * dx) / determinant);
+  }
+
   /** True when this node or an ancestor is a CanvasLayer2D (fixed overlay band). */
   protected isInOverlayBand(): boolean {
     let current: Node2D | null = this;
@@ -973,9 +1085,8 @@ export class Node2D extends NodeBase {
     if (!(width > 0) || !(height > 0)) return false;
     const point = this.screenPointToWorld(screenX, screenY, Node2D.scratchContains);
     if (!point || this.isClippedAt(point)) return false;
-    this.updateWorldMatrix(true, false);
-    const local = this.worldToLocal(Node2D.scratchLocal.set(point.x, point.y, 0));
-    return Math.abs(local.x) <= width / 2 && Math.abs(local.y) <= height / 2;
+    const own = this.worldPointToOwn(point);
+    return !!own && Math.abs(own.x) <= width / 2 && Math.abs(own.y) <= height / 2;
   }
 
   getCurrentLayoutSize(): Node2DLayoutSize {

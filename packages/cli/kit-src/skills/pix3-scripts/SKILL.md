@@ -428,12 +428,12 @@ keeps the first that counts (a reward after the close is ignored, no close in 60
   `for (const g of this.gestures.update(this.input?.pointerEvents ?? [], this.scene))` →
   `{ type: 'tap', at }` or `{ type: 'swipe', direction: 'left'|'right'|'up'|'down', from, to }`
   (world units; a swipe fires once, as the finger crosses the threshold — a match-3 swap — and a
-  drag is never also a tap). Thresholds are CSS px at any pixel ratio. A press a UI control holds
-  (a button over the board, a slider) is skipped — the button's tap is not also a board tap
-  (`ignoreUI: false` to get every press).
+  drag is never also a tap). Thresholds are CSS px at any pixel ratio. A press that began on UI
+  (a button over the board, a list, a modal's `blocksPointerInput` backdrop) is skipped — the
+  button's tap is not also a board tap (`ignoreUI: false` to get every press).
 - Polled: `input.isPointerDown`, `input.pointerPosition` (canvas space — use
-  `scene.getPointer2DWorldPosition()` for world), `input.isPointerOverUI(pointerId)`,
-  `input.getButton(name)`, `input.getAxis(name)`.
+  `scene.getPointer2DWorldPosition()` for world), `input.getButton(name)`,
+  `input.getAxis(name)`, `input.isPointerOverUI(pointerId)` (this press began on UI: known on its `'down'`).
 - Keys held: `input.getButton('Key_ArrowLeft')`, `getButton('Key_D')` — `Key_` + the
   `KeyboardEvent.code` (the form player controllers use). In `input.keyEvents`
   compare `event.code` (`'KeyW'`, `'ArrowUp'`, `'Space'`) — case-sensitive.

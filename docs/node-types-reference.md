@@ -168,14 +168,14 @@ mistake it exists to prevent: build the whole game out of coloured rects, then s
 | `width`              | number  | 100     | Width in design pixels                                               |
 | `height`             | number  | 100     | Height in design pixels                                              |
 | `color`              | color   | #ffffff | Fill colour (authored sRGB hex)                                      |
-| `blocksPointerInput` | boolean | false   | Block hover and presses on UI controls behind this visible rectangle |
+| `blocksPointerInput` | boolean | false   | A wall: takes the presses and hover of everything behind it          |
 
 **Usage Notes:**
 
 - Centred on its own origin, like every 2D node — `position` is the rect's centre, not a corner.
 - `opacity` comes from `Node2D` and multiplies the fill; there is no separate alpha property.
 - No texture, no nine-slice: for a panel with a border use `TiledSprite2D` in `nine-slice` mode.
-- Set `blocksPointerInput: true` on a modal's full-screen dim backdrop. Controls painted above it still respond; controls below it cannot hover or activate. A hidden backdrop (including a hidden ancestor) blocks nothing, nor does one where a clip cuts it away. Opacity does not affect blocking, so opening and closing fades keep the modal isolated.
+- Set `blocksPointerInput: true` on a modal's full-screen dim backdrop. Controls painted above it still respond; controls, lists (the wheel too) and sticks below it get nothing, and `input.isPointerOverUI(id)` is true for a press on it. A hidden backdrop (including a hidden ancestor) blocks nothing, nor does one where a clip cuts it away. Opacity does not affect blocking, so opening and closing fades keep the modal isolated.
 
 ---
 
@@ -441,6 +441,8 @@ Physical presses target the topmost enabled, visible interactive control in pain
 order. The gesture stays with that target until release/cancel: a button that opens
 a modal cannot also press its newly visible close button. The next press can close
 the modal immediately. Labels and bars are display-only and do not block buttons.
+A button takes only a press that began on it, with the primary button of a mouse; off it and back
+presses again. The press area is the button as it is drawn, through every scale and rotation above it.
 
 **Type String:** `Button2D`
 
@@ -462,9 +464,11 @@ the modal immediately. Labels and bars are display-only and do not block buttons
 | `sliceBorderRight`  | number  | 0        | Right 9-slice inset, in source px                                |
 | `sliceBorderTop`    | number  | 0        | Top 9-slice inset, in source px                                  |
 | `sliceBorderBottom` | number  | 0        | Bottom 9-slice inset, in source px                               |
+| `slideInPress`      | boolean | false    | Also press when a finger already down slides onto it             |
 
 **Usage Notes:**
 
+- `slideInPress` is on every UI control (checkbox, slider, slot too). Set it on the keys of a d-pad or a piano: the finger may come from the free board or from another such key, never from a plain button, a list or a wall
 - Emits button press events when clicked
 - Visual states: default, hover, pressed
 - Use `buttonAction` to identify button function in scripts
@@ -575,6 +579,7 @@ A virtual analog stick control for touch or mouse input. Commonly used for chara
 | `enabled`        | boolean | true       | When false the stick accepts no input and drops any drag in progress        |
 | `radius`         | number  | 50         | Base radius; also the handle's travel limit                                 |
 | `floating`       | boolean | false      | Hidden until a touch summons it under the finger, then fades out on release |
+| `slideInPress`   | boolean | false      | A fixed stick also takes a finger that slides onto its base                 |
 | `axisHorizontal` | string  | Horizontal | Virtual axis written with the X deflection (-1..1)                          |
 | `axisVertical`   | string  | Vertical   | Virtual axis written with the Y deflection (-1..1)                          |
 
@@ -584,8 +589,12 @@ A virtual analog stick control for touch or mouse input. Commonly used for chara
 - Captures the finger that started the drag and follows only that one, so a second thumb can press
   buttons (or drive a second stick) without disturbing it. A `pointercancel` — a finger dragged off
   the edge of the screen — returns the axes to zero, it never leaves them pushed
-- A floating stick starts on a **new** touch that is not over UI, asked per finger: a button held by
-  another thumb no longer blocks it
+- A fixed stick takes a press that began on its base; a floating one a **new** touch that landed on
+  nothing else (no control, list or wall), asked per finger: a button held by another thumb does not
+  block it
+- Hidden, disabled or behind a wall (`blocksPointerInput`) it takes nothing; hidden or taken out of the
+  scene while it is held, it lets go and the axes return to zero
+- Under a scaled group the base and the reach are as large as they are drawn
 - Ideal for mobile/touch interfaces
 
 ---
@@ -766,6 +775,9 @@ optional themeable scrollbar. Use it for inventories, leaderboards, long setting
   it shows.
 - One child stays: a background stretched over the window's height (`verticalAlign: stretch`, no
   taller than the window). A header goes beside the list, not in it.
+- It scrolls by a press that began on it or on something in it, and by the wheel over it. Hidden, or
+  where a wall (`blocksPointerInput`) or another control covers it, it takes neither. A press in its window is
+  the UI's (`input.isPointerOverUI(id)`), between the rows too, so the board behind it gets no tap.
 - From a script, `list.scrollY = 240` jumps there (clamped to the content). To scroll as a finger
   does, from a test or a tutorial: `list.invokeInteraction('scrollBy', { delta: 240 })`,
   `('scrollTo', { offset: 240 })`, `('fling', { velocity: 900 })`.
@@ -1644,9 +1656,9 @@ filter).
 | HemisphereLightNode  | skyColor, groundColor, intensity                                                                   |
 | PointLightNode       | color, intensity, distance, decay                                                                  |
 | SpotLightNode        | color, intensity, distance, angle, penumbra                                                        |
-| Button2D             | width, height, backgroundColor, buttonAction, textureNormal/Hover/Pressed/Disabled, sliceBorder\*  |
+| Button2D             | width, height, backgroundColor, buttonAction, slideInPress, textureNormal/Hover/Pressed/Disabled, sliceBorder\* |
 | Slider2D             | width, minValue, maxValue, value, textureTrack/Fill/Thumb, sliceBorder\*                           |
-| Joystick2D           | enabled, radius, floating, axisHorizontal, axisVertical                                            |
+| Joystick2D           | enabled, radius, floating, slideInPress, axisHorizontal, axisVertical                              |
 | Checkbox2D           | size, checked, textureBox, textureBoxChecked, textureMark                                          |
 | Bar2D                | width, value, minValue, maxValue, barColor, backBackgroundColor, textureTrough/Fill, sliceBorder\* |
 | InventorySlot2D      | width, height, quantity, showQuantity, backdropColor, selectionColor                               |

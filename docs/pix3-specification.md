@@ -1,8 +1,8 @@
 # Pix3 — Technical Specification
 
-Version: 2.14
+Version: 2.15
 
-Date: 2026-12-29
+Date: 2027-01-01
 
 > **Reading this doc economically (agents):** it is long — don't load the whole
 > file. `Grep` the heading _text_ below, then `Read` with `offset`/`limit`.
@@ -838,6 +838,12 @@ root:
     groups: [actors, player]
 ```
 
+An instance of a prefab, in a scene file or spawned with `scene.instantiate`, keeps the groups the
+prefab's file gives its nodes, those of nested prefabs too. The instance's root is in the groups of
+the prefab's root and in those of its own `groups:`; a save of the scene writes only the latter. An
+instance can add groups to its root, but it cannot take away one of the prefab's or change the
+groups of an inner node (`SceneLoader.instance-groups.spec.ts`).
+
 ## 6.19a Editor Peek (View Mask)
 
 Peek is the editor's answer to "let me see what is UNDER this" — three stacked UI screens, a HUD over
@@ -933,6 +939,7 @@ interface PrefabMetadata {
   instanceRootId: string; // ID of the root node of this instance
   sourcePath: string; // Path to the source prefab file (res://...)
   basePropertiesByLocalId?: Record<string, Record<string, unknown>>; // Original property values
+  inheritedGroups?: string[]; // On an instance root: groups that come only from the prefab; not saved
 }
 ```
 
@@ -1049,7 +1056,7 @@ Godot/Unity-style keyframe animation of node properties with tweened interpolati
 
 ### 6.21.2 Spoken lines, shots and subtitles
 
-Plan and decisions: `.plans/cutscenes-voice.md`. Working example: the `story` template.
+Plan and decisions: `.plans/done/cutscenes-voice.md`. Working example: the `story` template.
 
 ```yaml
 clips:
@@ -1154,7 +1161,7 @@ Godot-inspired localization (`TranslationServer`/`tr()` adapted to Pix3): per-lo
 
 The **Asset Generator** panel (`pix3-generate-panel`, Window → Asset Generator) makes raster art with Gemini or OpenAI; a result reaches the project only through the panel's **Save to project**. Keys are set in the panel or in Editor Settings → AI Images and stored by the plugin in `~/.pix3/keys.json` (0600; `.pix3/local/keys.json` when the home is not writable); the page sees only "set" and the last four characters, and every request goes through `/__pix3/api/proxy/{gemini,openai}`, which adds the key and forwards the generation endpoints only. Record: `.plans/done/editor-core-port.md` §11 ("Image-gen key proxy"). Models with an alpha channel (Nano Banana 3, the GPT Image models) offer a transparent background.
 
-A coding agent draws with **`pix3 image gen`** (`packages/cli/src/image-gen/`): the same models and the same key files (the environment wins), called directly, the price printed before each paid call, the result a candidate in `.pix3/images/` until `--out` puts it into the project. Without a key it exits 3 and nothing else changes. Usage: `packages/cli/README.md` → "`pix3 image`"; record: `.plans/image-gen-cli.md`.
+A coding agent draws with **`pix3 image gen`** (`packages/cli/src/image-gen/`): the same models and the same key files (the environment wins), called directly, the price printed before each paid call, the result a candidate in `.pix3/images/` until `--out` puts it into the project. Without a key it exits 3 and nothing else changes. Usage: `packages/cli/README.md` → "`pix3 image`"; record: `.plans/done/image-gen-cli.md`.
 
 ## 6.24 Play and Debug Mode
 
@@ -1198,7 +1205,7 @@ Record: `.plans/done/player-build.md` P33, P34; `.plans/done/play-in-page.md`. C
 
 ## 6.25 Model Jobs
 
-The coding agent builds 3D models itself (`GeometryMesh` parts in a prefab, looked at with `pix3 render`); a **model job** gives that work stages, a record of every pass and a channel for the human's feedback. No LLM runs in the editor and nothing here needs the dev server: it is files in `.pix3/model-jobs/` (outside the revision set and git), written by the CLI and, for feedback only, by the editor's 3D Asset Generator panel. Plan: `.plans/model-jobs.md`.
+The coding agent builds 3D models itself (`GeometryMesh` parts in a prefab, looked at with `pix3 render`); a **model job** gives that work stages, a record of every pass and a channel for the human's feedback. No LLM runs in the editor and nothing here needs the dev server: it is files in `.pix3/model-jobs/` (outside the revision set and git), written by the CLI and, for feedback only, by the editor's 3D Asset Generator panel. Plan: `.plans/done/model-jobs.md`.
 
 - **Files.** `<id>/job.json` (the job: target `res://`, node, reference copy and sha256, views, size, `stages`, `status` running / done / failed, `result`, `wait`, `feedback` delivery state, `passes`), `<id>/reference.<ext>`, `<id>/passes/NN-<stage>/{sheet.png,report.json}` (immutable), `<id>/feedback.jsonl` (one immutable JSON line per entry: pass, text, verdict accept / changes / null, marks — rect / point / path / arrow (`from` → `to`) in 0..1 of the sheet, with the view they are on — and `feedback/<id>.png`, the sheet with the marks drawn), and `index.json`, derived from every `job.json`. Format v1, validated on every read on both sides (paths only inside the job): `packages/cli/src/model/types.ts`.
 - **Writes.** The CLI holds `.pix3/model-jobs/.lock` (`wx`, pid + time, a dead holder's lock older than 30 s is taken over) for each read-modify-write of `job.json` and rewrites `index.json` after it; a pass publishes sheet and report, then `job.json`, then `index.json`, each through a temp file and a rename; Chrome renders outside the lock and a failed render records nothing. The panel only appends to `feedback.jsonl` with `If-Match` and creates its PNGs `createOnly`, with an id made once per send, so a retry never duplicates. The plugin's own write to a `.pix3/…` path sends no `pix3:fs` event and is not remembered as an own write (`ProjectFiles.performPut` / `performChangeset`).
@@ -1320,11 +1327,30 @@ still loads without it — the node keeps its authored properties and warns.
 ### 7.2.2 Skinned 2D UI controls
 
 Physical UI gestures have one target: the topmost enabled, visible interactive
-control under the pointer, ordered by overlay band, effective `zIndex`, then tree
-paint order. Display-only labels and bars do not intercept the gesture. Ownership
+control, list (`ScrollContainer2D`), fixed `Joystick2D` or input barrier where the
+pointer came down, ordered by overlay band, effective `zIndex`, then tree paint order;
+a list stands behind its own rows. Display-only labels and bars do not intercept the
+gesture. `InputService` settles it once per press, when the frame begins: before fixed
+updates, tweens and scripts, by the transforms of the last picture. Ownership
 lasts until release/cancel, even when a callback hides its target or opens a modal;
 a newly revealed close button cannot reuse the opening press. A fresh press can
 close immediately, with no timer or debounce. Each pointer is independent.
+
+`isPointerOverUI(id)` reads that record: true for the whole press when it began on any
+of those, on its first frame too, and false for the whole press when it began on the
+free board. A control is pressed only by a press that began on it (sliding off cancels,
+sliding back presses again); `slideInPress: true` on a control also takes a finger
+from the free board or from another such control, and on a fixed `Joystick2D` one from
+the free board. The default, false, is omitted from a saved scene. A floating stick
+takes only a new press on the free board. A list scrolls only by a press that began on
+it or on a node in it, and by the wheel only where it is the topmost target. Of a
+mouse only the primary button presses; the others reach the game through
+`pointerEvents`. A hidden list or stick takes nothing and lets go of what it held;
+the axes of a stick that left the tree in mid-drag return to 0 once a frame has gone by without it.
+
+A press area is the control's own box through its whole transform, as drawn in that
+frame; at a scale of 0 there is none. While a control is held, its area does not shrink
+below its size at the press.
 
 Hover uses this same topmost target. A `ColorRect2D` with
 `blocksPointerInput: true` participates as a non-interactive input barrier within
@@ -1535,7 +1561,8 @@ Phases and gates are §G of `.plans/pix3-core.md`; what is built and what is not
 
 > Section numbers cited in older entries reflect the numbering at that release; the appended systems were renumbered to 6.15–6.22 to remove duplicate numbers. Refer to sections by heading text.
 
-- **2.14 (2026-12-29):** **Cutscenes that talk** (6.21.2; plan `.plans/cutscenes-voice.md`). Keyframe clips have dialogue and shot tracks; a key or the end of a clip can be anchored to a spoken line, so another recording or language moves the rest by itself; `voices` in the locale tables; subtitles by default (`scene.subtitles`, `core:Subtitles`); a `voice` bus the music goes down under; `pix3 validate` checks lines, recordings, anchors and shots; the starter `story`. Conversations with answers and conditions are files `dialogues/*.json` played by `scene.dialogue` and drawn by `core:DialogueBox` (6.21.3). `pix3 voice` and the tab Voices of the sound lab make, compare and pick recordings. The Animation panel edits lines, shots and anchors, draws recordings as waveforms and previews voices and cameras; the debug overlay's Cutscenes tab (`?cutscene=`, `debug.cutscene`) plays a clip from any line. **Changed for existing games:** a clip's sounds stop with the clip — on pause, stop and skip — and skipping a cutscene no longer starts the sounds that were still ahead (its events fire as before).
+- **2.15 (2027-01-01):** **Every press has one owner, settled before anything ticks** (7.2.2). `InputService` keeps one record per press: what was drawn on top where the pointer came down, be it a control, a list, a fixed stick or a wall (`blocksPointerInput`). Controls, lists, sticks, `isPointerOverUI` and `GestureTracker` all read it. New property `slideInPress` on every UI control and on `Joystick2D` (d-pads). Press areas, a slider's drag and a stick's reach go through the whole transform, so a control under a scaled or turned group answers where it is drawn. **Changed for existing games:** a button no longer takes a finger that came down elsewhere and slid onto it, nor does a fixed stick (set `slideInPress`); `isPointerOverUI(id)` is true from the frame of the `'down'`, over walls and lists too, and stays as it was at the start of the press; other mouse buttons press no controls and scroll no lists; hidden lists and sticks, and those behind a wall, take nothing; a button at scale 0 cannot be pressed.
+- **2.14 (2026-12-29):** **Cutscenes that talk** (6.21.2; plan `.plans/done/cutscenes-voice.md`). Keyframe clips have dialogue and shot tracks; a key or the end of a clip can be anchored to a spoken line, so another recording or language moves the rest by itself; `voices` in the locale tables; subtitles by default (`scene.subtitles`, `core:Subtitles`); a `voice` bus the music goes down under; `pix3 validate` checks lines, recordings, anchors and shots; the starter `story`. Conversations with answers and conditions are files `dialogues/*.json` played by `scene.dialogue` and drawn by `core:DialogueBox` (6.21.3). `pix3 voice` and the tab Voices of the sound lab make, compare and pick recordings. The Animation panel edits lines, shots and anchors, draws recordings as waveforms and previews voices and cameras; the debug overlay's Cutscenes tab (`?cutscene=`, `debug.cutscene`) plays a clip from any line. **Changed for existing games:** a clip's sounds stop with the clip — on pause, stop and skip — and skipping a cutscene no longer starts the sounds that were still ahead (its events fire as before).
 - **2.13 (2026-12-27):** **A node loads the files it names, wherever the name came from.** One mechanism (`core/node-files.ts`; a node type declares its files, `NodeBase.loadFiles()` brings them) serves the scene file, a node built in code, an assignment in play, an override on a prefab instance and a locale switch; the loader's per-type loading and each node's own are gone. An instance keeps everything its prefab's file says (`core/scene-disk-format.ts`), a model's `src` included. **`platform.openPage(address)`** opens a web page from a game, also from a frame that may open no tabs. A still screen stays still for `setPaintPolicy`: the layout pass, a scroll list, a joystick, an idle emitter and a resting trail write only what changed. A `ScrollContainer2D` whose rows its flow or their anchors place scrolls (a header pinned inside one goes with them); of nested clips the innermost decides; an anchored `Sprite2D` made in code takes its picture's size; a vector changed in place (`tileOffset.x += dt`, `anchor.x = 0`) shows; `castShadow` / `receiveShadow` set by a script reach the mesh and the light, and those of a model a script loads reach its meshes; a picture cleared in the inspector leaves the scene file. A control takes a press only where it shows (a slider already held in a list follows the finger out of it), and a tooltip opens only for what the pointer reaches; `popIn` rests at the scale the node has when it starts; `onReady` needs no `onStart`; `getViewportInfo()` is in CSS pixels from the first frame; `InventorySlot2D`'s border is a frame round the slot. A run without a browser (`pix3 smoke`, `createHeadlessGame`) has a screen of a real size, so a swipe there is as long as on a phone and no tap: a golden or a replay with swipes may have to be recorded again. A build ships the pictures a script names by concatenation, `pix3 check` calls a picture unused by the same rule, and a page in `public/` is not read as the game's code. The gaps came from a board game made with 2.0.0-alpha.19; what was found on the way and left is in `.plans/TODO.md`.
 - **2.12 (2026-12-26):** **Record mode** (Play and Debug Mode): the debug overlay's Record tab lets an agent on the page record the game as MP4 with sound — phone screens, quality, format, bots at a player's pace, cuts, JAM's preview clip — into `.pix3/videos/`. `AudioService.openTap()`; `bot_start` takes `pace: 'realtime'`; the dev page's `__PIX3_PLAYER__.debug.record`. Also **`SceneRunner.setPaintPolicy`** (an unchanged picture is not painted again) and shaders compiled before they are seen (`docs/nodes-and-systems.md`).
 - **2.11 (2026-12-25):** **`pix3 image`** (6.23): an agent draws with Gemini or OpenAI on the person's key, with real alpha, references and `--slice`. The Asset Generator's models renewed: Nano Banana 3 with a transparent background, GPT Image 2.6 / 2.5 in place of the ones OpenAI shut down.

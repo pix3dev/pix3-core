@@ -190,10 +190,8 @@ export class Slider2D extends UIControl2D {
   }
 
   override isPointInBounds(worldPoint: Vector2): boolean {
-    this.getWorldPosition(this.tmpWorldPos);
-    const dx = Math.abs(worldPoint.x - this.tmpWorldPos.x);
-    const dy = Math.abs(worldPoint.y - this.tmpWorldPos.y);
-    return dx <= this.width / 2 && dy <= this.height / 2;
+    const own = this.pressPoint(worldPoint);
+    return !!own && Math.abs(own.x) <= this.width / 2 && Math.abs(own.y) <= this.height / 2;
   }
 
   override tick(dt: number): void {
@@ -212,7 +210,10 @@ export class Slider2D extends UIControl2D {
   }
 
   protected override onPointerDrag(pointerWorld: Vector2): void {
-    this.updateSliderFromPointer(pointerWorld.x);
+    const own = this.worldPointToOwn(pointerWorld);
+    if (!own) return;
+    const normalized = Math.max(0, Math.min(1, own.x / this.width + 0.5));
+    this.setValue(this.minValue + normalized * (this.maxValue - this.minValue));
   }
 
   /** True while the handle is being dragged (the press that owns the pointer). */
@@ -275,43 +276,35 @@ export class Slider2D extends UIControl2D {
    */
   private dragHandleTo(targetValue: number): boolean {
     const clamped = Math.max(this.minValue, Math.min(this.maxValue, targetValue));
-    const point = this.getSemanticPointerPoint();
-    const startX = this.worldXForValue(this.value);
-    const endX = this.worldXForValue(clamped);
-    const midX = (startX + endX) / 2;
+    const start = this.worldPointForValue(this.value);
+    const end = this.worldPointForValue(clamped);
 
-    if (!this.runSemanticPointerFrame(point.set(startX, point.y), true, true)) {
+    if (!this.runSemanticPointerFrame(start, true, true)) {
       return false;
     }
     // An intermediate frame keeps this a drag rather than a teleport: anything watching
     // onPointerDrag (juice, live previews, a script scrubbing audio) sees motion.
-    if (!this.runSemanticPointerFrame(point.set(midX, point.y), true, true)) {
+    if (!this.runSemanticPointerFrame(start.lerp(end, 0.5), true, true)) {
       return false;
     }
-    if (!this.runSemanticPointerFrame(point.set(endX, point.y), true, true)) {
+    if (!this.runSemanticPointerFrame(end, true, true)) {
       return false;
     }
-    return this.runSemanticPointerFrame(point.set(endX, point.y), false, false);
+    return this.runSemanticPointerFrame(end, false, false);
   }
 
-  /** World X of a value on this track — the mirror of {@link updateSliderFromPointer}. */
-  private worldXForValue(value: number): number {
-    this.getWorldPosition(this.tmpWorldPos);
-    return this.tmpWorldPos.x + (this.ratioOf(value) - 0.5) * this.width;
+  /** The world point of a value on this track — the mirror of {@link onPointerDrag}. */
+  private worldPointForValue(value: number): Vector2 {
+    const { x, y } = this.localToWorld(
+      this.tmpWorldPos.set((this.ratioOf(value) - 0.5) * this.width, 0, 0)
+    );
+    return new Vector2(x, y);
   }
 
   /** How far along the track a value sits, 0 to 1; an empty range has only its start. */
   private ratioOf(value: number): number {
     const range = this.maxValue - this.minValue;
     return range === 0 ? 0 : (value - this.minValue) / range;
-  }
-
-  private updateSliderFromPointer(pointerWorldX: number): void {
-    this.getWorldPosition(this.tmpWorldPos);
-    const relativeX = pointerWorldX - this.tmpWorldPos.x;
-    const normalized = Math.max(0, Math.min(1, (relativeX + this.width / 2) / this.width));
-    const newValue = this.minValue + normalized * (this.maxValue - this.minValue);
-    this.setValue(newValue);
   }
 
   private setValue(newValue: number): void {

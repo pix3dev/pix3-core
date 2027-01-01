@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Mesh, BoxGeometry, MeshBasicMaterial } from 'three';
-import { NodeBase } from '@pix3/runtime';
+import { Group2D, Joystick2D, NodeBase } from '@pix3/runtime';
+import { createHeadlessGame } from '@pix3/runtime/testing';
 import {
   BOT_PINCH_POINTER_ID,
   BOT_POINTER_ID,
@@ -415,6 +416,53 @@ describe('PhysicalAxisDriver', () => {
     // aim inside the radius, which is what keeps the drag alive.
     driver.steer('Horizontal', 1);
     expect(sink.events[0]).toBe(atRim);
+  });
+
+  it.each([
+    ['×2', 2, 2, 0],
+    ['×0.5', 0.5, 0.5, 0],
+    ['mirrored, stretched and turned', -2, 0.5, 30],
+  ])('a stick under a group %s gets the value asked for', async (_name, x, y, degrees) => {
+    const game = await createHeadlessGame({
+      files: { 'main.pix3scene': 'version: 1.0.0\nroot: [{ id: root, type: Group2D }]\n' },
+      viewport: { width: 200, height: 200 },
+    });
+    await game.start('main.pix3scene');
+    const group = new Group2D({ id: 'group' });
+    group.scale.set(x, y, 1);
+    group.rotation.z = (degrees * Math.PI) / 180;
+    (game.getNode('root') as Group2D).adoptChild(group);
+    group.adoptChild(new Joystick2D({ id: 'stick', radius: 30 }));
+    game.runner.stepFrames(1);
+
+    const sink: InputSink = {
+      key: () => {},
+      pointer: (type, nx, ny, id = 1) =>
+        game.input({
+          kind: 'pointer',
+          type,
+          id,
+          x: nx,
+          y: ny,
+          pointerType: 'touch',
+          button: 0,
+          buttons: type === 'up' ? 0 : 1,
+        }),
+    };
+    const driver = new PhysicalAxisDriver(makeScene([group]), canvas, sink);
+    const input = group.input!;
+    for (const [h, v] of [
+      [1, 0],
+      [0.5, 0],
+      [-0.3, 0.6],
+    ]) {
+      expect(driver.steer('Horizontal', h)).toBeNull();
+      expect(driver.steer('Vertical', v)).toBeNull();
+      game.runner.stepFrames(2);
+      expect(input.getAxis('Horizontal')).toBeCloseTo(h, 3);
+      expect(input.getAxis('Vertical')).toBeCloseTo(v, 3);
+    }
+    game.dispose();
   });
 
   it('lifts the finger when the policy centres the stick', () => {

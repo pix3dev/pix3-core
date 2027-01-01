@@ -16,7 +16,7 @@ import { InputService } from '../../../core/InputService';
  * Everything here drives a real `InputService` through real `PointerEvent`s, because the whole
  * point is behaviour that only exists when several pointers are alive at once — a control reading
  * the shared `isPointerDown` cannot tell any of these cases apart. The single-pointer repertoire
- * (tap, slide-in, slide-off, drag, hover) is covered by the existing per-control specs and stays
+ * (tap, slide-off, drag, hover) is covered by the existing per-control specs and stays
  * untouched: ownership must not change what one finger does.
  */
 

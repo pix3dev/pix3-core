@@ -434,6 +434,7 @@ describe('ScrollContainer2D', () => {
     container.scene = {
       getLogicalCameraSize: () => logicalSize,
       getAssetLoader: () => null,
+      getRootNodes: () => [container],
       getUICamera: () => null,
     } as unknown as SceneService;
     container.position.set(-120, 150, 0);

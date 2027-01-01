@@ -433,15 +433,23 @@ export class PhysicalAxisDriver {
     };
   }
 
-  /** A point on the stick's base, in canvas-box fractions. `(0,0)` is its centre. */
+  /**
+   * Where the finger goes for this deflection, in canvas-box fractions. `(0,0)` is the stick's
+   * centre. The axes point where the finger went on the screen; how far is measured on the base as
+   * it is drawn, under every scale and turn above it.
+   */
   private project(node: NodeBase, dirX: number, dirY: number): { nx: number; ny: number } | null {
     const radius = (node as unknown as { radius?: number }).radius ?? 0;
     const centre = node.getWorldPosition(new Vector3());
+    const length = Math.hypot(dirX, dirY);
+    // The same step in the stick's own units: 0 at the centre, or for a stick drawn at no size.
+    const own = node.worldToLocal(new Vector3(centre.x + dirX, centre.y + dirY, centre.z)).length();
+    const reach = own > 0 ? (radius * length) / own : 0;
     return projectToCanvasFraction(
       this.scene,
       this.canvas,
-      centre.x + dirX * radius,
-      centre.y + dirY * radius
+      centre.x + dirX * reach,
+      centre.y + dirY * reach
     );
   }
 }

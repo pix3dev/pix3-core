@@ -275,16 +275,15 @@ export class Checkbox2D extends UIControl2D {
   }
 
   override isPointInBounds(worldPoint: Vector2): boolean {
-    this.getWorldPosition(this.tmpWorldPos);
-    const localX = worldPoint.x - this.tmpWorldPos.x;
-    const localY = worldPoint.y - this.tmpWorldPos.y;
+    const own = this.pressPoint(worldPoint);
+    if (!own) return false;
     // Hit area spans the box plus the label to its right, so clicking the
     // text toggles the checkbox too.
     let maxX = this.size / 2;
     if (this.labelMesh) {
       maxX = Math.max(maxX, this.labelMesh.position.x + this.labelMesh.scale.x / 2);
     }
-    return localX >= -this.size / 2 && localX <= maxX && Math.abs(localY) <= this.size / 2;
+    return own.x >= -this.size / 2 && own.x <= maxX && Math.abs(own.y) <= this.size / 2;
   }
 
   /**

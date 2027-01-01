@@ -1,4 +1,4 @@
-import { Mesh, MeshBasicMaterial, Vector3 } from 'three';
+import { Mesh, MeshBasicMaterial } from 'three';
 import { Node2D, type Node2DProps } from '../Node2D';
 import type { PropertySchema } from '../../fw/property-schema';
 import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
@@ -18,7 +18,6 @@ export class ColorRect2D extends Node2D {
   height: number;
   color: string;
   blocksPointerInput: boolean;
-  private readonly pointerLocal = new Vector3();
 
   private mesh: Mesh;
   private material: MeshBasicMaterial;
@@ -57,13 +56,14 @@ export class ColorRect2D extends Node2D {
   blocksPointerAt(screenX: number, screenY: number): boolean {
     if (!this.blocksPointerInput || !this.isVisibleInTree()) return false;
     const point = this.screenPointToWorld(screenX, screenY, this.tmpPointerWorld);
-    if (!point || this.isClippedAt(point)) return false;
-    this.updateWorldMatrix(true, false);
-    this.worldToLocal(this.pointerLocal.set(point.x, point.y, 0));
-    return (
-      Math.abs(this.pointerLocal.x) <= this.width / 2 &&
-      Math.abs(this.pointerLocal.y) <= this.height / 2
-    );
+    if (!point || this.isCutAwayAt(point)) return false;
+    const own = this.worldPointToOwn(point);
+    return !!own && Math.abs(own.x) <= this.width / 2 && Math.abs(own.y) <= this.height / 2;
+  }
+
+  /** @internal A wall takes the presses it blocks. */
+  override acceptsPressAt(screenX: number, screenY: number): boolean {
+    return this.blocksPointerAt(screenX, screenY);
   }
 
   static getPropertySchema(): PropertySchema {

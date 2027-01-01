@@ -67,6 +67,33 @@ export interface PointerSnapshot {
   readonly button: number;
 }
 
+/**
+ * @internal The stand-in for the shared, un-addressed pointer ({@link InputService.isPointerDown} +
+ * {@link InputService.pointerPosition}) while no addressed pointer is down: a mouse at rest, and the
+ * tests and harnesses that write those two fields. Negative, so it is never a DOM `pointerId`.
+ */
+export const LEGACY_POINTER_ID = -2;
+
+/**
+ * @internal One press and the node it belongs to, settled once: before anything ticks, by what is
+ * drawn on top where the pointer came down.
+ */
+export interface UIPress {
+  /** Where the pointer came down, in input units. */
+  readonly x: number;
+  readonly y: number;
+  /** Not another button of a mouse: those press nothing, and are still over what they are over. */
+  readonly primary: boolean;
+  /** What the press began on, null for the free board. Does not change once it is settled. */
+  target: object | null;
+  /** Who may act on it: the target, until a slide-in control or a floating stick takes it. */
+  holder: object | null;
+  settled: boolean;
+}
+
+/** What a press at a point (input units) would go to. */
+type PressPicker = (x: number, y: number) => object | null;
+
 /** Internal, mutable counterpart of {@link PointerSnapshot}. */
 interface TrackedPointer {
   pointerId: number;
@@ -161,6 +188,8 @@ const MAX_OBSERVED_POLLS = 64;
  */
 export class InputService {
   private axes = new Map<string, number>();
+  /** The axes a control holds pushed, and whether it did so since the last frame began. */
+  private readonly heldAxes = new Map<string, boolean>();
   private buttons = new Map<string, boolean>();
 
   /**
@@ -181,12 +210,21 @@ export class InputService {
    * ({@link getActivePointers}, {@link getPointer}, {@link pointerDownCount}) —
    * inside the runtime nothing polls this flag to decide ownership any more.
    *
-   * Kept as a writable field rather than a getter because it is a long-standing
-   * part of the public surface that tests and harnesses assign to directly; it
-   * is a *mirror* of {@link activePointers}, recomputed on every pointer event,
-   * so an external write only survives until the next one.
+   * Writable because it is a long-standing part of the public surface that tests
+   * and harnesses assign to directly; it is a *mirror* of {@link activePointers},
+   * recomputed on every pointer event, so an external write only survives until
+   * the next one.
    */
-  public isPointerDown = false;
+  get isPointerDown(): boolean {
+    return this.anyPointerDown;
+  }
+
+  set isPointerDown(value: boolean) {
+    if (value !== this.anyPointerDown) this.uiPresses.delete(LEGACY_POINTER_ID);
+    this.anyPointerDown = value;
+  }
+
+  private anyPointerDown = false;
 
   /**
    * The primary (oldest still-down) pointer, or `null` when nothing is down.
@@ -250,8 +288,9 @@ export class InputService {
    * are derived from it.
    */
   private readonly activePointers = new Map<number, TrackedPointer>();
-  /** A physical gesture stays with its first accepting control, even if that control hides. */
-  private readonly uiPointerOwners = new Map<number, object>();
+  /** The presses of this frame, by pointer: held ones and those that end in it. */
+  private readonly uiPresses = new Map<number, UIPress>();
+  private pressPicker: PressPicker | null = null;
   private readonly uiHoverTargets = new Map<
     number,
     { x: number; y: number; target: object | null }
@@ -306,11 +345,6 @@ export class InputService {
       this.syncElementSize();
     }
     this.uiHoverTargets.clear();
-    for (const pointerId of this.uiPointerOwners.keys()) {
-      if (pointerId < 0 ? !this.isPointerDown : !this.activePointers.has(pointerId)) {
-        this.uiPointerOwners.delete(pointerId);
-      }
-    }
     this.hoveredUIElements.clear();
     this.hoveredUIPointers.clear();
     this.wheelDelta.copy(this.pendingWheelDelta);
@@ -323,34 +357,125 @@ export class InputService {
     this.pendingPointerEvents = [];
     this.keyEvents = this.pendingKeyEvents;
     this.pendingKeyEvents = [];
+    this.renewUIPresses();
+    this.releaseAbandonedAxes();
   }
 
-  /** @internal Reserve a held pointer for one control until the gesture ends. */
-  claimUIPointer(pointerId: number, owner: object, resolveOwner: () => object | null): boolean {
-    const existing = this.uiPointerOwners.get(pointerId);
-    if (existing) return existing === owner;
-    const target = resolveOwner();
-    if (!target) return false;
-    this.uiPointerOwners.set(pointerId, target);
-    return target === owner;
+  /** A stick taken out of the tree, or left behind with its scene, does not tick to let go. */
+  private releaseAbandonedAxes(): void {
+    for (const [name, held] of this.heldAxes) {
+      if (held) this.heldAxes.set(name, false);
+      else this.setAxis(name, 0);
+    }
+  }
+
+  /**
+   * Drop the presses that are over and open one for every pointer that came down. The frame that
+   * carries the `'up'` / `'cancel'` still has its press.
+   */
+  private renewUIPresses(): void {
+    for (const pointerId of this.uiPresses.keys()) {
+      const held =
+        pointerId === LEGACY_POINTER_ID
+          ? this.activePointers.size === 0 && this.isPointerDown
+          : this.activePointers.has(pointerId);
+      if (!held && !this.pointerEvents.some(event => event.pointerId === pointerId)) {
+        this.uiPresses.delete(pointerId);
+      }
+    }
+    for (const event of this.pointerEvents) {
+      if (event.type !== 'down') continue;
+      const primary = event.pointerType !== 'mouse' || (event.button ?? 0) === 0;
+      this.openUIPress(event.pointerId, event, primary);
+    }
+  }
+
+  private openUIPress(pointerId: number, at: { x: number; y: number }, primary: boolean): UIPress {
+    const press = { x: at.x, y: at.y, primary, target: null, holder: null, settled: false };
+    this.uiPresses.set(pointerId, press);
+    return press;
+  }
+
+  /** The un-addressed pointer sends no events: its press opens when it is asked about. */
+  private findUIPress(pointerId: number): UIPress | undefined {
+    const press = this.uiPresses.get(pointerId);
+    if (press || pointerId !== LEGACY_POINTER_ID) return press;
+    if (!this.isPointerDown || this.activePointers.size > 0) return undefined;
+    return this.openUIPress(LEGACY_POINTER_ID, this.pointerPosition, true);
+  }
+
+  /** @internal What a press goes to in the whole scene (the runner's pick over its roots). */
+  setPressPicker(pick: PressPicker | null): void {
+    this.pressPicker = pick;
+  }
+
+  /** @internal Settle whose every new press is. The runner calls it before anything ticks. */
+  settleUIPresses(): void {
+    this.findUIPress(LEGACY_POINTER_ID);
+    for (const press of this.uiPresses.values()) this.settleUIPress(press, this.pressPicker);
+  }
+
+  private settleUIPress(press: UIPress, pick: PressPicker | null): void {
+    if (press.settled || !pick) return;
+    // Before the pick: a hit test that throws leaves the press to nobody, and throws once. Without
+    // the runner's picker each node sees its own tree only, so "nobody" is asked again.
+    press.settled = pick === this.pressPicker;
+    press.target = press.holder = pick(press.x, press.y);
+    if (press.target) press.settled = true;
+  }
+
+  /**
+   * @internal The press of a pointer, or null when it has none. `resolve` answers what it goes to
+   * where no runner has settled it (nodes ticked by hand).
+   */
+  uiPress(pointerId: number, resolve: PressPicker): UIPress | null {
+    const press = this.findUIPress(pointerId);
+    if (!press) return null;
+    this.settleUIPress(press, this.pressPicker ?? resolve);
+    return press;
+  }
+
+  /** @internal Take a press that no other node may act on any more; what it began on stays. */
+  takeUIPress(pointerId: number, holder: object): void {
+    const press = this.findUIPress(pointerId);
+    if (!press) return;
+    press.holder = holder;
+    press.settled = true;
+  }
+
+  /** @internal Whether a new press of this pointer came down this frame. */
+  startedAnew(pointerId: number): boolean {
+    return this.pointerEvents.some(event => event.type === 'down' && event.pointerId === pointerId);
+  }
+
+  /**
+   * @internal The `'up'` / `'cancel'` that ended a press this frame, or null: of the press `'held'`
+   * since before the frame, or of the `'new'` one, when the same id (a mouse's) went down again.
+   */
+  pressEnd(pointerId: number, which: 'held' | 'new' = 'held'): InputPointerFrameEvent | null {
+    let end: InputPointerFrameEvent | null = null;
+    for (const event of this.pointerEvents) {
+      if (event.pointerId !== pointerId || event.type === 'move') continue;
+      if (event.type !== 'down') end = event;
+      else if (which === 'held') break;
+      else end = null;
+    }
+    return end;
   }
 
   /** @internal One hover hit-test per pointer position per frame, shared by all controls. */
-  getUIHoverTarget(
-    pointerId: number,
-    x: number,
-    y: number,
-    resolveTarget: () => object | null
-  ): object | null {
+  getUIHoverTarget(pointerId: number, x: number, y: number, resolve: PressPicker): object | null {
     const cached = this.uiHoverTargets.get(pointerId);
     if (cached && cached.x === x && cached.y === y) return cached.target;
-    const target = resolveTarget();
+    const target = (this.pressPicker ?? resolve)(x, y);
     this.uiHoverTargets.set(pointerId, { x, y, target });
     return target;
   }
 
   /**
-   * Registers that a UI element is currently being hovered by a pointer.
+   * Registers that a UI element is currently being hovered by a pointer: for an overlay of the
+   * game's own. The built-in controls need it for pretended pointers only, a real one's press is
+   * settled before they tick.
    *
    * @param id Node id of the hovered control.
    * @param pointerId Which pointer is over it. Omitted (the legacy call), it is
@@ -368,19 +493,35 @@ export class InputService {
   }
 
   /**
-   * Returns true if any UI element is currently hovered.
+   * True when UI is under a pointer: while anything is down, under one of the presses where it
+   * began; with nothing down, under the resting mouse.
    *
    * Aggregate over every pointer. Gating a gesture on this is what makes
    * "hold a button with one thumb, drag the stick with the other" impossible —
    * for that, ask {@link isPointerOverUI} about *your* finger.
    */
   get isHoveringUI(): boolean {
-    return this.hoveredUIElements.size > 0;
+    if (this.hoveredUIElements.size > 0) return true;
+    if (this.uiPresses.size > 0) {
+      for (const press of this.uiPresses.values()) if (press.target) return true;
+      return false;
+    }
+    if (!this.pressPicker) return false;
+    const { x, y } = this.pointerPosition;
+    return this.getUIHoverTarget(LEGACY_POINTER_ID, x, y, this.pressPicker) !== null;
   }
 
-  /** True when the given pointer is over a UI control this frame. */
+  /**
+   * Whether the press of this pointer is the UI's: it began on a control, a list, a fixed stick or
+   * a `ColorRect2D` with `blocksPointerInput`. Settled before anything ticks, so it is right on the
+   * frame of the `'down'` whoever asks, and it is the same until the frame of the `'up'`, wherever
+   * the finger goes. Also true where a script called {@link registerHover} for it this frame.
+   */
   isPointerOverUI(pointerId: number): boolean {
-    return this.hoveredUIPointers.has(pointerId);
+    return (
+      (this.uiPresses.get(pointerId)?.target ?? null) !== null ||
+      this.hoveredUIPointers.has(pointerId)
+    );
   }
 
   // -- addressed pointer access (multi-touch) ------------------------------------
@@ -457,7 +598,6 @@ export class InputService {
       }
     }
     this.activePointers.clear();
-    this.uiPointerOwners.clear();
     this.uiHoverTargets.clear();
     this.syncDerivedPointerState();
   }
@@ -497,6 +637,13 @@ export class InputService {
    */
   setAxis(name: string, value: number): void {
     this.axes.set(name, value);
+    this.heldAxes.delete(name);
+  }
+
+  /** @internal Set an axis that returns to 0 by itself once a whole frame goes by without this call. */
+  holdAxis(name: string, value: number): void {
+    this.axes.set(name, value);
+    this.heldAxes.set(name, true);
   }
 
   /**
@@ -644,6 +791,7 @@ export class InputService {
     // Release captures before the element goes away. No frame events: nobody is
     // left to read them and the queues are emptied right below.
     this.cancelActivePointers(false);
+    this.uiPresses.clear();
 
     if (this.previousTouchAction !== null) {
       this.element.style.touchAction = this.previousTouchAction;
@@ -678,8 +826,6 @@ export class InputService {
     if (this.activePointers.has(event.pointerId)) {
       return;
     }
-
-    this.uiPointerOwners.delete(event.pointerId);
 
     const position = this.computePointerPosition(event);
     const wasIdle = this.activePointers.size === 0;

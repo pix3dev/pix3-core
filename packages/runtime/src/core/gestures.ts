@@ -63,8 +63,9 @@ export interface GestureOptions {
    */
   readonly maxTapFrames?: number;
   /**
-   * Skip a press a UI control claimed (`input.isPointerOverUI` while it was down): a tap on a
-   * button over the board is the button's, not a tap on the board as well (core-tests/game14).
+   * Skip a press that is the UI's (`input.isPointerOverUI`: it began on a control, a list, a stick
+   * or a wall): a tap on a button over the board is not a tap on the board as well
+   * (core-tests/game14).
    * Default true; needs `update`'s `scene` (`this.scene`).
    */
   readonly ignoreUI?: boolean;
@@ -73,7 +74,7 @@ export interface GestureOptions {
 /** What {@link GestureTracker.update} needs from `this.scene` (only the conversion). */
 interface WorldConverter {
   screenToWorld2D(point: { x: number; y: number }, target?: Vector2): Vector2 | null;
-  /** The scene's input, to ask whether a UI control holds a finger. */
+  /** The scene's input, to ask whether a press is the UI's. */
   getInputService?(): { isPointerOverUI(pointerId: number): boolean } | null;
 }
 
@@ -88,7 +89,7 @@ interface Press {
   swiped: boolean;
   /** The swipe was handed out (once per press). */
   reported?: boolean;
-  /** A UI control held this finger at some frame of the press. */
+  /** The press was the UI's at some frame of it. */
   ui: boolean;
 }
 
@@ -122,8 +123,8 @@ export class GestureTracker {
       scene?.screenToWorld2D({ x, y }) ?? new Vector2(x, y);
     const input = this.ignoreUI ? (scene?.getInputService?.() ?? null) : null;
     const claimed = (pointerId: number): boolean => input?.isPointerOverUI(pointerId) === true;
-    // A control registers the finger in its own tick, maybe a frame after the press arrived:
-    // every frame a press is held, ask again.
+    // The engine's own UI is settled before anything ticks. An overlay of the game's registers the
+    // finger in its own tick, maybe a frame after the press arrived: ask while the press is held.
     for (const [pointerId, held] of this.presses) if (claimed(pointerId)) held.ui = true;
     for (const event of events) {
       if (event.type === 'down') {
