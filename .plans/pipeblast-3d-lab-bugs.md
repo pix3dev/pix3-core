@@ -50,38 +50,52 @@ were not looked at again, no change is known. A second game, Headche, met the sa
 
 - **R1. No tone mapping or exposure for the 3D pass.** `RuntimeRenderer` leaves `NoToneMapping`;
   glossy white plastic clips to flat white.
+  **Done in code** (2027-01-01; not released; seen in a browser): `toneMapping` and `exposure`
+  of a `WorldEnvironment` node.
 - **R2. With a PostProcess node active, tone mapping is skipped entirely.** three ignores
   `renderer.toneMapping` when rendering into the HDR buffer and the effect stack has no
   tone-mapping effect, so highlights clip and exposure does nothing. Lab workaround (must not go
   into a game): append a postprocessing `ToneMappingEffect` to the running composer through the dev
   global `__PIX3_PLAYER__`.
+  **Done in code** (2027-01-01; not released; seen in a browser): the composer maps the 3D with
+  the renderer's operator and exposure. The background and the fog colour are mapped there too, which
+  the canvas does not do. Remove the lab's pass with the next release, or tones are mapped twice.
 - **R3. PostProcess has no antialiasing option.** The composer's buffers are not multisampled, so
   every post-processed edge is aliased and SSAO darkens the jagged depth edges (dashed dark pixels
   on silhouettes). Setting the composer's `multisampling` from a script broke the depth resolve on
   an Adreno / D3D11 machine (`glBlitFramebuffer: Depth/stencil buffer format combination not
   allowed for blit`, every frame). Lab workaround: an FXAA pass appended after tone mapping.
+  **Done in code** (2027-01-01; not released; seen in a browser): `antialias: fxaa`. Its
+  threshold for dark edges (`FXAA_MIN_EDGE`) is computed, not tuned by eye. No multisampling.
 - **R4. The shadow-map type, shadow radius / bias and a PMREM environment cannot be set from a
   scene, and a script cannot set the shadow type before the first frame.** Switching
   `shadowMap.type` to VSM from a script's first `onBeforeRender` happens mid-frame: programs
   compiled for PCF sample a VSM map and WebGL drops those draws (`Mismatch between texture format
   and sampler type`). Lab workaround: set it in `onStart` through `__PIX3_PLAYER__.renderer`.
-  Radius and bias are now properties of the lights (see R7); the type and the environment are open.
+  Radius and bias are now properties of the lights (see R7).
+  **The type is done in code** (2027-01-01; not released; seen in a browser): `shadowType` of a
+  `WorldEnvironment` node, set before the first frame. So is the environment (see R5).
 - **R5. No scene-file way to set the 3D background or an environment map.** `SceneRunner`
   hardcodes `scene.background` `#202020` and no environment; a 2D `ColorRect` background draws
   over 3D. Workaround: the script walks up to the three `Scene` and sets `background`,
   `environment` and `environmentIntensity`, restoring them on detach.
+  **The colour is done in code** (2027-01-01; not released; seen in a browser):
+  `backgroundColor` of a `WorldEnvironment` node. **The rest too** (2027-01-01; not released; seen in a
+  browser): `background: sky | image` and `environmentIntensity`, the light from it. The lab
+  paints its own studio light (soft boxes), which needs an image here; no HDR files.
 
 - **R6. No fog from a scene file, and fog set by a script tints the HUD** (Headche): the 2D layer is
   drawn from the same three `Scene`. Workaround: `ShaderChunk.fog_vertex` overridden so that an
   orthographic camera gets no fog (`Headche/scripts/view/clearHud.ts`).
   **The tint is done in code** (2027-01-01; not released; seen in Chrome on Adreno, D3D11): fog and tone mapping
   set by a script no longer reach any 2D pass (`core/flat-pass.ts`), so the override can go with the
-  next release. Fog in a scene file is open.
+  next release. Fog in a scene file is done in code too, seen in a browser: `fog*` of a
+  `WorldEnvironment` node.
 - **R7. Light shadows**: `SpotLightNode` has no bias and no map size (stripes on a painted floor);
   the shadow box of `DirectionalLightNode` cannot follow a target. Workaround: scripts.
   **Bias and map size are done in code** (2027-01-01; not released; seen in Chrome on Adreno, D3D11): map size,
   biases, radius and intensity are properties of all three lights, `shadowCameraFar` of a sun. The
-  following box is open.
+  following box too (2027-01-01; not released; seen in a browser): `shadowFollowTargetId`.
 - **R8. `GeometryMesh` has no opacity and no blending**: glass, liquid and an additive flame need a
   script that replaces the material, and the editor shows them opaque.
   **Done in code** (2027-01-01; not released; seen in Chrome on Adreno, D3D11): `material.opacity` and
@@ -93,6 +107,7 @@ were not looked at again, no change is known. A second game, Headche, met the sa
   `aoSamples`, `subdivide`, `exposure`, `saturation`. Missing: sky / ground / ambient colours (the
   default ground is brown `#8a7a66`), `aoDistance`, `aoFalloff`, `aoBackFaces`, sun size and
   intensity. Workaround: call `mergeStatic(node, { bake })` from a script.
+  **Done in code** (2027-01-01; not released; seen in a browser): all of them are in its config.
 - **K2. `mergeStatic` bakes synchronously on the main thread with no persistent cache.** A
   52.8k-vertex tray: 2.4–3.7 s on a desktop, blocking the first frame; the in-memory `cacheKey`
   does not survive a reload. A build-time bake or an IndexedDB cache would make baked AO usable on
@@ -100,6 +115,8 @@ were not looked at again, no change is known. A second game, Headche, met the sa
 - **K3. `GeometryMesh` plane has no segments**, so a baked floor has no vertices to carry shadows
   or AO; `subdivide` on an extrude also splits the caps' long sliver triangles (633k vertices and a
   30 s bake at `subdivide: 0.06`). Workaround: a script-made `PlaneGeometry(…, 72, 72)`.
+  **Segments are done in code** (2027-01-01; not released; seen in a browser): `shape.segments` of a plane. The slivers of
+  an extrude are open.
 - **K4. `GeometryMesh` extrudes cannot place edge loops along fillets**, so a per-vertex bake on a
   moulded shape (a tray with rounded pockets) shows sawtooth along every edge. The lab builds the
   tray as a swept mesh in a script instead.
@@ -114,11 +131,14 @@ were not looked at again, no change is known. A second game, Headche, met the sa
   mesh's `onBeforeRender` to drop its preview objects.
 - **E3. The editor viewport ignores `scene.environment` and a script's renderer settings**, so a
   PBR look differs between edit mode and Play. The lab uses matcap materials in the preview.
+  The viewport, the preview of a camera, scene thumbnails and `pix3 render` show a `WorldEnvironment`
+  node (2027-01-01, in code); its environment light included; what a script sets they do not.
 
 ## What this adds up to
 
 A 3D scene that wants a tone-mapped, antialiased, softly lit look currently has to reach the
-renderer and the post-processing composer through a dev global. One project-level block
-(`render3d`: tone mapping + exposure, shadow type and softness, environment, background, fog, post AA)
-would remove R1–R6 and E3 together. What R6, R7 and R8 ask of the 2D passes, the lights and
+renderer and the post-processing composer through a dev global. One scene node, `WorldEnvironment`
+(the owner's choice over a `render3d` block of the project), takes R1–R6 and E3 together: colour, fog,
+tone mapping (behind a `PostProcess` too), its AA, the shadow type, the sky
+and the environment light are in. What R6, R7 and R8 ask of the 2D passes, the lights and
 `GeometryMesh` is done in code; the box that follows a target (R7) is a property of its node.

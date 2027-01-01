@@ -286,6 +286,20 @@ describe('aoBackFaces', () => {
   });
 });
 
+describe('aoDistance', () => {
+  it('below 0 is the automatic one, as in the component', () => {
+    const shades = (aoDistance?: number) => {
+      const root = new Node3D({ id: 'root', name: 'root' });
+      root.add(part('floor', [0, -0.5, 0], [2, 1, 2], '#ffffff'));
+      root.add(part('post', [0, 0.5, 0], [0.5, 1, 0.5], '#ffffff'));
+      mergeStatic(root, { bake: { aoSamples: 16, aoDistance } });
+      return [...(visibleMeshes(root)[0].geometry.getAttribute('color') as BufferAttribute).array];
+    };
+    expect(shades(-1)).toEqual(shades());
+    expect(shades(0.01)).not.toEqual(shades());
+  });
+});
+
 describe('sunDirectionFromCamera', () => {
   /** A map camera heading (-0.707, -0.707) in XZ, looking down 40°. */
   const mapCamera = () => {

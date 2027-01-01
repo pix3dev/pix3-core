@@ -48,7 +48,7 @@ export interface BakeOptions {
   shadows?: boolean;
   /** Ambient-occlusion rays per vertex (default 24; 0 = no AO). */
   aoSamples?: number;
-  /** How far an occluder darkens, in the group's units (default: 30% of the model's radius). */
+  /** How far an occluder darkens, in the group's units (default, or below 0: 30% of the model's radius). */
   aoDistance?: number;
   /** 0..1, how dark full occlusion gets (default 0.9). */
   aoStrength?: number;
@@ -97,6 +97,20 @@ export interface BakeOptions {
   exposure?: number;
   saturation?: number;
 }
+
+/** Of the options `core:MergeStatic` shows by these defaults. */
+export const BAKE_DEFAULTS = {
+  sunColor: '#fff0d8',
+  sunIntensity: 1,
+  sunSize: 0,
+  skyColor: '#b8c6e0',
+  groundColor: '#8a7a66',
+  ambient: 0.65,
+  aoStrength: 0.9,
+  aoBackFaces: true,
+  aoFalloff: false,
+  flatFaces: false,
+} as const satisfies BakeOptions;
 
 /**
  * A world direction TOWARD the sun, placed relative to a camera's heading on the ground, for
@@ -391,16 +405,19 @@ export function bakeVertexLighting(
   const g =
     split > 0 ? subdivideGeometry(geometry, split, normal => normal.dot(sun) > 0) : geometry;
   if (g !== geometry) geometry.dispose();
-  const sunColor = new Color(options.sunColor ?? '#fff0d8').multiplyScalar(
-    options.sunIntensity ?? 1
+  const sunColor = new Color(options.sunColor ?? BAKE_DEFAULTS.sunColor).multiplyScalar(
+    options.sunIntensity ?? BAKE_DEFAULTS.sunIntensity
   );
-  const ambient = options.ambient ?? 0.65;
-  const sky = new Color(options.skyColor ?? '#b8c6e0').multiplyScalar(ambient);
-  const ground = new Color(options.groundColor ?? '#8a7a66').multiplyScalar(ambient);
+  const ambient = options.ambient ?? BAKE_DEFAULTS.ambient;
+  const sky = new Color(options.skyColor ?? BAKE_DEFAULTS.skyColor).multiplyScalar(ambient);
+  const ground = new Color(options.groundColor ?? BAKE_DEFAULTS.groundColor).multiplyScalar(
+    ambient
+  );
   const up = new Vector3(0, 1, 0).applyMatrix3(toLocal).normalize();
   const samples = Math.max(0, Math.round(options.aoSamples ?? 24));
-  const aoDistance = options.aoDistance ?? radius * 0.3;
-  const aoStrength = Math.min(1, Math.max(0, options.aoStrength ?? 0.9));
+  const { aoDistance: reach = -1 } = options;
+  const aoDistance = reach >= 0 ? reach : radius * 0.3;
+  const aoStrength = Math.min(1, Math.max(0, options.aoStrength ?? BAKE_DEFAULTS.aoStrength));
   const frontOnly = options.aoBackFaces === false;
   const falloff = options.aoFalloff === true;
   const sunRays = sunDisc(sun, nonNegative(options.sunSize, 0));

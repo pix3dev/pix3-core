@@ -10,13 +10,71 @@
  */
 
 import { Script } from '../core/ScriptComponent';
-import type { PropertySchema } from '../fw/property-schema';
 import {
+  configBoolean,
+  configColor,
+  configNumber,
+  type PropertyDefinition,
+  type PropertySchema,
+} from '../fw/property-schema';
+import {
+  BAKE_DEFAULTS,
   mergeStatic,
   unmergeStatic,
+  type BakeOptions,
   type MergeStaticOptions,
   type MergeStaticResult,
 } from '../nodes/3D/static-merge';
+
+type Hints = Parameters<typeof configNumber>[3];
+
+const number = (
+  name: 'sunIntensity' | 'sunSize' | 'ambient' | 'aoStrength',
+  label: string,
+  hints: Hints
+): PropertyDefinition =>
+  configNumber(name, label, BAKE_DEFAULTS[name], { group: 'Light', min: 0, step: 0.05, ...hints });
+const color = (
+  name: 'sunColor' | 'skyColor' | 'groundColor',
+  label: string,
+  hints?: Hints
+): PropertyDefinition =>
+  configColor(name, label, BAKE_DEFAULTS[name], { group: 'Light', ...hints });
+const flag = (
+  name: 'aoBackFaces' | 'aoFalloff' | 'flatFaces',
+  label: string,
+  hints: Hints
+): PropertyDefinition =>
+  configBoolean(name, label, BAKE_DEFAULTS[name], { group: 'Light', ...hints });
+
+const LIGHT_DEFAULTS: Record<string, unknown> = { ...BAKE_DEFAULTS, aoDistance: -1 };
+
+/** Settings a component has only when they were changed: a file saved before them stays as it is. */
+const LIGHT_SETTINGS = [
+  color('sunColor', 'Sun Color'),
+  number('sunIntensity', 'Sun Intensity', {}),
+  number('sunSize', 'Sun Size', {
+    step: 1,
+    description: 'Degrees across; 4-10 gives shadows soft edges, 0 = hard',
+  }),
+  color('skyColor', 'Sky Color', { description: 'Ambient light from above' }),
+  color('groundColor', 'Ground Color', { description: 'Ambient light from below' }),
+  number('ambient', 'Ambient', { description: 'Strength of the sky and ground light' }),
+  configNumber('aoDistance', 'AO Distance', -1, {
+    group: 'Light',
+    min: -1,
+    step: 0.05,
+    description: 'How far a part darkens others (model units); -1 = automatic',
+  }),
+  number('aoStrength', 'AO Strength', { max: 1, description: 'How dark full occlusion gets' }),
+  flag('aoBackFaces', 'AO Back Faces', {
+    description: 'Off: parts sunk into each other leave no black smears',
+  }),
+  flag('aoFalloff', 'AO Falloff', {
+    description: 'Darken by distance: even gradients instead of blotches, lighter overall',
+  }),
+  flag('flatFaces', 'Flat Faces', { description: 'One even tone per flat-shaded polygon' }),
+];
 
 export class MergeStaticBehavior extends Script {
   /** What the last merge did (for tools and tests). */
@@ -134,6 +192,10 @@ export class MergeStaticBehavior extends Script {
           getValue: c => Number(config(c).saturation ?? 1),
           setValue: (c, v) => void (config(c).saturation = Math.max(0, Number(v))),
         },
+        ...LIGHT_SETTINGS.map(setting => ({
+          ...setting,
+          getValue: (c: unknown) => setting.getValue(c) ?? LIGHT_DEFAULTS[setting.name],
+        })),
         {
           name: 'cacheKey',
           type: 'string',
@@ -148,6 +210,7 @@ export class MergeStaticBehavior extends Script {
       ],
       groups: {
         Component: { label: 'Merge Static', expanded: true },
+        Light: { label: 'Baked Light', expanded: false },
       },
     };
   }
@@ -169,6 +232,7 @@ export function mergeStaticOptionsOf(c: Record<string, unknown>): MergeStaticOpt
       c.bake === false
         ? false
         : {
+            ...lightSettingsOf(c),
             sunDirection: sunOf(c.sunDirection),
             shadows: c.shadows !== false,
             aoSamples: Number(c.aoSamples ?? 24),
@@ -178,6 +242,16 @@ export function mergeStaticOptionsOf(c: Record<string, unknown>): MergeStaticOpt
           },
     cacheKey: typeof c.cacheKey === 'string' && c.cacheKey ? c.cacheKey : undefined,
   };
+}
+
+/** What the config changes of them; a file may hold anything, so each goes through its setter. */
+function lightSettingsOf(config: Record<string, unknown>): BakeOptions {
+  const read: { config: Record<string, unknown> } = { config: {} };
+  for (const { name, setValue } of LIGHT_SETTINGS) {
+    if (config[name] !== undefined) setValue(read, config[name]);
+  }
+  const { aoDistance, ...options } = read.config as BakeOptions;
+  return aoDistance === undefined || aoDistance < 0 ? options : { ...options, aoDistance };
 }
 
 function sunOf(value: unknown): [number, number, number] {

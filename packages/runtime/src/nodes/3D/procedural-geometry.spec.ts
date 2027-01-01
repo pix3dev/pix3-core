@@ -118,6 +118,14 @@ describe('procedural geometry kinds', () => {
     expect(size(g).y).toBeGreaterThan(1.9);
   });
 
+  it('plane segments: a grid of the same size, one quad without them', () => {
+    const plain = build({ kind: 'plane', size: [4, 1, 2] });
+    expect(plain.getAttribute('position').count).toBe(4);
+    const grid = build({ kind: 'plane', size: [4, 1, 2], shape: { segments: 8 } });
+    expect(grid.getAttribute('position').count).toBe(81);
+    expect(grid.boundingBox).toEqual(plain.boundingBox);
+  });
+
   it('cylinder / cone capSegments: rings across a cap, the groups and the outside kept', () => {
     for (const kind of ['cylinder', 'cone'] as const) {
       const plain = build({ kind, shape: { segments: 8 } });

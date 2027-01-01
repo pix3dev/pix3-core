@@ -10,7 +10,8 @@ moves to its own file.
 
 1. The look of a 3D scene without a script: a scene node `WorldEnvironment` (tone mapping, fog,
    background, environment, shadow type), the owner's choice over a `render3d` block in
-   `pix3project.yaml`. PipeBlast and Headche both work around it.
+   `pix3project.yaml`. PipeBlast and Headche both work around it. All of it is in code and seen in a
+   browser, behind a `PostProcess` and in the editor too; it waits for a release.
 2. The C1 dogfood in Codex.
 
 - **C1 dogfood** (gate P1, `.plans/pix3-core.md` §G.2): the remaining scenarios in Codex,
@@ -131,12 +132,16 @@ Found while planning `render3d` (2027-01-01), from the source only:
 - **`ambientOcclusion` and `textureFiltering` of `pix3project.yaml` reach the editor, not the game**:
   only `ProjectService.ts` applies them; the vite plugin and the player do not read them. SkyDefender
   declares `nearest`, so a fix changes its pixels: decide first.
+- **Of two `PostProcess` nodes the last root wins**, in the runner and in the editor (both walks take
+  from the end of the list), while the docs and the kit say the first one in the tree. Turning the
+  walk round changes a game that has two.
+- **A hidden `PostProcess` stays active**: `isActive()` and both walks ignore `visible`, unlike
+  `WorldEnvironment`, where hiding is the switch. A fix changes a game that hides one: decide first.
 
 From the 3D style lab of PipeBlast and from Headche: `.plans/pipeblast-3d-lab-bugs.md` — what a 3D scene
-cannot set without a script or a dev global (tone mapping, background, fog, shadow type, post AA, a
-sun's shadow box that follows a target), the bake's settings, the editor's preview, and one open bug
-(B5). Done in code there and waiting for a look in a browser and a release: the 2D layer without the
-fog and tone mapping of the 3D world (R6), shadow bias and map size on the lights (R7), opacity and
+cannot set without a script or a dev global, the bake, the editor's preview, and one open bug (B5). Done
+in code there, seen in a browser and waiting for a release: the 2D layer without the fog and tone
+mapping of the 3D world (R6), bias, map size and a box that follows a node for shadows (R7), opacity and
 blending of `GeometryMesh` (R8). After the release Headche drops `scripts/view/clearHud.ts`.
 
 Known behaviour (owner's call): an agent's script or policy edit makes Vite full-reload every game

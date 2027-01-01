@@ -64,6 +64,8 @@ const AXES: readonly Axis[] = ['x', 'y', 'z'];
  *   `segments` (radial, default 8); `tubularSegments` (default 8 per point); `closed` (a loop);
  *   `caps` (default true: flat ends on an open tube).
  * - `sphere` / `cylinder` / `cone` / `torus`: `segments` — sides around (default 32), for low-poly.
+ * - `plane`: `segments` — steps along each side (default 1), so a bake, `vertexColors` or `noise`
+ *   has vertices to work on.
  * - `cylinder` / `cone`: `capSegments` — concentric rings across each flat cap (default 1: one
  *   fan from the centre), so `vertexColors` noise or a gradient has vertices to vary a cap by.
  */
@@ -224,7 +226,8 @@ function buildKind(
     case 'sphere':
       return new SphereGeometry(x / 2, sides, Math.max(2, Math.round(sides / 2)));
     case 'plane': {
-      const plane = new PlaneGeometry(x, z);
+      const steps = count(shape.segments, 1, 1);
+      const plane = new PlaneGeometry(x, z, steps, steps);
       plane.rotateX(-Math.PI / 2); // lie flat as a floor
       return plane;
     }
