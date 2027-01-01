@@ -242,6 +242,11 @@ export class NodeBase extends Object3D {
     await this.files?.load(loader ?? this._scene?.getAssetLoader() ?? null, { retry: true });
   }
 
+  /** @internal The editor saw the file at `path` change on disk. */
+  async reloadFile(path: string, loader: NodeFileLoader): Promise<void> {
+    await this.files?.reload(path, loader);
+  }
+
   get parentNode(): NodeBase | null {
     return this.parent instanceof NodeBase ? this.parent : null;
   }

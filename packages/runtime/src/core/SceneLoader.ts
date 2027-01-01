@@ -46,6 +46,7 @@ import { InstancedMesh3D } from '../nodes/3D/InstancedMesh3D';
 import { Camera3D } from '../nodes/3D/Camera3D';
 import { VirtualCamera3D, VIRTUAL_CAMERA_DEFAULTS } from '../nodes/3D/VirtualCamera3D';
 import { PostProcess } from '../nodes/PostProcess';
+import { WorldEnvironment } from '../nodes/WorldEnvironment';
 import { isKeyframeEasing } from '../animation/easing';
 
 import {
@@ -1224,6 +1225,8 @@ export class SceneLoader {
         // parsing is needed here.
         return new PostProcess({ ...baseProps });
       }
+      case 'WorldEnvironment':
+        return new WorldEnvironment({ ...baseProps });
       case 'Group':
         return new NodeBase({ ...baseProps, type: 'Group' });
       case 'Node3D':

@@ -146,7 +146,14 @@ describe('the passes of a frame', () => {
         for (const pass of this.passes) pass.render?.();
       }
     }
-    const fake = { RenderPass, EffectComposer, ClearPass: class {} };
+    const fake = {
+      RenderPass,
+      EffectComposer,
+      ClearPass: class {},
+      EffectPass: class {},
+      ToneMappingEffect: class {},
+      ToneMappingMode: {},
+    };
     setPostprocessingModuleLoader(() => Promise.resolve(fake as never));
     const pipeline = new PostProcessingPipeline(gl as never);
     pipeline.ensureLoading();

@@ -102,6 +102,18 @@ export class NodeFiles {
     await Promise.all(Object.keys(this.files).map(name => this.sync(name, loader, retry)));
   }
 
+  /** The file at `path` was written again: the places that show it ask for it anew. */
+  async reload(path: string, loader: NodeFileLoader): Promise<void> {
+    await Promise.all(
+      Object.entries(this.files).map(([name, file]) => {
+        const last = this.requests.get(name);
+        const written = last?.path === path && file.path() === path;
+        if (written) last.failed = true;
+        return this.sync(name, loader, written);
+      })
+    );
+  }
+
   /**
    * A script put a picture on by hand (`sprite.setTexture(...)`): it stands for the path the node
    * names now, so nothing loads over it until that path changes.

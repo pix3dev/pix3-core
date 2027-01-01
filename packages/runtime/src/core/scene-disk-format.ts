@@ -327,6 +327,7 @@ const TYPE_SPECS: Readonly<Record<string, TypeSpec>> = {
   Camera3D: { family: '3d' },
   VirtualCamera3D: { family: '3d' },
   PostProcess: { family: 'base' },
+  WorldEnvironment: { family: 'base' },
   AudioPlayer: { family: 'base' },
 };
 

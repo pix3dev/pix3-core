@@ -3,9 +3,12 @@ import { AmbientLightNode } from '../nodes/3D/AmbientLightNode';
 import { Camera3D } from '../nodes/3D/Camera3D';
 import { GeometryMesh } from '../nodes/3D/GeometryMesh';
 import { MeshInstance } from '../nodes/3D/MeshInstance';
+import { PointLightNode } from '../nodes/3D/PointLightNode';
 import { Sprite3D } from '../nodes/3D/Sprite3D';
 import { NodeBase } from '../nodes/NodeBase';
 import { Node2D } from '../nodes/Node2D';
+import { PostProcess } from '../nodes/PostProcess';
+import { WorldEnvironment, type WorldEnvironmentProps } from '../nodes/WorldEnvironment';
 import { collectRenderabilityIssues } from './renderability-lint';
 
 const cube = (id = 'cube'): GeometryMesh =>
@@ -151,5 +154,107 @@ describe('renderability lint', () => {
     expect(issue.code).toBe('lit-material-no-light');
     expect(issue.nodeCount).toBe(12);
     expect(issue.nodeIds).toHaveLength(8);
+  });
+});
+
+describe('renderability lint: WorldEnvironment', () => {
+  const world = (props: Partial<WorldEnvironmentProps> = {}, id = 'env'): WorldEnvironment =>
+    new WorldEnvironment({ id, name: id, ...props });
+
+  it('is quiet about one that works', () => {
+    expect(
+      codes([camera(), world({ fog: 'linear', toneMapping: 'neutral', exposure: 1.2 })])
+    ).toEqual([]);
+  });
+
+  it('names the ones past the first visible, which wins', () => {
+    const hidden = world({}, 'hidden');
+    hidden.visible = false;
+    const issues = collectRenderabilityIssues([
+      camera(),
+      hidden,
+      world({}, 'first'),
+      world({ exposure: 2 }, 'second'),
+    ]);
+    expect(issues).toMatchObject([
+      { code: 'extra-world-environment', severity: 'advice', nodeIds: ['second'] },
+    ]);
+    expect(issues[0].message).toContain('"first"');
+  });
+
+  it('says it does nothing without a 3D camera, once', () => {
+    expect(codes([world()])).toEqual(['world-environment-no-camera']);
+    const post = new PostProcess({ id: 'post', name: 'Post' });
+    expect(codes([world(), post])).toEqual([]);
+    post.affect2D = false; // no composer without a 3D camera then
+    expect(codes([world(), post])).toEqual(['world-environment-no-camera']);
+    // Of two the runner takes the last root, a hidden one too.
+    const first = new PostProcess({ id: 'first', name: 'First' });
+    expect(codes([world(), first, post])).toEqual(['world-environment-no-camera']);
+    expect(codes([world(), post, first])).toEqual([]);
+    first.visible = false;
+    expect(codes([world(), post, first])).toEqual([]);
+    // The blocking finding names the camera already.
+    expect(codes([world(), new Sprite3D({ id: 'sprite', name: 'Sprite' })])).toEqual([
+      'no-camera-3d',
+    ]);
+  });
+
+  it('counts the light of the background as a light', () => {
+    const box = new GeometryMesh({ id: 'box', name: 'Box' });
+    const node = world({ environmentIntensity: 1 });
+    expect(codes([camera(), node, box])).toEqual([]);
+    node.environmentIntensity = 0;
+    expect(codes([camera(), node, box])).toEqual(['lit-material-no-light']);
+    // The second one has no effect, so no light either.
+    expect(codes([camera(), node, world({ environmentIntensity: 1 }), box])).toEqual([
+      'lit-material-no-light',
+      'extra-world-environment',
+    ]);
+  });
+
+  it('says a sky is not for an orthographic camera', () => {
+    const flat = new Camera3D({ id: 'flat', name: 'Flat', projection: 'orthographic' });
+    expect(collectRenderabilityIssues([flat, world({ background: 'sky' })])).toMatchObject([
+      { code: 'sky-orthographic-camera', severity: 'advice', nodeIds: ['flat'] },
+    ]);
+    expect(codes([flat, world()])).toEqual([]);
+    expect(codes([camera(), world({ background: 'sky' })])).toEqual([]);
+    // Without a picture the background is a plain colour.
+    expect(codes([flat, world({ background: 'image' })])).toEqual([]);
+    expect(codes([flat, world({ background: 'image', backgroundImage: 'res://a.jpg' })])).toEqual([
+      'sky-orthographic-camera',
+    ]);
+  });
+
+  it('says exposure needs an operator', () => {
+    expect(codes([camera(), world({ exposure: 1.5 })])).toEqual(['exposure-without-tone-mapping']);
+  });
+
+  it('names the point lights a VSM shadow map leaves without a shadow', () => {
+    const lamp = new PointLightNode({ id: 'lamp', name: 'Lamp' });
+    const nodes = [camera(), world({ shadowType: 'vsm' }), lamp];
+    lamp.light.castShadow = false;
+    expect(codes(nodes)).toEqual([]);
+    lamp.light.castShadow = true;
+    expect(collectRenderabilityIssues(nodes)).toMatchObject([
+      { code: 'vsm-point-light', nodeIds: ['lamp'] },
+    ]);
+  });
+
+  it('takes tone mapping behind a PostProcess: its composer maps too', () => {
+    const post = new PostProcess({ id: 'post', name: 'Post' });
+    expect(codes([camera(), world({ toneMapping: 'aces' }), post])).toEqual([]);
+  });
+
+  it('says a PostProcess with nothing but antialias does nothing', () => {
+    const post = new PostProcess({ id: 'post', name: 'Post', antialias: 'fxaa' });
+    expect(codes([post])).toEqual([]);
+    post.bloomEnabled = false;
+    expect(collectRenderabilityIssues([post])).toMatchObject([
+      { code: 'antialias-without-effect', severity: 'advice', nodeIds: ['post'] },
+    ]);
+    post.antialias = 'off';
+    expect(codes([post])).toEqual([]);
   });
 });

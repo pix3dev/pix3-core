@@ -68,6 +68,7 @@ export const KNOWN_SCENE_NODE_TYPES: readonly string[] = [
   'Camera3D',
   'VirtualCamera3D',
   'PostProcess',
+  'WorldEnvironment',
   'AudioPlayer',
 ];
 

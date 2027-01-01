@@ -31,7 +31,9 @@
       "project": [
         "src/**/*.ts!",
         // the scene corpus the loader / saver / patch / validate / smoke goldens run over
-        "!src/node/scene-corpus.ts!"
+        "!src/node/scene-corpus.ts!",
+        // three's renderer over a WebGL that draws nothing, for the specs of shaders and passes
+        "!src/testing/real-renderer.ts!"
       ]
     },
     "packages/cli": {

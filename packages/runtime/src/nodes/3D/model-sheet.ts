@@ -70,7 +70,7 @@ export interface ModelSheetOptions {
   readonly views: readonly ModelView[];
   /** Tile size in px (square). */
   readonly size: number;
-  /** `auto` = the scene's lights when it has any, else a neutral studio rig. */
+  /** `auto` = the scene's lights (the light of its background too) when it has any, else a neutral studio rig. */
   readonly lights: 'auto' | 'studio' | 'scene';
   /** CSS colour behind the model. */
   readonly background: string;
@@ -158,8 +158,13 @@ export function renderModelSheet(
     world.traverse(o => {
       if ((o as Light).isLight && shownInWorld(o)) sceneLights += 1;
     });
-    const studio = options.lights === 'studio' || (options.lights === 'auto' && sceneLights === 0);
+    const { environment } = world;
+    const ambient = environment !== null && world.environmentIntensity > 0;
+    const studio =
+      options.lights === 'studio' || (options.lights === 'auto' && sceneLights === 0 && !ambient);
     if (options.lights === 'studio') {
+      world.environment = null;
+      restore.push(() => void (world.environment = environment));
       world.traverse(o => {
         if ((o as Light).isLight) hide(o);
       });
@@ -192,6 +197,10 @@ export function renderModelSheet(
     );
     world.background = clear;
     restore.push(() => void (world.background = background));
+    // The distances of a fog are the game camera's, not a close-up's. Tone mapping stays.
+    const { fog } = world;
+    world.fog = null;
+    restore.push(() => void (world.fog = fog));
     const pixelRatio = gl.getPixelRatio();
     const drawingSize = gl.getSize(new Vector2());
     const target = gl.getRenderTarget();
@@ -293,7 +302,7 @@ export function renderModelSheet(
           ? options.lights === 'studio'
             ? 'studio'
             : 'studio (the scene has none)'
-          : `scene (${sceneLights})`,
+          : `scene (${sceneLights}${ambient ? ' + environment' : ''})`,
       },
     };
   } finally {

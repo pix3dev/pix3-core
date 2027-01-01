@@ -1,4 +1,5 @@
 import { diffJsonPaths, fmtScalar } from '@/services/game-test/report-format';
+import { renderabilityNote } from '@/services/game-test/renderability-note';
 import { safeSerialize, type Json } from '@/core/agent-introspection';
 import type { GameRuntimeHandle, GameTestHost } from '@/services/game-test/game-runtime-handle';
 import {
@@ -11,7 +12,6 @@ import {
   type RuntimeTimeMode,
   type ResolvedRuntimeTimeConfig,
   type SceneRunner,
-  collectRenderabilityIssues,
 } from '@pix3/runtime';
 import {
   assertionAxisNames,
@@ -1135,8 +1135,8 @@ export class GameTestService {
     }
     // A PASS over a scene that cannot draw is the most expensive kind of green: the run judged
     // state that was never on screen. Say so in the report rather than leaving it to be noticed.
-    const sceneIssues = collectRenderabilityIssues(runner.getLiveRootNodes());
-    if (sceneIssues.length > 0) {
+    const { sceneIssues } = renderabilityNote(runner.getLiveRootNodes());
+    if (sceneIssues) {
       result.notes = [
         ...(result.notes ?? []),
         ...sceneIssues.map(issue => `SCENE NOT RENDERABLE — ${issue.message}`),

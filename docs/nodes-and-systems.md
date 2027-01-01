@@ -159,6 +159,8 @@ cost is per skeleton per frame, so budget dozens, not hundreds. Full property ta
 **Other**
 
 - `AudioPlayer` — a scene-graph audio source (§4 Audio).
+- `WorldEnvironment` — the look of the 3D world: background and its light, fog, tone mapping, shadow type
+  (§4 World look).
 - `PostProcess` — enables the post-processing pipeline (§4 Post-processing).
 
 ---
@@ -348,15 +350,25 @@ mesh opts out of the quad batcher automatically). Built-ins: `core:dissolve`,
 serialize with the node and render in the editor viewport too. Custom effects:
 `registerShaderEffect(info)` with GLSL chunks + `targets: ['basic'|'standard']`.
 
+### World look: background, fog, tone mapping
+
+Drop one `WorldEnvironment` node: `background` (`color` / `sky` / `image`), `environmentIntensity`
+(the light and reflections that come from it), `fog` (`linear` / `exponential`), `toneMapping`
+(`neutral` / `aces` / `agx` / `linear`) with `exposure`, `shadowType`. **Use:** the node, not a script
+at the three.js `Scene`; the first visible one wins, and a clip or a script animates its properties
+(`world.fogFar = 40`). Another look for a cave or a menu = a second node, and show one of the two.
+
+Fog and tone mapping, the node's or a script's own, are the look of the 3D world only: every pass of
+the 2D layer and the HUD overlay, in the composer too, is drawn without them (`core/flat-pass.ts`).
+An orthographic `Camera3D` is 3D and keeps them.
+
 ### Post-processing
 
 Add a `PostProcess` node to enable an EffectComposer pass (bloom / vignette /
 chromatic aberration / AO modes). **Use:** drop one `PostProcess` node; configure
-its properties. Pure-2D scenes can opt 2D in via `affect2D`.
-
-Fog and tone mapping a script sets on the three.js `Scene` and renderer are the look of the 3D world
-only: every pass of the 2D layer and the HUD overlay, in the composer too, is drawn without them
-(`core/flat-pass.ts`). An orthographic `Camera3D` is 3D and keeps them.
+its properties. Pure-2D scenes can opt 2D in via `affect2D`. A 3D scene wants
+`antialias: fxaa` with it: behind the effects the canvas does not smooth the edges.
+Tone mapping works with it too, on the 3D only, the background and the fog included.
 
 ### Localization (i18n)
 

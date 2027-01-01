@@ -66,13 +66,25 @@ export class RuntimeRenderer {
     return this.renderer;
   }
 
-  /** The WebGL renderer's own, for `flatPass`. */
+  /** The WebGL renderer's own, for `flatPass` and `WorldLook`. */
   get toneMapping(): ToneMapping {
     return this.renderer.toneMapping;
   }
 
   set toneMapping(toneMapping: ToneMapping) {
     this.renderer.toneMapping = toneMapping;
+  }
+
+  get toneMappingExposure(): number {
+    return this.renderer.toneMappingExposure;
+  }
+
+  set toneMappingExposure(exposure: number) {
+    this.renderer.toneMappingExposure = exposure;
+  }
+
+  get shadowMap(): WebGLRenderer['shadowMap'] {
+    return this.renderer.shadowMap;
   }
 
   /**

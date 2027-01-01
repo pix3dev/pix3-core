@@ -1533,7 +1533,73 @@ world-space; there is no migration — the field finally does what its label say
 
 ---
 
-## Post-processing
+## World look and post-processing
+
+### WorldEnvironment
+
+The look of the 3D world of a scene: background (a colour, a sky, a panorama) and the light from it,
+fog, tone mapping with exposure, type of the shadow maps. One node, anywhere in the tree; it draws
+nothing itself. Without one a scene is `#202020` with no fog and no tone mapping, and so is a scene
+whose node keeps every default.
+
+**Type String:** `WorldEnvironment`
+
+**Properties:**
+
+| Property          | Type   | Default   | Description                                                                                      |
+| ----------------- | ------ | --------- | ------------------------------------------------------------------------------------------------ |
+| `background`      | enum   | `color`   | `color` \| `sky` (the three sky colours) \| `image` (`backgroundImage`)                          |
+| `backgroundColor` | color  | `#202020` | Colour behind the 3D world; with `image`, what shows while there is none                         |
+| `skyTopColor`     | color  | `#4f86c6` | Straight up                                                                                      |
+| `skyHorizonColor` | color  | `#cfe0ee` | At eye level; the sky fades from it up and down                                                  |
+| `skyBottomColor`  | color  | `#7a7468` | Straight down: the light that comes from the ground                                              |
+| `backgroundImage` | texture | none      | `{ type: texture, url: res://… }`: an equirectangular panorama, 2:1, at least 64 px wide         |
+| `environmentIntensity` | number | 0         | How strongly the background lights the meshes; 0 = not at all, 1 = as bright as it is            |
+| `fog`             | enum   | `none`    | `none` \| `linear` (from `fogNear` to `fogFar`) \| `exponential` (by `fogDensity`)               |
+| `fogColor`        | color  | `#202020` | Set it to `backgroundColor` to hide where the world ends                                         |
+| `fogNear`         | number | 10        | Distance from the camera where a linear fog starts                                               |
+| `fogFar`          | number | 100       | Distance where a linear fog hides everything; kept behind `fogNear`                              |
+| `fogDensity`      | number | 0.01      | Density of an exponential fog                                                                    |
+| `toneMapping`     | enum   | `none`    | `none` \| `linear` (exposure alone) \| `neutral` (keeps colours best) \| `aces` \| `agx`          |
+| `exposure`        | number | 1         | Brightness before the operator, above 0. Without an operator (`none`) it does nothing            |
+| `shadowType`      | enum   | `pcf`     | `pcf` (softness = a light's `shadowRadius`) \| `vsm` (softer, bleeds light) \| `basic` (hard)    |
+
+**Usage Notes:**
+
+- The **first visible** node in document order wins. While there is one it owns these values, every
+  frame; hide or remove it and what was there before comes back. A scene without the node is left
+  alone, so a script may set `scene.fog` and the rest itself.
+- It has no transform: the keys sit flat in `properties`, and a clip can animate each. Turning fog,
+  tone mapping or the background's light on or off or changing `shadowType` during play links new shaders and can hitch;
+  their numbers and colours are free to animate.
+- **Light from the background** (`environmentIntensity`): soft light from every side and reflections,
+  from the sky, the image or the flat colour. It lights `standard`, `lambert` and `phong` materials
+  and models, not `basic`; metal needs it to look like metal. It casts no shadows and comes on top of
+  the light nodes: with a sun beside it, drop the `AmbientLightNode` / `HemisphereLightNode`. With it
+  the scene counts as lit: no warning about missing lights, and no System Lighting in the editor.
+- A change of the intensity above 0 is free. A change of a colour or the image the light or the sky is made
+  from makes their maps anew: fine now and then, too slow for every frame of a clip on a phone.
+- Set the sky and its light in the scene file. The scene's start then makes its maps and links what the
+  meshes are drawn with, and the first frame adds only the small shader of the sky itself. Switched on for
+  the first time during play they cost one long frame: 0.7 s on a laptop GPU (Adreno, D3D11, unminified
+  dev build).
+- The image is a PNG, JPEG or WebP, so nothing in it is brighter than white. 2048×1024 is enough: its
+  maps take several times its own memory.
+- A sky or an image is for a perspective camera; an orthographic `Camera3D` needs `background: color`.
+  The fog does not cover them: give `fogColor` the colour of the horizon.
+- It is the 3D world only. 2D nodes and the HUD are drawn without fog and tone mapping, and a scene
+  without a `Camera3D` shows nothing of it (but the background colour behind a `PostProcess` with
+  `affect2D`): behind a 2D scene put a `ColorRect2D`.
+- The background and the fog colour are not tone mapped: they come out as written. Behind an
+  active `PostProcess` with a `Camera3D` the whole 3D picture is mapped, these two included, so they
+  come out darker (`neutral` at exposure 1: `#93a0ad` gives `#8997a5`, `#202020` gives `#040404`):
+  write them lighter there. The first frames, until the effects are loaded, show them as written.
+- `quality.shadows` of `pix3project.yaml` stays the switch of shadows; this node chooses their type.
+  `vsm` has no shadows from a `PointLightNode` and wants a tight `shadowCameraFar` on a sun.
+- One look for many scenes is a prefab with this node.
+- In the editor the fog shows only when the viewport looks through a game camera, and in the preview
+  of a selected camera; the grid and the gizmos keep their own colours. Scene thumbnails and
+  `pix3 render` draw without the fog, `pix3 render` on its own background.
 
 ### PostProcess
 
@@ -1548,6 +1614,7 @@ and builds a composer from it; with no such node the plain two-pass path runs an
 | Property                     | Type    | Default   | Description                                                                  |
 | ---------------------------- | ------- | --------- | ---------------------------------------------------------------------------- |
 | `affect2D`                   | boolean | true      | Also run the effects over the 2D pass                                        |
+| `antialias`                  | enum    | `off`     | `off` \| `fxaa`: smooth the edges of the 3D; no effect by itself             |
 | `bloomEnabled`               | boolean | true      | Bloom on                                                                     |
 | `bloomIntensity`             | number  | 1         | Bloom strength                                                               |
 | `bloomThreshold`             | number  | 0.9       | Luminance above which pixels bloom                                           |
@@ -1569,7 +1636,18 @@ and builds a composer from it; with no such node the plain two-pass path runs an
 
 - It has no transform: the properties sit flat in `properties`, and position/rotation/scale do not
   apply.
-- The whole stack is one lazily-created composer. Every effect off = no composer at all.
+- The whole stack is one lazily-created composer. Every effect off = no composer at all, whatever
+  `antialias` says: then the canvas smooths the edges (`quality.antialias` of `pix3project.yaml`).
+  With an effect on the canvas cannot, and a 3D scene wants `antialias: fxaa`. It and tone mapping
+  (`WorldEnvironment`, or a script's own) are of the 3D only: the 2D stays sharp and in its colours.
+- With `affect2D` the 3D is tone mapped before the 2D is drawn over it, so bloom sees mapped colours,
+  none above 1; without it bloom sees the light brighter than white, and tone mapping comes last.
+- See-through and `additive` meshes look different behind the effects: colours blend there as light
+  (linear), on the canvas as screen values. Judge a glass or a flame with the node on. Realtime SSAO
+  reads them as solid and can draw a dark band through them.
+- In the editor the 3D view shows the effects as the game does; the 2D is drawn without them, and
+  the small preview of a selected camera without any (no bloom, no `antialias`, tones mapped as on
+  the canvas). Look through the camera, or Play, to judge the picture.
 - `aoMode: inherit` takes the project's default (`baked` unless set); `adaptive` picks `realtime`
   on capable devices and `baked` otherwise; when `realtime` wins, baked aoMaps are suppressed so
   the two do not stack.
@@ -1670,7 +1748,8 @@ filter).
 5. Add **PointLightNode** or **SpotLightNode** for localized lighting
 6. Add **AmbientLightNode** or **HemisphereLightNode** as fill so unlit faces are not black
 7. For cinematics / dynamic framing, add **VirtualCamera3D** nodes and a **Camera Brain** (`core:CameraBrain`) on the Camera3D to blend between them by priority
-8. For bloom / vignette / colour grading, add one **PostProcess** node anywhere in the tree
+8. For background, fog, tone mapping and exposure, add one **WorldEnvironment** node
+9. For bloom / vignette / colour grading, add one **PostProcess** node anywhere in the tree
 
 ---
 
@@ -1709,5 +1788,6 @@ filter).
 | Bar2D                | width, value, minValue, maxValue, barColor, backBackgroundColor, textureTrough/Fill, sliceBorder\* |
 | InventorySlot2D      | width, height, quantity, showQuantity, backdropColor, selectionColor                               |
 | AudioPlayer          | audioTrack, autoplay, loop, volume, bus, pitchVariation, volumeVariation                           |
-| PostProcess          | affect2D, bloom*, vignette*, chromaticAberration*, aoMode, ssao*, lut\*                            |
+| WorldEnvironment     | background, backgroundColor, sky\*Color, backgroundImage, environmentIntensity, fog\*, toneMapping, exposure, shadowType |
+| PostProcess          | affect2D, antialias, bloom*, vignette*, chromaticAberration*, aoMode, ssao*, lut\*                 |
 | Group                | NodeBase only — an organisational container                                                        |

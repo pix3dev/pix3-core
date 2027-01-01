@@ -1,4 +1,17 @@
-import { HalfFloatType, Vector2, type WebGLRenderer, type Scene, type Camera } from 'three';
+import {
+  ACESFilmicToneMapping,
+  AgXToneMapping,
+  CineonToneMapping,
+  HalfFloatType,
+  LinearToneMapping,
+  NeutralToneMapping,
+  ReinhardToneMapping,
+  Vector2,
+  type Camera,
+  type Scene,
+  type ToneMapping,
+  type WebGLRenderer,
+} from 'three';
 // Type-only imports are erased at compile time — the heavy `postprocessing`
 // module is pulled in exclusively via the dynamic import in `load()`, so scenes
 // without a PostProcess node never download it.
@@ -12,13 +25,32 @@ import type {
   BloomEffect,
   VignetteEffect,
   ChromaticAberrationEffect,
+  Effect,
+  FXAAEffect,
   SSAOEffect,
+  ToneMappingMode,
 } from 'postprocessing';
 import type { PostProcessConfig } from '../nodes/PostProcess';
 import { flatPass } from './flat-pass';
 
 type PostprocessingModule = typeof import('postprocessing');
 type PostprocessingModuleLoader = () => Promise<PostprocessingModule>;
+
+/** By three's operator; one without an entry (a custom one) is not mapped. */
+const TONE_MAPPING_MODES: Partial<Record<ToneMapping, keyof typeof ToneMappingMode>> = {
+  [LinearToneMapping]: 'LINEAR',
+  [ReinhardToneMapping]: 'REINHARD',
+  [CineonToneMapping]: 'CINEON',
+  [ACESFilmicToneMapping]: 'ACES_FILMIC',
+  [AgXToneMapping]: 'AGX',
+  [NeutralToneMapping]: 'NEUTRAL',
+};
+
+/**
+ * FXAA's 0.0312 is meant for sRGB values and our buffer is linear: there it would skip every edge
+ * between dark colours. The same step above black in linear light is about 1/13 of it.
+ */
+const FXAA_MIN_EDGE = 0.0024;
 
 let modulePromise: Promise<PostprocessingModule> | null = null;
 let moduleLoader: PostprocessingModuleLoader = () => import('postprocessing');
@@ -56,8 +88,13 @@ function loadPostprocessing(): Promise<PostprocessingModule> {
  * {@link PostProcessConfig}. Renders the 3D band and — when `affect2D` is on —
  * the 2D content band into one buffer, then applies the merged effect stack.
  *
+ * three.js maps tones only while drawing to the canvas, so here it is an effect, with the operator
+ * and the exposure of the renderer (a `WorldEnvironment` node's or a script's). Tone mapping and
+ * antialiasing are of the 3D band: with `affect2D` they run before the 2D is drawn over it, without
+ * it at the end, where bloom still gets the light brighter than white.
+ *
  * Passes are only rebuilt when the *structure* changes (which effects are on,
- * bloom's kernel params, the LUT source, or the cameras). Per-frame animated
+ * bloom's kernel params, the operator, the LUT source, or the cameras). Per-frame animated
  * scalars (bloom intensity, vignette offset/darkness, CA offset) are written
  * straight to the live effects — cheap uniform updates, no reallocation — so a
  * keyframe track animating `bloomIntensity` costs nothing structural.
@@ -74,7 +111,8 @@ export class PostProcessingPipeline {
   private render3DPass: RenderPass | null = null;
   private normalPass: NormalPass | null = null;
   private depthDownsampling: DepthDownsamplingPass | null = null;
-  private ssaoPass: EffectPass | null = null;
+  /** Of the 3D band: SSAO, tone mapping, FXAA. */
+  private worldPasses: EffectPass[] = [];
   private clearDepthPass: ClearPass | null = null;
   private render2DPass: RenderPass | null = null;
   private effectPass: EffectPass | null = null;
@@ -138,12 +176,15 @@ export class PostProcessingPipeline {
    * Render the composited, post-processed frame to the canvas. Requires
    * {@link isReady}. `scene` is the shared scene; band separation is by camera
    * layer mask (3D on the perspective camera, 2D content on the ortho camera).
+   * `draw2D: false`: the caller draws the 2D itself, over the result (the editor, whose 2D layer is
+   * proxies); the 3D comes out as with it.
    */
   render(
     scene: Scene,
     camera3D: Camera | null,
     orthoCamera: Camera,
-    config: PostProcessConfig
+    config: PostProcessConfig,
+    { draw2D = true }: { draw2D?: boolean } = {}
   ): void {
     const pp = this.pp;
     if (!pp) {
@@ -151,7 +192,7 @@ export class PostProcessingPipeline {
     }
 
     this.syncSizeFromRenderer();
-    this.sync(pp, scene, camera3D, orthoCamera, config);
+    this.sync(pp, scene, camera3D, orthoCamera, config, draw2D);
 
     // The composer must own the full drawing buffer. A host renderer may have
     // left a partial viewport or an enabled scissor (e.g. the editor viewport's
@@ -173,13 +214,14 @@ export class PostProcessingPipeline {
     scene: Scene,
     camera3D: Camera | null,
     orthoCamera: Camera,
-    config: PostProcessConfig
+    config: PostProcessConfig,
+    draw2D: boolean
   ): void {
-    const signature = this.computeSignature(config, camera3D);
+    const signature = this.computeSignature(config, camera3D, draw2D);
     const cameraChanged = this.lastCamera3D !== camera3D || this.lastOrthoCamera !== orthoCamera;
 
     if (!this.composer || signature !== this.structuralSignature || cameraChanged) {
-      this.rebuild(pp, scene, camera3D, orthoCamera, config);
+      this.rebuild(pp, scene, camera3D, orthoCamera, config, draw2D);
       this.structuralSignature = signature;
       this.lastCamera3D = camera3D;
       this.lastOrthoCamera = orthoCamera;
@@ -189,7 +231,11 @@ export class PostProcessingPipeline {
   }
 
   /** Effects/cameras that force a pass rebuild when they change. */
-  private computeSignature(config: PostProcessConfig, camera3D: Camera | null): string {
+  private computeSignature(
+    config: PostProcessConfig,
+    camera3D: Camera | null,
+    draw2D: boolean
+  ): string {
     const b = config.bloom;
     const lutActive = config.lut.enabled && config.lut.src.length > 0;
     return [
@@ -201,7 +247,14 @@ export class PostProcessingPipeline {
       // SSAO needs the 3D band; intensity/radius are live uniforms (not structural).
       config.ssao.enabled && camera3D ? 'ssao' : 'ssao-',
       lutActive ? `lut:${config.lut.src}` : 'lut-',
+      ...(camera3D && this.toneMappingMode() ? [`tone:${this.toneMappingMode()}`] : []),
+      ...(camera3D && config.antialias === 'fxaa' ? ['fxaa'] : []),
+      ...(draw2D ? [] : ['2d-apart']),
     ].join('|');
+  }
+
+  private toneMappingMode(): keyof typeof ToneMappingMode | undefined {
+    return TONE_MAPPING_MODES[this.renderer.toneMapping];
   }
 
   private rebuild(
@@ -209,7 +262,8 @@ export class PostProcessingPipeline {
     scene: Scene,
     camera3D: Camera | null,
     orthoCamera: Camera,
-    config: PostProcessConfig
+    config: PostProcessConfig,
+    draw2D: boolean
   ): void {
     if (!this.composer) {
       this.composer = new pp.EffectComposer(this.renderer, { frameBufferType: HalfFloatType });
@@ -265,20 +319,35 @@ export class PostProcessingPipeline {
         fade: 0.02,
         bias: 0.03,
       });
-      this.ssaoPass = new pp.EffectPass(camera3D, this.ssao);
-      composer.addPass(this.ssaoPass);
     } else {
       this.normalPass = null;
       this.depthDownsampling = null;
-      this.ssaoPass = null;
       this.ssao = null;
     }
+
+    const addWorldPass = (...effects: (Effect | null)[]): void => {
+      const present = effects.filter(effect => effect !== null);
+      if (!camera3D || present.length === 0) return;
+      const pass = new pp.EffectPass(camera3D, ...present);
+      this.worldPasses.push(pass);
+      composer.addPass(pass);
+    };
+    const mode = camera3D ? this.toneMappingMode() : undefined;
+    const tone = mode ? new pp.ToneMappingEffect({ mode: pp.ToneMappingMode[mode] }) : null;
+    let fxaa: FXAAEffect | null = null;
+    if (camera3D && config.antialias === 'fxaa') {
+      fxaa = new pp.FXAAEffect();
+      fxaa.minEdgeThreshold = FXAA_MIN_EDGE;
+    }
+    addWorldPass(this.ssao, config.affect2D ? tone : null);
+    // A pass of its own: it reads the neighbours of a pixel, which have to be mapped already.
+    if (config.affect2D) addWorldPass(fxaa);
 
     // Band 2: the 2D content layer (ortho camera, LAYER_2D). Composited on top
     // of the 3D band (same buffer) so effects see the whole frame; or — with no
     // 3D band — it becomes the clearing base band. Skipped only when a 3D scene
     // opts 2D out of post (then the caller draws 2D clean after the composer).
-    const render2D = config.affect2D || !camera3D;
+    const render2D = (config.affect2D && draw2D) || !camera3D;
     if (render2D) {
       const isBaseBand = !this.render3DPass;
       if (!isBaseBand) {
@@ -332,12 +401,15 @@ export class PostProcessingPipeline {
       effects.push(this.chromaticAberration);
     }
 
+    if (tone && !config.affect2D) effects.push(tone);
+
     if (effects.length > 0) {
       this.effectPass = new pp.EffectPass(effectCamera, ...effects);
       composer.addPass(this.effectPass);
     } else {
       this.effectPass = null;
     }
+    if (!config.affect2D) addWorldPass(fxaa);
   }
 
   /** Per-frame uniform writes for animatable scalars (no reallocation). */
@@ -366,7 +438,7 @@ export class PostProcessingPipeline {
     this.bloom?.dispose();
     this.vignette?.dispose();
     this.chromaticAberration?.dispose();
-    this.ssaoPass?.dispose();
+    for (const pass of this.worldPasses) pass.dispose();
     this.ssao?.dispose();
     this.depthDownsampling?.dispose();
     this.normalPass?.dispose();
@@ -374,7 +446,7 @@ export class PostProcessingPipeline {
     this.bloom = null;
     this.vignette = null;
     this.chromaticAberration = null;
-    this.ssaoPass = null;
+    this.worldPasses = [];
     this.ssao = null;
     this.depthDownsampling = null;
     this.normalPass = null;

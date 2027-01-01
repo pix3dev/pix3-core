@@ -47,6 +47,14 @@ describe('PostProcess node', () => {
     expect(pp.isActive()).toBe(true);
   });
 
+  it('does not start the composer for antialias alone', () => {
+    const pp = new PostProcess({ id: 'pp', bloomEnabled: false, antialias: 'fxaa' });
+    expect(pp.getConfig().antialias).toBe('fxaa');
+    expect(pp.isActive()).toBe(false);
+    pp.antialias = 'msaa';
+    expect(pp.antialias).toBe('off');
+  });
+
   it('clamps numeric setters and ignores non-finite input', () => {
     const pp = new PostProcess({ id: 'pp-4', name: 'PostFX' });
 

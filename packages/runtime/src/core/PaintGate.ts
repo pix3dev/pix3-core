@@ -143,6 +143,7 @@ export class PaintGate {
     this.num(gl.domElement.height);
     this.num(gl.toneMapping);
     this.num(gl.toneMappingExposure);
+    this.num(gl.shadowMap.type);
     this.num(gl.getClearAlpha());
     this.value(gl.getClearColor(this.clear), 0);
     for (const camera of cameras) {

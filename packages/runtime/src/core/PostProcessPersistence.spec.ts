@@ -22,6 +22,7 @@ describe('PostProcess scene persistence', () => {
       id: 'pp-1',
       name: 'Cinematic FX',
       affect2D: false,
+      antialias: 'fxaa',
       bloomEnabled: true,
       bloomIntensity: 1.75,
       bloomThreshold: 0.65,
@@ -61,6 +62,7 @@ describe('PostProcess scene persistence', () => {
     const config = loaded.serializeConfig();
     expect(config).toEqual({
       affect2D: false,
+      antialias: 'fxaa',
       bloomEnabled: true,
       bloomIntensity: 1.75,
       bloomThreshold: 0.65,
@@ -101,5 +103,21 @@ describe('PostProcess scene persistence', () => {
     expect(loaded.bloomEnabled).toBe(true);
     expect(loaded.bloomIntensity).toBe(1);
     expect(loaded.vignetteEnabled).toBe(false);
+  });
+
+  it('names antialias in the file only when it is on', async () => {
+    const save = (node: PostProcess): string =>
+      new SceneSaver().serializeScene({
+        version: '1.0.0',
+        metadata: {},
+        rootNodes: [node],
+        nodeMap: new Map([[node.nodeId, node]]),
+      });
+    const written = save(new PostProcess({ id: 'pp', name: 'PostFX', antialias: 'fxaa' }));
+    expect(written).toContain('antialias: fxaa');
+    const graph = await makeLoader().parseScene(written, { filePath: 'res://main.pix3scene' });
+    const loaded = graph.rootNodes[0] as PostProcess;
+    loaded.antialias = 'off';
+    expect(save(loaded)).not.toContain('antialias');
   });
 });

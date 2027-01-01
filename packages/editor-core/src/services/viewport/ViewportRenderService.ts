@@ -64,7 +64,14 @@ import { DirectionalLightNode } from '@pix3/runtime';
 import { SpotLightNode } from '@pix3/runtime';
 import { Camera3D } from '@pix3/runtime';
 import { VirtualCamera3D } from '@pix3/runtime';
-import { PostProcess, PostProcessingPipeline, flatPass } from '@pix3/runtime';
+import {
+  PostProcess,
+  PostProcessingPipeline,
+  findActivePostProcess,
+  WorldEnvironment,
+  WorldLook,
+  flatPass,
+} from '@pix3/runtime';
 import { GeometryMesh } from '@pix3/runtime';
 import { isShaderEffectHost, type ShaderEffectStack } from '@pix3/runtime';
 import { MeshInstance } from '@pix3/runtime';
@@ -217,6 +224,7 @@ export class ViewportRendererService {
    * active). Editor previews the 3D band through it; 2D content and adornments
    * are drawn clean on top. Null when no effects are enabled. */
   private postFx: PostProcessingPipeline | null = null;
+  private worldLook: WorldLook | null = null;
   private baseViewportFrame?: THREE.Group;
   private selection2DOverlay?: Selection2DOverlay;
   // Hover preview frame for 2D nodes (before selection)
@@ -592,6 +600,7 @@ export class ViewportRendererService {
     // Create scene
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(VIEWPORT_BACKGROUND_COLOR);
+    this.worldLook = new WorldLook(this.scene, this.renderer);
 
     // Create camera
     this.perspectiveCamera = new THREE.PerspectiveCamera(75, 1, 0.1, 10000);
@@ -630,6 +639,8 @@ export class ViewportRendererService {
 
     // Add grid helper for reference
     this.gridHelper = new THREE.GridHelper(20, 20, 0x444444, 0x222222);
+    // A part of the editor: the look of the scene stays off it.
+    Object.assign(this.gridHelper.material, { toneMapped: false, fog: false });
     this.scene.add(this.gridHelper);
 
     // Initialize OrbitControls
@@ -2018,32 +2029,15 @@ export class ViewportRendererService {
     this.requestRender();
   }
 
-  /**
-   * First active PostProcess node in the active scene graph, or null. Editors
-   * the same node instance the inspector mutates, so property/keyframe edits are
-   * reflected on the next requested frame.
-   */
+  /** The node the inspector mutates: an edit or a keyframe shows on the next requested frame. */
   private findActivePostProcessNode(): PostProcess | null {
-    const sceneGraph = this.sceneManager.getActiveSceneGraph();
-    if (!sceneGraph) {
-      return null;
-    }
-    const stack: NodeBase[] = [...sceneGraph.rootNodes];
-    while (stack.length > 0) {
-      const node = stack.pop();
-      if (!node) {
-        continue;
-      }
-      if (node instanceof PostProcess && node.isActive()) {
-        return node;
-      }
-      for (const child of node.children) {
-        if (child instanceof NodeBase) {
-          stack.push(child);
-        }
-      }
-    }
-    return null;
+    return findActivePostProcess(this.sceneManager.getActiveSceneGraph()?.rootNodes ?? []);
+  }
+
+  /** The scene's WorldEnvironment, as the game shows it; fog only for the eyes of a game camera. */
+  private applyWorldLook(fog = this.cameraViewNode !== null): void {
+    const roots = this.sceneManager.getActiveSceneGraph()?.rootNodes ?? [];
+    this.worldLook?.apply(roots, { fog });
   }
 
   /** Last-applied baked-AO suppression state (avoids re-walking every frame). */
@@ -2205,6 +2199,7 @@ export class ViewportRendererService {
     // non-baked mode (realtime SSAO / off), suppress baked aoMaps so they don't
     // stack with SSAO. Cheap: only re-walks when the decision flips.
     this.applyAOModeSuppression();
+    this.applyWorldLook();
 
     const postNode = this.findActivePostProcessNode();
     const canPost = this.isLayer3DVisible() && !!postNode;
@@ -2221,41 +2216,11 @@ export class ViewportRendererService {
 
     if (canPost && this.postFx && this.postFx.isReady() && postNode && this.orthographicCamera) {
       // Post the 3D band only: mask gizmos out of the composer's render, then
-      // draw them clean afterward. affect2D is forced off here — the editor's 2D
-      // overlay (below) always draws clean.
-      const savedMask = this.camera.layers.mask;
-      this.camera.layers.disableAll();
-      this.camera.layers.enable(LAYER_3D);
-
-      this.postFx.render(this.scene, this.camera, this.orthographicCamera, {
-        ...postNode.getConfig(),
-        affect2D: false,
-      });
-
-      // Restore, then draw gizmos (LAYER_GIZMOS only) over the post-processed frame.
-      // Skipped entirely for a clean framed capture.
-      if (!this.suppressGizmosForCapture) {
-        this.camera.layers.mask = savedMask;
-        this.camera.layers.disableAll();
-        this.camera.layers.enable(LAYER_GIZMOS);
-        // Null the scene background first: three's WebGLBackground force-clears the
-        // framebuffer when scene.background is a Color, even with autoClear=false —
-        // which would wipe the composited frame the composer just drew.
-        const savedGizmoBg = this.scene.background;
-        this.scene.background = null;
-        this.renderer.autoClear = false;
-        this.renderer.render(this.scene, this.camera);
-        this.scene.background = savedGizmoBg;
-      }
-      this.camera.layers.mask = savedMask;
+      // draw them clean afterward. The editor's 2D overlay (below) always draws clean.
+      this.drawPosted(this.postFx, postNode, this.scene, this.camera, this.orthographicCamera);
+      if (!this.suppressGizmosForCapture) this.drawGizmos(this.renderer, this.scene, this.camera);
     } else if (this.isLayer3DVisible()) {
-      this.renderer.autoClear = true;
-      const savedMask = this.camera.layers.mask;
-      if (this.suppressGizmosForCapture) {
-        this.camera.layers.disable(LAYER_GIZMOS);
-      }
-      this.renderer.render(this.scene, this.camera);
-      this.camera.layers.mask = savedMask;
+      this.draw3DLayer(this.renderer, this.scene, this.camera);
     } else {
       this.renderer.autoClear = true;
       this.renderer.clear();
@@ -2284,8 +2249,6 @@ export class ViewportRendererService {
       // The aspect the game gives the camera on a screen of the design's shape.
       const base = this.getProjectViewportBaseSize();
       insetNode.updateAspectRatio(base.width / base.height);
-      const savedBackground = this.scene.background;
-      this.scene.background = null;
       const pixelRatio = this.renderer.getPixelRatio();
       const previewAspect = this.getPreviewInsetAspect(insetCamera);
       const margin = 16;
@@ -2349,11 +2312,8 @@ export class ViewportRendererService {
       this.renderer.clear(true, true, false);
       this.renderer.clearDepth();
 
-      const savedMask = insetCamera.layers.mask;
-      insetCamera.layers.set(LAYER_3D);
-      this.renderer.render(this.scene, insetCamera);
+      this.drawInset(this.renderer, this.scene, insetCamera);
 
-      insetCamera.layers.mask = savedMask;
       this.renderer.setClearColor(savedClearColor, savedClearAlpha);
       this.renderer.setScissorTest(false);
       this.renderer.setViewport(
@@ -2362,14 +2322,14 @@ export class ViewportRendererService {
         this.viewportSize.width * pixelRatio,
         this.viewportSize.height * pixelRatio
       );
-      this.scene.background = savedBackground;
     }
 
     // Orientation gizmo, over every pass. `autoClear` stays off: the gizmo owns a
     // 128px corner of the same framebuffer, and a clear here wipes the whole frame.
     if (!this.suppressGizmosForCapture && !this.cameraViewNode) {
       this.renderer.autoClear = false;
-      this.axisGizmo.render(this.renderer);
+      const { renderer } = this;
+      flatPass(renderer, this.scene, () => this.axisGizmo.render(renderer));
     }
 
     this.renderer.autoClear = true;
@@ -2381,6 +2341,72 @@ export class ViewportRendererService {
     if (appState.ui.navigationMode === '2d' && this.selection2DOverlay) {
       this.selection2DHud.reposition();
     }
+  }
+
+  /** The 3D layer through the effects, as in the game; the 2D is drawn apart. */
+  private drawPosted(
+    postFx: PostProcessingPipeline,
+    post: PostProcess,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    camera2D: THREE.Camera
+  ): void {
+    const savedMask = camera.layers.mask;
+    camera.layers.set(LAYER_3D);
+    try {
+      postFx.render(scene, camera, camera2D, post.getConfig(), { draw2D: false });
+    } finally {
+      camera.layers.mask = savedMask;
+    }
+  }
+
+  /**
+   * The 3D layer and the gizmos in one draw, or in two when the scene has a look: the gizmos then
+   * go without it, over the depth of the first.
+   */
+  private draw3DLayer(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera
+  ): void {
+    const gizmos = !this.suppressGizmosForCapture;
+    const apart = gizmos && this.worldLook?.active === true;
+    const savedMask = camera.layers.mask;
+    if (!gizmos || apart) camera.layers.disable(LAYER_GIZMOS);
+    renderer.autoClear = true;
+    renderer.render(scene, camera);
+    camera.layers.mask = savedMask;
+    if (apart) this.drawGizmos(renderer, scene, camera);
+  }
+
+  /** Only the gizmos, over what is drawn; nothing of the scene's look reaches them. */
+  private drawGizmos(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera
+  ): void {
+    const savedMask = camera.layers.mask;
+    const savedBackground = scene.background;
+    camera.layers.set(LAYER_GIZMOS);
+    // three.js clears the canvas for a background colour, even with autoClear off.
+    scene.background = null;
+    renderer.autoClear = false;
+    flatPass(renderer, scene, () => renderer.render(scene, camera));
+    scene.background = savedBackground;
+    camera.layers.mask = savedMask;
+  }
+
+  /** The preview of a game camera: with the scene's fog and background, when it has a look. */
+  private drawInset(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+    const savedMask = camera.layers.mask;
+    const savedBackground = scene.background;
+    camera.layers.set(LAYER_3D);
+    if (this.worldLook?.active) this.applyWorldLook(true);
+    else scene.background = null;
+    renderer.render(scene, camera);
+    scene.background = savedBackground;
+    camera.layers.mask = savedMask;
+    this.applyWorldLook();
   }
 
   /** Over the 3D picture, as the game draws it: see `flatPass`. */
@@ -3347,6 +3373,9 @@ export class ViewportRendererService {
     }
     for (const node of graph?.nodeMap.values() ?? []) {
       if (node instanceof AnimatedSprite3D) this.reloadAnimatedSprite3DFrames(node, path);
+      if (node instanceof WorldEnvironment) {
+        void node.reloadFile(path, this.assetLoader).then(() => this.requestRender());
+      }
     }
     this.requestRender();
   }
@@ -3935,6 +3964,9 @@ export class ViewportRendererService {
     const visit = (nodes: NodeBase[]) => {
       for (const node of nodes) {
         this.updateNodeTransform(node);
+        if (node instanceof WorldEnvironment) {
+          void node.loadFiles(this.assetLoader).then(() => this.requestRender());
+        }
         if (node.children.length > 0) {
           visit(node.children);
         }
@@ -3942,6 +3974,7 @@ export class ViewportRendererService {
     };
 
     visit(sceneGraph.rootNodes);
+    this.syncLighting(); // the light of a background is a property, not a node
     this.adornments.updateNodeIconPositions();
     this.adornments.updateNodeIconVisibility();
   }
@@ -4958,6 +4991,8 @@ export class ViewportRendererService {
     // Dispose post-processing composer (render targets)
     this.postFx?.dispose();
     this.postFx = null;
+    this.worldLook?.restore();
+    this.worldLook = null;
 
     // Dispose Three.js resources
     this.adornments.selectionBoxes.forEach(box => {

@@ -1,6 +1,6 @@
 ---
 name: pix3-nodes
-description: Compact property reference for the Pix3 2D node types games use most — Group2D, ColorRect2D, Sprite2D, Label2D, Button2D, Bar2D, CanvasLayer2D, PostProcess — plus the Node2D base properties, anchor layout and paint order; the full per-node reference is reference.md beside it (2D and audio; 3D and post-processing in reference-3d.md). Use when adding a node to a .pix3scene, choosing which node type to use, or checking a property name/type before writing it.
+description: Compact property reference for the Pix3 2D node types games use most — Group2D, ColorRect2D, Sprite2D, Label2D, Button2D, Bar2D, CanvasLayer2D, PostProcess — plus the Node2D base properties, anchor layout and paint order; the full per-node reference is reference.md beside it (2D and audio; 3D, its background / fog / tone mapping and post-processing in reference-3d.md). Use when adding a node to a .pix3scene, choosing which node type to use, or checking a property name/type before writing it.
 ---
 
 <!-- Pix3 agent kit {{version}} -->
@@ -24,6 +24,7 @@ them whole.
 | Tappable button | `Button2D` |
 | Health / progress bar | `Bar2D` |
 | Fixed HUD layer that ignores the 2D camera and is never post-processed | `CanvasLayer2D` |
+| Background or sky and its light, fog, tone mapping of a 3D scene | `WorldEnvironment` (no transform; `reference-3d.md`) |
 | Bloom / vignette | `PostProcess` (no transform; set `affect2D: true` in a 2D scene) |
 | Bare transform, no size | `Node2D` |
 
@@ -175,6 +176,7 @@ No transform — keys sit flat in `properties`. The first active one in the tree
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `affect2D` | bool | true | Apply to the 2D layer too |
+| `antialias` | `off` / `fxaa` | `off` | Smooths the edges of the 3D, which the effects leave jagged; nothing by itself |
 | `bloomEnabled` / `bloomIntensity` / `bloomThreshold` | bool / number / number | true / 1 / 0.9 | Bloom lifts only what is already bright |
 | `bloomSmoothing` / `bloomRadius` | number | | |
 | `vignetteEnabled` / `vignetteOffset` / `vignetteDarkness` | bool / number / number | | |

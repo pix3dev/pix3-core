@@ -27,6 +27,7 @@ import { CreateSpineSkeleton2DCommand } from '@/features/scene/CreateSpineSkelet
 import { CreateAnimatedSprite3DCommand } from '@/features/scene/CreateAnimatedSprite3DCommand';
 import { CreateParticles3DCommand } from '@/features/scene/CreateParticles3DCommand';
 import { CreatePostProcessCommand } from '@/features/scene/CreatePostProcessCommand';
+import { CreateWorldEnvironmentCommand } from '@/features/scene/CreateWorldEnvironmentCommand';
 import { CreateNode3DCommand } from '@/features/scene/CreateNode3DCommand';
 import { CreateAudioPlayerCommand } from '@/features/scene/CreateAudioPlayerCommand';
 import type { Command } from '@/core/command';
@@ -443,6 +444,29 @@ export class NodeRegistry {
         'environment',
       ],
       order: 5.3,
+    });
+
+    this.registerNodeType({
+      id: 'worldenvironment',
+      displayName: 'World Environment',
+      description: 'Look of the 3D world: background and its light, fog, tone mapping, shadow type',
+      category: '3D',
+      commandClass: CreateWorldEnvironmentCommand,
+      color: '#fe9ebeff',
+      icon: 'globe',
+      keywords: [
+        'create',
+        'world',
+        'environment',
+        'background',
+        'fog',
+        'tone',
+        'mapping',
+        'exposure',
+        'shadow',
+        'sky',
+      ],
+      order: 5.4,
     });
 
     // Audio Node Types

@@ -477,6 +477,7 @@ describe('SceneRunner time mode invariants (§5.1 table)', () => {
       domElement: { width: 1, height: 1 },
       toneMapping: 0,
       toneMappingExposure: 1,
+      shadowMap: { type: 1 },
       getClearAlpha: () => 1,
       getClearColor: () => null,
       info: { render: { frame: 0 } },

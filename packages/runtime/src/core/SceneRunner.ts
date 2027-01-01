@@ -34,8 +34,10 @@ import { Particles3D } from '../nodes/3D/Particles3D';
 import { InstancedMesh3D } from '../nodes/3D/InstancedMesh3D';
 import { AudioPlayer } from '../nodes/AudioPlayer';
 import { PostProcess } from '../nodes/PostProcess';
+import { WorldEnvironment, WorldLook } from '../nodes/WorldEnvironment';
 import { GeometryMesh } from '../nodes/3D/GeometryMesh';
 import { PostProcessingPipeline } from './PostProcessingPipeline';
+import { findActivePostProcess } from './active-post-process';
 import { LAYER_3D, LAYER_2D, LAYER_2D_OVERLAY } from '../constants';
 import { assign2DRenderOrder, type RenderOrder2DSink } from './render-order-2d';
 import { assign2DLayers, hasVisibleOverlay2D } from './assign-2d-layers';
@@ -329,6 +331,8 @@ export class SceneRunner implements PlatformHost {
   /** Lazily created post-processing composer (only while a PostProcess node is
    * active). Null when no effects are enabled — then the plain two-pass path runs. */
   private postFx: PostProcessingPipeline | null = null;
+  /** Made when the running scene has a WorldEnvironment; a game without one never has it. */
+  private worldLook: WorldLook | null = null;
   /** Phase-3 2D quad batcher (only while enabled). Rebuilt from a fresh scene. */
   private batch2D: Batch2DSystem | null = null;
   /**
@@ -1078,6 +1082,10 @@ export class SceneRunner implements PlatformHost {
       this.postFx.dispose();
       this.postFx = null;
     }
+    // Now, not with the next frame: that one comes after the `onStart` of the next scene's scripts,
+    // which may set a look of their own.
+    this.worldLook?.restore();
+    this.worldLook = null;
     if (this.batch2D) {
       // The Group lives in this.scene, which runGraph clears — dispose so the
       // next scene gets a fresh batcher (no stale pool/suppressed material refs).
@@ -2081,10 +2089,12 @@ export class SceneRunner implements PlatformHost {
       this.runTap?.input({ kind: 'resize', width: cssWidth, height: cssHeight });
     }
 
+    const { post, meshes, hasWorld } = this.surveyGraph();
+    this.applyWorldLook(hasWorld);
     // AO-mode cascade (scene tier): suppress baked aoMaps when the scene's
     // PostProcess node resolves to a non-baked mode (realtime SSAO / off), so
-    // baked + SSAO never stack. Walks only when the decision flips.
-    this.applyAOModeSuppression();
+    // baked + SSAO never stack.
+    this.applyAOModeSuppression(post, meshes);
   }
 
   private resolveActiveCamera(): void {
@@ -2299,20 +2309,12 @@ export class SceneRunner implements PlatformHost {
   /** Last-applied baked-AO suppression state (avoids re-walking every frame). */
   private lastAOSuppress: boolean | null = null;
 
-  /**
-   * AO-mode cascade: resolve the scene's AO mode from its PostProcess node and
-   * suppress (or restore) baked aoMaps on all GeometryMesh nodes. Non-baked
-   * modes (realtime SSAO / off) suppress baked so it doesn't stack with SSAO.
-   * Only re-walks the graph when the decision changes.
-   */
-  private applyAOModeSuppression(): void {
-    const graph = this.runtimeGraph;
-    if (!graph) {
-      return;
-    }
+  /** The one walk a frame makes for what shapes the look of the whole picture. */
+  private surveyGraph(): { post: PostProcess | null; meshes: GeometryMesh[]; hasWorld: boolean } {
     let post: PostProcess | null = null;
     const meshes: GeometryMesh[] = [];
-    const stack: NodeBase[] = [...graph.rootNodes];
+    let hasWorld = false;
+    const stack: NodeBase[] = [...(this.runtimeGraph?.rootNodes ?? [])];
     while (stack.length > 0) {
       const node = stack.pop();
       if (!node) {
@@ -2322,10 +2324,30 @@ export class SceneRunner implements PlatformHost {
         post = node;
       } else if (node instanceof GeometryMesh) {
         meshes.push(node);
+      } else if (node instanceof WorldEnvironment) {
+        hasWorld = true;
       }
       for (const child of node.children) {
         stack.push(child);
       }
+    }
+    return { post, meshes, hasWorld };
+  }
+
+  /** Background, fog, tone mapping and shadow type, as the scene's WorldEnvironment says. */
+  private applyWorldLook(hasWorld: boolean): void {
+    if (hasWorld) this.worldLook ??= new WorldLook(this.scene, this.renderer);
+    this.worldLook?.apply(this.runtimeGraph?.rootNodes ?? []);
+  }
+
+  /**
+   * AO-mode cascade: resolve the scene's AO mode from its PostProcess node and
+   * suppress (or restore) baked aoMaps on all GeometryMesh nodes. Non-baked
+   * modes (realtime SSAO / off) suppress baked so it doesn't stack with SSAO.
+   */
+  private applyAOModeSuppression(post: PostProcess | null, meshes: readonly GeometryMesh[]): void {
+    if (!this.runtimeGraph) {
+      return;
     }
     const suppress = post ? post.getResolvedAOMode() !== 'baked' : false;
     if (suppress === this.lastAOSuppress) {
@@ -2337,26 +2359,8 @@ export class SceneRunner implements PlatformHost {
     }
   }
 
-  /** First active PostProcess node in the running graph, or null. */
   private findActivePostProcessNode(): PostProcess | null {
-    const graph = this.runtimeGraph;
-    if (!graph) {
-      return null;
-    }
-    const stack: NodeBase[] = [...graph.rootNodes];
-    while (stack.length > 0) {
-      const node = stack.pop();
-      if (!node) {
-        continue;
-      }
-      if (node instanceof PostProcess && node.isActive()) {
-        return node;
-      }
-      for (const child of node.children) {
-        stack.push(child);
-      }
-    }
-    return null;
+    return findActivePostProcess(this.runtimeGraph?.rootNodes ?? []);
   }
 
   private findActiveCamera(nodes: NodeBase[]): Camera3D | null {
@@ -2472,6 +2476,8 @@ export class SceneRunner implements PlatformHost {
       return;
     }
     this.resolveActiveCamera();
+    // Fog, tone mapping and the shadow type are a part of the programs.
+    this.applyWorldLook(this.surveyGraph().hasWorld);
     this.getProgramKeeper()?.sceneChanged();
     this.linkSceneShaders();
     if (this.batch2DEnabled) void this.holdAndFinish([{ drawable: batch2DProbe(), pass: '2d' }]);

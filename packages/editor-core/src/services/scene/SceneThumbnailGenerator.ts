@@ -18,7 +18,9 @@ import {
   Node2D,
   SceneManager,
   Sprite3D,
+  WorldLook,
   assign2DRenderOrder,
+  flatPass,
   type SceneGraph,
 } from '@pix3/runtime';
 import { appState } from '@/state';
@@ -171,27 +173,42 @@ export class SceneThumbnailGenerator {
 
     scene.background = new Color(SCENE_BACKGROUND);
     pipeline.renderer.setClearColor(SCENE_BACKGROUND, 1);
+    // No fog: the camera of a thumbnail stands where no camera of the game does.
+    const look = new WorldLook(scene, pipeline.renderer);
+    look.apply(graph.rootNodes, { fog: false });
+    try {
+      this.drawBands(pipeline.renderer, scene, camera3D, camera2D);
+    } finally {
+      look.restore(); // the next scene gets the same renderer
+    }
 
+    return this.exportCanvas(pipeline.canvas);
+  }
+
+  private drawBands(
+    renderer: WebGLRenderer,
+    scene: Scene,
+    camera3D: Camera | null,
+    camera2D: Camera | null
+  ): void {
     // Pass 1 — 3D (or a plain background clear when there is no 3D content).
-    pipeline.renderer.autoClear = true;
+    renderer.autoClear = true;
     if (camera3D) {
       this.applyBillboards(scene, camera3D);
-      pipeline.renderer.render(scene, camera3D);
+      renderer.render(scene, camera3D);
     } else {
-      pipeline.renderer.clear();
+      renderer.clear();
     }
 
     // Pass 2 — 2D overlay, drawn over the 3D pass without repainting background.
     if (camera2D) {
       const savedBackground = scene.background;
       scene.background = null;
-      pipeline.renderer.autoClear = false;
-      pipeline.renderer.clearDepth();
-      pipeline.renderer.render(scene, camera2D);
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      flatPass(renderer, scene, () => renderer.render(scene, camera2D));
       scene.background = savedBackground;
     }
-
-    return this.exportCanvas(pipeline.canvas);
   }
 
   private getDesignSize(): { width: number; height: number } {
@@ -311,8 +328,7 @@ export class SceneThumbnailGenerator {
       preserveDrawingBuffer: true,
     });
     renderer.setPixelRatio(1);
-    // Match RuntimeRenderer: sRGB output, no tone mapping — so UI colors read
-    // exactly as they do in the play view (ACES would darken flat 2D content).
+    // As RuntimeRenderer; tone mapping comes from the scene's WorldEnvironment, for its 3D only.
     renderer.outputColorSpace = SRGBColorSpace;
 
     this.pipeline = { canvas, renderer };

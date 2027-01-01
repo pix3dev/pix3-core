@@ -26,6 +26,7 @@ import { GeometryMesh } from '@pix3/runtime';
 import { Sprite3D } from '@pix3/runtime';
 import { Particles3D } from '@pix3/runtime';
 import { AudioPlayer } from '@pix3/runtime';
+import { WorldEnvironment } from '@pix3/runtime';
 import { isPrefabInstanceRoot } from '@/features/scene/prefab-utils';
 
 // Color constants for node types — aligned to the presence palette in src/index.css
@@ -113,6 +114,9 @@ export function getNodeVisuals(node: NodeBase): { color: string; icon: string } 
   }
   if (node instanceof AudioPlayer) {
     return { color: '#a5abffff', icon: 'volume-2' }; // --presence-3 (violet)
+  }
+  if (node instanceof WorldEnvironment) {
+    return { color: NODE_3D_COLOR, icon: 'globe' };
   }
   if (node instanceof GeometryMesh) {
     return { color: NODE_3D_COLOR, icon: 'box' };

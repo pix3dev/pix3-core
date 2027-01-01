@@ -5,6 +5,7 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
+  PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
   Quaternion,
@@ -24,7 +25,7 @@ import { assign2DRenderOrder } from './render-order-2d';
 import { Trail2D } from './trail-2d';
 import { TooltipBehavior } from '../behaviors/TooltipBehavior';
 import { Node2D } from '../nodes/Node2D';
-import type { NodeBase } from '../nodes/NodeBase';
+import { NodeBase } from '../nodes/NodeBase';
 import { ColorRect2D } from '../nodes/2D/ColorRect2D';
 import { Group2D } from '../nodes/2D/Group2D';
 import { Sprite2D } from '../nodes/2D/Sprite2D';
@@ -36,6 +37,7 @@ import { ScrollContainer2D } from '../nodes/2D/UI/ScrollContainer2D';
 import { Slider2D } from '../nodes/2D/UI/Slider2D';
 import { DirectionalLightNode } from '../nodes/3D/DirectionalLightNode';
 import { Particles3D } from '../nodes/3D/Particles3D';
+import { WorldEnvironment, WorldLook } from '../nodes/WorldEnvironment';
 import { installCanvas2DStub, type Canvas2DStubHandle } from '../testing/canvas-2d-stub';
 
 function fakeGl(): WebGLRenderer {
@@ -44,6 +46,7 @@ function fakeGl(): WebGLRenderer {
     domElement: { width: 100, height: 200 },
     toneMapping: 0,
     toneMappingExposure: 1,
+    shadowMap: { type: PCFShadowMap },
     getClearAlpha: () => 1,
     getClearColor: (c: Color) => c.set('#000'),
     info: { render: { frame: 0 } },
@@ -178,6 +181,48 @@ describe('PaintGate: the picture', () => {
       property.setValue(sun, Number(property.getValue(sun)) / 2 + 0.25);
       expect(changed(), property.name).toBe(true);
       expect(changed()).toBe(false);
+    }
+  });
+
+  it('sees every setting of a WorldEnvironment change', () => {
+    const node = new WorldEnvironment({ id: 'env', name: 'World' });
+    const look = new WorldLook(scene, gl);
+    const common = NodeBase.getPropertySchema().properties.map(({ name }) => name);
+    const settings = WorldEnvironment.getPropertySchema().properties.filter(
+      ({ name }) => !common.includes(name)
+    );
+    expect(settings).toHaveLength(15);
+    const seen = (what: string): void => {
+      look.apply([node]);
+      expect(changed(), what).toBe(true);
+      expect(changed(), what).toBe(false);
+    };
+    seen('the node'); // its own colour object, the same colour
+    node.fog = 'linear';
+    seen('fog');
+    node.environmentIntensity = 2;
+    seen('the light of a flat colour');
+    for (const { name, type, ui, getValue, setValue } of settings) {
+      if (name === 'fog' || name === 'background') continue;
+      if (name === 'backgroundImage') {
+        node.background = 'image'; // not loaded yet: the flat colour
+        seen(name);
+        node.image = new Texture();
+        seen('the loaded image');
+        continue;
+      }
+      if (name === 'skyTopColor') {
+        node.background = 'sky';
+        seen('the sky');
+      }
+      if (name === 'fogDensity') {
+        node.fog = 'exponential';
+        seen('the other fog');
+      }
+      const options = (ui?.options ?? []) as string[];
+      const other = { color: '#123456', enum: options.at(-1), number: Number(getValue(node)) / 2 };
+      setValue(node, other[type as keyof typeof other]);
+      seen(name);
     }
   });
 

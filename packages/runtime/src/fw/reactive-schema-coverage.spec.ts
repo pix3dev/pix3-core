@@ -78,6 +78,7 @@ const UNCOVERED: Record<string, string> = {
   Camera3D: 'schema properties are already accessors',
   VirtualCamera3D: 'schema properties are already accessors (private backing + per-frame solve)',
   PostProcess: 'schema properties are already accessors',
+  WorldEnvironment: 'read by the runner each frame, so assignment already takes effect',
   MeshInstance: 'covered by its own spec',
   InstancedMesh3D: 'schema targets node.mesh, not node fields',
   Sprite3D: 'covered by its own spec',

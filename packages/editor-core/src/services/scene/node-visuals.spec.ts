@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AmbientLightNode,
   AudioPlayer,
+  WorldEnvironment,
   AnimatedSprite2D,
   Camera3D,
   DirectionalLightNode,
@@ -45,6 +46,13 @@ describe('getNodeVisuals', () => {
     expect(getNodeVisuals(new AudioPlayer({ id: 'audio-node', name: 'Audio Player' }))).toEqual({
       color: '#a5abffff',
       icon: 'volume-2',
+    });
+  });
+
+  it('tells a world environment from a plain node', () => {
+    expect(getNodeVisuals(new WorldEnvironment({ id: 'env', name: 'World' }))).toEqual({
+      color: '#ff7f6cff',
+      icon: 'globe',
     });
   });
 

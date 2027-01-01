@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AmbientLight, DirectionalLight } from 'three';
-import { DirectionalLightNode, Group2D, Node3D } from '@pix3/runtime';
+import { DirectionalLightNode, Group2D, Node3D, WorldEnvironment } from '@pix3/runtime';
 import { containsExplicitLights, createEditorFallbackLights } from './editor-fallback-lighting';
 
 describe('editor fallback lighting', () => {
@@ -17,6 +17,17 @@ describe('editor fallback lighting', () => {
     const root = new Group2D({ id: 'root-group', name: 'Root Group' });
     root.adoptChild(new DirectionalLightNode({ id: 'nested-light', name: 'Nested Light' }));
     expect(containsExplicitLights([root])).toBe(true);
+  });
+
+  it('takes the light of the background for one, when its node is in effect', () => {
+    const environment = new WorldEnvironment({ id: 'env' });
+    const root = new Group2D({ id: 'root', name: 'Root' });
+    root.adoptChild(environment);
+    expect(containsExplicitLights([root])).toBe(false);
+    environment.environmentIntensity = 1;
+    expect(containsExplicitLights([root])).toBe(true);
+    environment.visible = false;
+    expect(containsExplicitLights([root])).toBe(false);
   });
 
   it('reports no lights for a light-free tree', () => {

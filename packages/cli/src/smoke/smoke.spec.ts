@@ -140,6 +140,27 @@ describe('pix3 smoke', { timeout: 20_000 }, () => {
     expect(smokeExitCode(report)).toBe(0);
   });
 
+  it('runs a scene with a WorldEnvironment; only a PostProcess is said not to run', async () => {
+    const world = `version: 1.0.0
+root:
+  - id: camera
+    type: Camera3D
+  - id: world
+    type: WorldEnvironment
+    properties: { fog: linear, toneMapping: aces, exposure: 1.2, shadowType: vsm }
+`;
+    const root = project({
+      'scenes/main.pix3scene': world,
+      'scenes/post.pix3scene': `${world}  - id: post\n    type: PostProcess\n`,
+    });
+    const run = async (scene: string): Promise<SmokeReport> =>
+      asReport(await runSmoke({ projectRoot: root, scene, frames: 10 }));
+    const report = await run(MAIN);
+    expect(report).toMatchObject({ ok: true, frames: 10, errors: [] });
+    expect(report.notes.join()).not.toContain('PostProcess');
+    expect((await run('scenes/post.pix3scene')).notes.join()).toContain('active PostProcess');
+  });
+
   it('runs the autoloads of pix3project.yaml with the scene (getAutoload, ticked every frame)', async () => {
     const root = project({
       'pix3project.yaml': `${MANIFEST}autoloads:\n  - singleton: Score\n    scriptPath: scripts/Score.ts\n  - singleton: Gone\n    scriptPath: scripts/Gone.ts\n    enabled: false\n`,

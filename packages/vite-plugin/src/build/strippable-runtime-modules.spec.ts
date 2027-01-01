@@ -154,6 +154,12 @@ const constructingMembers = (
       }
     }
   }
+  // A script cannot write a private name; a getter that goes through one is in by now.
+  for (const member of members) {
+    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Private) {
+      found.delete(memberName(member));
+    }
+  }
   return found;
 };
 
@@ -356,6 +362,7 @@ describe('strippable runtime modules', () => {
     const none = resolveStrippableRuntimeModules(() => false).map(entry => entry.modulePath);
     expect(none).toContain('net/NetworkService');
     expect(none).toContain('nodes/2D/UI/Slider2D');
+    expect(none).toContain('nodes/WorldEnvironment');
 
     const replicated = resolveStrippableRuntimeModules(name => name === 'core:ReplicatedTransform');
     const kept = new Set(

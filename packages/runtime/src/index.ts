@@ -22,6 +22,7 @@ export type { PaintPolicy } from './core/PaintGate';
 export * from './core/runtime-time';
 export * from './core/RuntimeRenderer';
 export * from './core/PostProcessingPipeline';
+export { findActivePostProcess } from './core/active-post-process';
 export { flatPass } from './core/flat-pass';
 export * from './core/InputService';
 export * from './core/SceneService';
@@ -85,6 +86,7 @@ export * from './nodes/Node2D';
 export * from './nodes/Node3D';
 export * from './nodes/AudioPlayer';
 export * from './nodes/PostProcess';
+export * from './nodes/WorldEnvironment';
 
 // 2D Nodes
 export * from './nodes/2D/Sprite2D';

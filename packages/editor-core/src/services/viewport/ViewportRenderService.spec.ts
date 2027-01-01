@@ -9,8 +9,11 @@ import {
   DirectionalLightNode,
   Group2D,
   Node3D,
+  PostProcess,
   Script,
   Sprite2D,
+  WorldEnvironment,
+  WorldLook,
 } from '@pix3/runtime';
 import { appState, resetAppState } from '@/state';
 import { setTickWorkerFactory } from '@/services/core/background-ticker';
@@ -1750,5 +1753,260 @@ describe('ViewportRendererService — framing bounds across the 2D/3D split', ()
     hudRoot.add(new THREE.Mesh(new THREE.PlaneGeometry(200, 100)));
 
     expect(boundsOf(service, [hudRoot])?.dim).toBe('2d');
+  });
+});
+
+describe('ViewportRendererService — WorldEnvironment', () => {
+  /** What each draw saw: the layers of the camera, the background, the fog, the operator. */
+  const drawing = (roots: WorldEnvironment[]) => {
+    const service = new ViewportRendererService();
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#010203');
+    const drawn: unknown[] = [];
+    const renderer = {
+      autoClear: false,
+      toneMapping: THREE.NoToneMapping as THREE.ToneMapping,
+      toneMappingExposure: 1,
+      shadowMap: { type: THREE.PCFShadowMap as THREE.ShadowMapType },
+      render: (_scene: THREE.Scene, camera: THREE.Camera) =>
+        drawn.push({
+          layers: [0, 1, 2].filter(layer => camera.layers.mask & (1 << layer)),
+          clears: renderer.autoClear,
+          background: (scene.background as THREE.Color | null)?.getHexString() ?? null,
+          fog: scene.fog !== null,
+          tone: renderer.toneMapping,
+        }),
+    };
+    Object.defineProperty(service, 'sceneManager', {
+      value: { getActiveSceneGraph: () => ({ rootNodes: roots }) },
+    });
+    type Draw = (gl: unknown, scene: THREE.Scene, camera: THREE.Camera) => void;
+    const internals = service as unknown as {
+      worldLook: WorldLook;
+      suppressGizmosForCapture: boolean;
+      applyWorldLook(): void;
+      draw3DLayer: Draw;
+      drawInset: Draw;
+    };
+    internals.worldLook = new WorldLook(scene, renderer);
+    internals.applyWorldLook();
+    const camera = new THREE.PerspectiveCamera();
+    camera.layers.enable(2);
+    return { internals, scene, renderer, camera, drawn };
+  };
+  const look = () =>
+    new WorldEnvironment({
+      id: 'env',
+      backgroundColor: '#93a0ad',
+      fog: 'linear',
+      toneMapping: 'neutral',
+    });
+
+  it('keeps the gizmos out of it, over the depth of the 3D layer', () => {
+    const { internals, scene, renderer, camera, drawn } = drawing([look()]);
+    const world = {
+      layers: [0],
+      clears: true,
+      background: '93a0ad',
+      fog: false,
+      tone: THREE.NeutralToneMapping,
+    };
+    internals.draw3DLayer(renderer, scene, camera);
+    expect(drawn).toEqual([
+      world,
+      { layers: [2], clears: false, background: null, fog: false, tone: THREE.NoToneMapping },
+    ]);
+    expect(camera.layers.mask).toBe(0b101);
+
+    drawn.length = 0;
+    internals.suppressGizmosForCapture = true;
+    internals.draw3DLayer(renderer, scene, camera);
+    expect(drawn).toEqual([world]);
+  });
+
+  it('hands the effects the settings of the game, and keeps only the 2D to itself', () => {
+    const { internals, scene, camera } = drawing([look()]);
+    const post = new PostProcess({ id: 'post', affect2D: true });
+    const render = vi.fn(() => expect(camera.layers.mask).toBe(0b1));
+    const camera2D = new THREE.OrthographicCamera();
+    (internals as unknown as { drawPosted(...args: unknown[]): void }).drawPosted(
+      { render },
+      post,
+      scene,
+      camera,
+      camera2D
+    );
+    expect(render).toHaveBeenCalledWith(scene, camera, camera2D, post.getConfig(), {
+      draw2D: false,
+    });
+    expect(camera.layers.mask).toBe(0b101);
+
+    render.mockImplementation(() => {
+      throw new Error('no program');
+    });
+    expect(() =>
+      (internals as unknown as { drawPosted(...args: unknown[]): void }).drawPosted(
+        { render },
+        post,
+        scene,
+        camera,
+        camera2D
+      )
+    ).toThrow('no program');
+    expect(camera.layers.mask).toBe(0b101);
+  });
+
+  it('shows the newest background image, whatever order the reloads land in', async () => {
+    const service = new ViewportRendererService();
+    const node = new WorldEnvironment({ id: 'env', background: 'image' });
+    const loads: { path: string; land: (texture: THREE.Texture) => void; fail: () => void }[] = [];
+    const loadTexture = vi.fn(
+      (path: string) =>
+        new Promise<THREE.Texture>((land, fail) => void loads.push({ path, land, fail }))
+    );
+    const nodeMap = new Map([[node.nodeId, node]]);
+    const own = {
+      sceneManager: { getActiveSceneGraph: () => ({ rootNodes: [node], nodeMap }) },
+      assetLoader: { loadTexture, evictTexture: vi.fn() },
+    };
+    for (const [key, value] of Object.entries(own)) Object.defineProperty(service, key, { value });
+    vi.spyOn(service, 'requestRender').mockImplementation(() => {});
+    const refresh = () =>
+      (service as unknown as { refreshSceneNodeData(): void }).refreshSceneNodeData();
+    const asked = (count: number) => vi.waitFor(() => expect(loads).toHaveLength(count));
+    const settle = () => new Promise(resolve => setTimeout(resolve));
+
+    node.backgroundImage = 'res://a.jpg';
+    refresh();
+    await asked(1);
+    const old = new THREE.Texture();
+    loads[0].land(old);
+    await vi.waitFor(() => expect(node.image).toBe(old));
+
+    // Two writes of one file, landing in reverse.
+    service.invalidateTexture('res://a.jpg');
+    await asked(2);
+    service.invalidateTexture('res://a.jpg');
+    await asked(3);
+    const newer = new THREE.Texture();
+    loads[2].land(newer);
+    await vi.waitFor(() => expect(node.image).toBe(newer));
+    loads[1].land(new THREE.Texture());
+    await settle();
+    expect(node.image).toBe(newer);
+
+    // A reload of one file, then the inspector names another.
+    service.invalidateTexture('res://a.jpg');
+    await asked(4);
+    node.backgroundImage = 'res://b.jpg';
+    refresh();
+    await asked(5);
+    const other = new THREE.Texture();
+    loads[4].land(other);
+    await vi.waitFor(() => expect(node.image).toBe(other));
+    loads[3].land(new THREE.Texture());
+    await settle();
+    expect(node.image).toBe(other);
+
+    // A missing file is asked for again when it is written, not when another one is.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    node.backgroundImage = 'res://missing.jpg';
+    refresh();
+    await asked(6);
+    loads[5].fail();
+    await settle();
+    service.invalidateTexture('res://sprite.png');
+    await settle();
+    expect(loads).toHaveLength(6);
+    service.invalidateTexture('res://missing.jpg');
+    await asked(7);
+  });
+
+  it('after an edit loads its image and lets its light replace the System Lighting', async () => {
+    const service = new ViewportRendererService();
+    const node = new WorldEnvironment({ id: 'env', background: 'image' });
+    const texture = new THREE.Texture();
+    const loadTexture = vi.fn(async () => texture);
+    const ambient = new THREE.AmbientLight();
+    const requestRender = vi.spyOn(service, 'requestRender').mockImplementation(() => {});
+    const own = {
+      sceneManager: { getActiveSceneGraph: () => ({ rootNodes: [node], nodeMap: new Map() }) },
+      assetLoader: { loadTexture },
+      editorAmbientLight: ambient,
+    };
+    for (const [key, value] of Object.entries(own)) Object.defineProperty(service, key, { value });
+    const refresh = () =>
+      (service as unknown as { refreshSceneNodeData(): void }).refreshSceneNodeData();
+
+    refresh();
+    expect(ambient.visible).toBe(true);
+    node.backgroundImage = 'res://sky.jpg';
+    node.environmentIntensity = 1;
+    refresh();
+    expect(ambient.visible).toBe(false);
+    await vi.waitFor(() => expect(node.image).toBe(texture));
+    await vi.waitFor(() => expect(requestRender).toHaveBeenCalled());
+  });
+
+  it('draws the 3D layer and the gizmos at once in a scene without it', () => {
+    const { internals, scene, renderer, camera, drawn } = drawing([]);
+    internals.draw3DLayer(renderer, scene, camera);
+    expect(drawn).toMatchObject([{ layers: [0, 2], clears: true, background: '010203' }]);
+  });
+
+  it('shows its fog and background in the preview of a camera, and no fog after it', () => {
+    const { internals, scene, renderer, camera, drawn } = drawing([look()]);
+    internals.drawInset(renderer, scene, camera);
+    expect(drawn).toMatchObject([
+      { layers: [0], background: '93a0ad', fog: true, tone: THREE.NeutralToneMapping },
+    ]);
+    expect(scene.fog).toBeNull();
+
+    const plain = drawing([]);
+    plain.internals.drawInset(plain.renderer, plain.scene, plain.camera);
+    expect(plain.drawn).toMatchObject([{ layers: [0], background: null, fog: false }]);
+    expect((plain.scene.background as THREE.Color).getHexString()).toBe('010203');
+  });
+
+  it('shows it in the 3D view, its fog only through a game camera, and nothing of it in the next scene', () => {
+    const service = new ViewportRendererService();
+    const scene = new THREE.Scene();
+    const background = (scene.background = new THREE.Color('#010203'));
+    const renderer = {
+      toneMapping: THREE.NoToneMapping as THREE.ToneMapping,
+      toneMappingExposure: 1,
+      shadowMap: { type: THREE.PCFShadowMap as THREE.ShadowMapType },
+    };
+    const roots = [
+      new WorldEnvironment({
+        id: 'env',
+        backgroundColor: '#93a0ad',
+        fog: 'linear',
+        toneMapping: 'neutral',
+      }),
+    ];
+    Object.defineProperty(service, 'sceneManager', {
+      value: { getActiveSceneGraph: () => ({ rootNodes: roots }) },
+    });
+    const internals = service as unknown as {
+      worldLook: WorldLook;
+      cameraViewNode: object | null;
+      applyWorldLook(): void;
+    };
+    internals.worldLook = new WorldLook(scene, renderer);
+
+    internals.applyWorldLook();
+    expect((scene.background as THREE.Color).getHexString()).toBe('93a0ad');
+    expect(renderer.toneMapping).toBe(THREE.NeutralToneMapping);
+    expect(scene.fog).toBeNull();
+    internals.cameraViewNode = {};
+    internals.applyWorldLook();
+    expect(scene.fog).toBeInstanceOf(THREE.Fog);
+
+    roots.length = 0;
+    internals.applyWorldLook();
+    expect(scene.background).toBe(background);
+    expect(scene.fog).toBeNull();
+    expect(renderer.toneMapping).toBe(THREE.NoToneMapping);
   });
 });

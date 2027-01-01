@@ -17,6 +17,7 @@ import { GeometryMesh } from '../nodes/3D/GeometryMesh';
 import { MeshInstance } from '../nodes/3D/MeshInstance';
 import { Particles3D } from '../nodes/3D/Particles3D';
 import { Sprite3D } from '../nodes/3D/Sprite3D';
+import { WorldEnvironment } from '../nodes/WorldEnvironment';
 import { installCanvas2DStub, type Canvas2DStubHandle } from '../testing/canvas-2d-stub';
 import { createHeadlessGame } from '../testing/headless-game';
 import { normalizeAnimationResource } from './AnimationResource';
@@ -279,6 +280,12 @@ const PLACES: Readonly<Record<string, Place>> = {
     assign: (node, path) => (node.aoMapSrc = path ?? ''),
     put: (node, texture) => node.setAOMap(texture),
   }),
+  'WorldEnvironment.backgroundImage': place({
+    build: path => new WorldEnvironment({ id: 'n', backgroundImage: path ?? undefined }),
+    shown: node => node.image?.name ?? null,
+    authored: path => ({ backgroundImage: ref(path) }),
+    assign: (node, path) => (node.backgroundImage = path ?? ''),
+  }),
   'MeshInstance.model': place({
     build: path => new MeshInstance({ id: 'n', src: path }),
     shown: node => node.children[0]?.name ?? null,
@@ -374,6 +381,7 @@ it('a picture whose UVs span the whole texture never comes from the atlas', asyn
     'res://TiledSprite2D.texture',
     'res://GeometryMesh.map',
     'res://GeometryMesh.aoMap',
+    'res://WorldEnvironment.backgroundImage',
   ]);
 });
 

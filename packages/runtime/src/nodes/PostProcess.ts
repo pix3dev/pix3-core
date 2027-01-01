@@ -44,8 +44,13 @@ function normalizeProjectAODefault(value: unknown): Exclude<AOMode, 'inherit'> {
     : 'baked';
 }
 
+/** Antialiasing of the 3D band: the composer's buffers are not multisampled. */
+const POST_ANTIALIAS = ['off', 'fxaa'] as const;
+type PostAntialias = (typeof POST_ANTIALIAS)[number];
+
 export const POST_PROCESS_DEFAULTS = {
   affect2D: true,
+  antialias: 'off' as PostAntialias,
   bloomEnabled: true,
   bloomIntensity: 1,
   bloomThreshold: 0.9,
@@ -66,6 +71,7 @@ export const POST_PROCESS_DEFAULTS = {
 
 export interface PostProcessProps extends Omit<NodeBaseProps, 'type'> {
   affect2D?: boolean;
+  antialias?: string;
   bloomEnabled?: boolean;
   bloomIntensity?: number;
   bloomThreshold?: number;
@@ -87,6 +93,8 @@ export interface PostProcessProps extends Omit<NodeBaseProps, 'type'> {
 /** Structured, plain-object view of the post config consumed by the pipeline. */
 export interface PostProcessConfig {
   affect2D: boolean;
+  /** On the 3D band; off in a scene without one. */
+  antialias: PostAntialias;
   bloom: {
     enabled: boolean;
     intensity: number;
@@ -115,6 +123,7 @@ export interface PostProcessConfig {
  */
 export class PostProcess extends NodeBase {
   private affect2DValue: boolean;
+  private antialiasValue: PostAntialias;
   private bloomEnabledValue: boolean;
   private bloomIntensityValue: number;
   private bloomThresholdValue: number;
@@ -140,6 +149,7 @@ export class PostProcess extends NodeBase {
     const d = POST_PROCESS_DEFAULTS;
     const p = this.properties;
     this.affect2DValue = asBool(props.affect2D ?? p.affect2D, d.affect2D);
+    this.antialiasValue = normalizeAntialias(props.antialias ?? p.antialias);
     this.bloomEnabledValue = asBool(props.bloomEnabled ?? p.bloomEnabled, d.bloomEnabled);
     this.bloomIntensityValue = asNum(props.bloomIntensity ?? p.bloomIntensity, d.bloomIntensity, 0);
     this.bloomThresholdValue = asNum(props.bloomThreshold ?? p.bloomThreshold, d.bloomThreshold, 0);
@@ -183,6 +193,13 @@ export class PostProcess extends NodeBase {
   }
   set affect2D(value: boolean) {
     this.affect2DValue = Boolean(value);
+  }
+
+  get antialias(): PostAntialias {
+    return this.antialiasValue;
+  }
+  set antialias(value: string) {
+    this.antialiasValue = normalizeAntialias(value);
   }
 
   get bloomEnabled(): boolean {
@@ -312,7 +329,8 @@ export class PostProcess extends NodeBase {
   }
 
   /** True when at least one effect is enabled — the renderer only builds a
-   * composer when this is true, otherwise it uses the plain two-pass path. */
+   * composer when this is true, otherwise it uses the plain two-pass path. `antialias` alone is no
+   * effect: that path is antialiased by the canvas (`quality.antialias`). */
   isActive(): boolean {
     return (
       this.bloomEnabledValue ||
@@ -327,6 +345,7 @@ export class PostProcess extends NodeBase {
   getConfig(): PostProcessConfig {
     return {
       affect2D: this.affect2DValue,
+      antialias: this.antialiasValue,
       bloom: {
         enabled: this.bloomEnabledValue,
         intensity: this.bloomIntensityValue,
@@ -363,6 +382,9 @@ export class PostProcess extends NodeBase {
   serializeConfig(): Record<string, unknown> {
     return {
       affect2D: this.affect2DValue,
+      // Left out of the file at its default, which older scenes do not name.
+      antialias:
+        this.antialiasValue === POST_PROCESS_DEFAULTS.antialias ? undefined : this.antialiasValue,
       bloomEnabled: this.bloomEnabledValue,
       bloomIntensity: this.bloomIntensityValue,
       bloomThreshold: this.bloomThresholdValue,
@@ -399,6 +421,18 @@ export class PostProcess extends NodeBase {
           getValue: node => (node as PostProcess).affect2D,
           setValue: (node, value) => {
             (node as PostProcess).affect2D = Boolean(value);
+          },
+        }),
+        defineProperty('antialias', 'enum', {
+          ui: {
+            label: 'Antialias',
+            description: 'Smooths the edges of the 3D band, which the effects leave jagged',
+            group: 'General',
+            options: [...POST_ANTIALIAS],
+          },
+          getValue: node => (node as PostProcess).antialias,
+          setValue: (node, value) => {
+            (node as PostProcess).antialias = String(value);
           },
         }),
         // ── Bloom ────────────────────────────────────────────────────────────
@@ -635,6 +669,10 @@ export class PostProcess extends NodeBase {
       },
     } as PropertySchema;
   }
+}
+
+function normalizeAntialias(value: unknown): PostAntialias {
+  return POST_ANTIALIAS.find(mode => mode === value) ?? POST_PROCESS_DEFAULTS.antialias;
 }
 
 function normalizeAOMode(value: unknown): AOMode {

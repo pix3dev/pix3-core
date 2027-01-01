@@ -244,6 +244,12 @@ export const STRIPPABLE_RUNTIME_MODULES: readonly StrippableRuntimeModule[] = [
     // `SceneRunner` only tests `instanceof PostProcess` to find the scene's post-fx node.
     lazyValueImporters: ['core/SceneRunner'],
   },
+  {
+    modulePath: 'nodes/WorldEnvironment',
+    keepWhenMentioned: ['WorldEnvironment'],
+    // `SceneRunner` tests `instanceof WorldEnvironment` and makes its `WorldLook` only after a hit.
+    lazyValueImporters: ['core/SceneRunner'],
+  },
 
   // --- 2D collision and physics ---
   {

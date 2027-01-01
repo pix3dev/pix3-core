@@ -30,7 +30,10 @@ the rest. Everything named exists and is exported from `@pix3/runtime`; search t
 - 3D node types: `Node3D`, `Camera3D`, `VirtualCamera3D`, `GeometryMesh` (glass and fades by `opacity`,
   light by `blending: 'additive'`: set them on the node, not on its material), `MeshInstance`,
   `InstancedMesh3D`, `Sprite3D`, `AnimatedSprite3D`, `Particles3D`, lights (`Ambient`,
-  `Hemisphere`; `Directional`, `Point`, `Spot` with shadow size, bias, softness), `PostProcess`
+  `Hemisphere`; `Directional`, `Point`, `Spot` with shadow size, bias, softness), `WorldEnvironment`
+  (background colour / sky / panorama and the light from it, fog, tone mapping with exposure, shadow
+  type of the 3D world: use it, not a
+  script at the three.js scene), `PostProcess`
   (bloom / vignette / chromatic aberration; `affect2D: true` for 2D scenes), `AudioPlayer`.
 
 ## `this.scene` (`SceneService`)

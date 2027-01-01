@@ -74,15 +74,12 @@ const START_UP_FLUSH_ROUNDS = 128;
 /**
  * A `RuntimeRenderer` that owns no GL context (the harness's null renderer, plus one answer).
  *
- * `getWebGLRenderer` is reached only when a `PostProcess` node makes the runner build its effect
- * composer. The composer merely stores the renderer until the `postprocessing` module has loaded,
- * and the smoke run installs a module loader that never settles, so the runner stays on its plain
- * path forever: the placeholder is never used. The call is still counted, for the report.
+ * `getWebGLRenderer` is asked at the start (can it compile shaders?) and by the effect composer of a
+ * `PostProcess` node. The composer merely stores the renderer until the `postprocessing` module has
+ * loaded, and the smoke run installs a module loader that never settles, so the runner stays on its
+ * plain path forever: the placeholder is never used.
  */
-const createNullRenderer = (
-  canvas: HTMLCanvasElement,
-  onPostProcess: () => void
-): RuntimeRenderer =>
+const createNullRenderer = (canvas: HTMLCanvasElement): RuntimeRenderer =>
   ({
     domElement: canvas,
     beginStatsFrame: () => {},
@@ -99,10 +96,7 @@ const createNullRenderer = (
       textures: 0,
       programs: 0,
     }),
-    getWebGLRenderer: () => {
-      onPostProcess();
-      return { getSize: () => ({ x: 1, y: 1 }), getPixelRatio: () => 1 };
-    },
+    getWebGLRenderer: () => ({ getSize: () => ({ x: 1, y: 1 }), getPixelRatio: () => 1 }),
   }) as unknown as RuntimeRenderer;
 
 const flushPending = async (rounds = 1): Promise<void> => {
@@ -540,19 +534,16 @@ export const runSmokeJob = async (
     // In a page the canvas sits in a container; the engine hangs its flash/fade overlays off
     // `canvas.parentElement`, and without one `juice.flash` warns on every call.
     document.body.appendChild(canvas);
-    let postProcessSkipped = false;
-    // Never settles: the effect composer never becomes ready, so it never renders (see above).
-    setPostprocessingModuleLoader(() => new Promise<never>(() => {}));
+    // Asked once, by the first effect composer. Never settles: the composer never becomes ready, so
+    // it never renders (see `createNullRenderer`).
+    setPostprocessingModuleLoader(() => {
+      notes.push('The scene has an active PostProcess node: post-processing is not run headless.');
+      return new Promise<never>(() => {});
+    });
     const audio = new AudioService();
     runner = new SceneRunner(
       sceneManager,
-      createNullRenderer(canvas, () => {
-        if (!postProcessSkipped)
-          notes.push(
-            'The scene has an active PostProcess node: post-processing is not run headless.'
-          );
-        postProcessSkipped = true;
-      }),
+      createNullRenderer(canvas),
       audio,
       assetLoader,
       job.viewport

@@ -1,5 +1,10 @@
 import type { Object3D } from 'three';
 import { NodeBase } from '../nodes/NodeBase';
+import type { PointLightNode } from '../nodes/3D/PointLightNode';
+import type { Camera3D } from '../nodes/3D/Camera3D';
+import type { PostProcess } from '../nodes/PostProcess';
+import type { WorldEnvironment } from '../nodes/WorldEnvironment';
+import { findActivePostProcess } from './active-post-process';
 import { describeUnknownNodeType, isKnownSceneNodeType } from './node-type-registry';
 
 /**
@@ -24,7 +29,13 @@ export type RenderabilityIssueCode =
   | 'lit-material-no-light'
   | 'no-camera-3d'
   | 'inert-nodes'
-  | 'pbr-on-mobile';
+  | 'pbr-on-mobile'
+  | 'extra-world-environment'
+  | 'world-environment-no-camera'
+  | 'exposure-without-tone-mapping'
+  | 'vsm-point-light'
+  | 'antialias-without-effect'
+  | 'sky-orthographic-camera';
 
 /**
  * `blocking` = the scene cannot draw what it contains. `advice` = it draws, but costs more than
@@ -109,8 +120,12 @@ export const collectRenderabilityIssues = (
   const inert: NodeBase[] = [];
   let lightCount = 0;
   let cameraCount = 0;
+  const orthographic: NodeBase[] = [];
   let litMaterialSeen = false;
   let pbrMaterialCount = 0;
+  const environments: WorldEnvironment[] = [];
+  const shadowPointLights: NodeBase[] = [];
+  const onlyAntialias: NodeBase[] = [];
 
   // `baked`: inside a `core:MergeStatic` group that bakes — its still parts end up unlit.
   const visit = (object: Object3D, baked: boolean): void => {
@@ -130,12 +145,23 @@ export const collectRenderabilityIssues = (
       }
       if (CAMERA_3D_NODE_TYPES.has(node.type)) {
         cameraCount++;
+        if ((node as Camera3D).projection === 'orthographic') orthographic.push(node);
       }
       if (CONTENT_3D_NODE_TYPES.has(node.type)) {
         content3D.push(node);
       }
       if (LIT_CONTENT_NODE_TYPES.has(node.type) && !baked) {
         litContent.push(node);
+      }
+      if (node.type === 'WorldEnvironment') {
+        environments.push(node as WorldEnvironment);
+      }
+      if (node.type === 'PointLight' && (node as PointLightNode).light.castShadow) {
+        shadowPointLights.push(node);
+      }
+      if (node.type === 'PostProcess') {
+        const post = node as PostProcess;
+        if (!post.isActive() && post.antialias !== 'off') onlyAntialias.push(post);
       }
       if (isInertNode(node)) {
         inert.push(node);
@@ -158,6 +184,8 @@ export const collectRenderabilityIssues = (
   }
 
   const issues: RenderabilityIssue[] = [];
+  const [world, ...extraWorlds] = environments;
+  if (world && world.environmentIntensity > 0) lightCount++;
 
   // A mesh whose asset has not finished loading carries no material yet, so the material read
   // cannot speak for it — assume lit (glTF materials are PBR unless `KHR_materials_unlit`, which
@@ -173,7 +201,7 @@ export const collectRenderabilityIssues = (
     issues.push({
       code: 'lit-material-no-light',
       severity: 'blocking',
-      message: `${litContent.length} 3D mesh node(s) use lit materials but the scene has no enabled light — they will render black. Add a HemisphereLightNode (plus a DirectionalLightNode for shading), or give the meshes an unlit material.`,
+      message: `${litContent.length} 3D mesh node(s) use lit materials but the scene has no enabled light — they will render black. Add a HemisphereLightNode (plus a DirectionalLightNode for shading) or set environmentIntensity of a WorldEnvironment, or give the meshes an unlit material.`,
       nodeIds: litContent.slice(0, MAX_REPORTED_NODES).map(node => node.nodeId),
       nodeCount: litContent.length,
     });
@@ -198,6 +226,70 @@ export const collectRenderabilityIssues = (
       nodeIds: litContent.slice(0, MAX_REPORTED_NODES).map(node => node.nodeId),
       nodeCount: pbrMaterialCount,
     });
+  }
+
+  const advise = (
+    code: RenderabilityIssueCode,
+    message: string,
+    nodes: readonly NodeBase[]
+  ): void => {
+    issues.push({
+      code,
+      severity: 'advice',
+      message,
+      nodeIds: nodes.slice(0, MAX_REPORTED_NODES).map(node => node.nodeId),
+      nodeCount: nodes.length,
+    });
+  };
+  if (onlyAntialias.length > 0) {
+    advise(
+      'antialias-without-effect',
+      `antialias of "${onlyAntialias[0].name}" (PostProcess) has no effect: no effect of the node is on, so the scene is drawn without it, and quality.antialias of pix3project.yaml smooths the edges. Remove the node, or enable an effect.`,
+      onlyAntialias
+    );
+  }
+
+  if (world) {
+    if (extraWorlds.length > 0) {
+      advise(
+        'extra-world-environment',
+        `${environments.length} WorldEnvironment nodes are visible: only the first, "${world.name}", has an effect. Hide or remove the others.`,
+        extraWorlds
+      );
+    }
+    // The effect composer paints the background behind a 2D scene too.
+    const posts2D = findActivePostProcess(rootNodes)?.affect2D === true;
+    if (cameraCount === 0 && content3D.length === 0 && !posts2D) {
+      advise(
+        'world-environment-no-camera',
+        `"${world.name}" (WorldEnvironment) is the look of the 3D world, and the scene has no enabled Camera3D: it has no effect. Behind a 2D scene put a ColorRect2D.`,
+        [world]
+      );
+    }
+    // By the path: a file that is not loaded yet, or never here, is a picture all the same.
+    const spherical =
+      world.background === 'sky' || (world.background === 'image' && !!world.backgroundImage);
+    if (spherical && orthographic.length > 0) {
+      advise(
+        'sky-orthographic-camera',
+        `background: ${world.background} of "${world.name}" is drawn for a perspective camera; an orthographic Camera3D shows a distorted piece of it, or none. Use background: color there.`,
+        orthographic
+      );
+    }
+    if (world.exposure !== 1 && world.toneMapping === 'none') {
+      advise(
+        'exposure-without-tone-mapping',
+        `"${world.name}" has exposure ${world.exposure} and toneMapping none: exposure works only inside an operator. Set toneMapping: linear for exposure alone, or neutral / aces / agx.`,
+        [world]
+      );
+    }
+    if (world.shadowType === 'vsm' && shadowPointLights.length > 0) {
+      advise(
+        'vsm-point-light',
+        `${shadowPointLights.length} PointLightNode(s) cast shadows, and shadowType: vsm of "${world.name}" has none for point lights. Use shadowType: pcf, or a SpotLightNode.`,
+        shadowPointLights
+      );
+    }
   }
 
   if (inert.length > 0) {

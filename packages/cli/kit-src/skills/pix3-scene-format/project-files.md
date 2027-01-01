@@ -327,7 +327,7 @@ so), keep every key you do not know, and copy the style of the file.
 | `targetPlatform` | `mobile`, `desktop` or `universal` |
 | `textureFiltering` | `linear` (smooth) or `nearest` (pixel art) for 2D textures |
 | `ambientOcclusion` | `off`, `baked`, `realtime` or `adaptive` — the project default |
-| `quality` | `{ antialias, shadows, maxPixelRatio }` |
+| `quality` | `{ antialias, shadows, maxPixelRatio }` — what the device pays for; the look of a 3D scene (background and its light, fog, tone mapping, shadow type) is its `WorldEnvironment` node |
 | `localization` | `{ defaultLocale, fallbackLocale?, locales }` — above |
 | `fonts` | `[{ family, path, weight, style, unicodeRange? }]` — font files registered before the first frame; `path` without `res://` |
 | `autoloads` | `[{ singleton, scriptPath, enabled }]` — game-wide script singletons that survive `changeScene` (recipe below); `[]` when there are none |

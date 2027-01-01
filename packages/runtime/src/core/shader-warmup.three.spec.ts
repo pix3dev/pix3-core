@@ -1,70 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACESFilmicToneMapping,
+  DirectionalLight,
   Fog,
   Mesh,
   MeshBasicMaterial,
+  MeshLambertMaterial,
+  MeshStandardMaterial,
   PerspectiveCamera,
   Plane,
   PlaneGeometry,
   Scene,
   ShaderMaterial,
+  Texture,
+  UVMapping,
   Vector3,
-  WebGLRenderer,
   type Material,
+  type WebGLRenderer,
 } from 'three';
 import { GeometryMesh } from '../nodes/3D/GeometryMesh';
+import { WorldEnvironment, WorldLook } from '../nodes/WorldEnvironment';
 import { flatPass } from './flat-pass';
 import { ProgramKeeper } from './program-keeper';
-
-/** three's real renderer over a GL that draws nothing: its own books decide which program is used. */
-function realRenderer(): WebGLRenderer {
-  const constants = new Map<string, number>();
-  const answers: Record<string, unknown> = {
-    getContextAttributes: { alpha: false },
-    getSupportedExtensions: [],
-    getShaderPrecisionFormat: { precision: 23, rangeMin: 127, rangeMax: 127 },
-    getProgramInfoLog: '',
-    getShaderInfoLog: '',
-    getExtension: null,
-    isContextLost: false,
-    checkFramebufferStatus: 36053,
-    getError: 0,
-    getAttribLocation: 0,
-  };
-  const gl = new Proxy({} as Record<string, unknown>, {
-    get(own, name: string) {
-      if (name in own) return own[name];
-      if (/^[A-Z][A-Z0-9_]*$/.test(name)) {
-        if (!constants.has(name)) constants.set(name, 100_000 + constants.size);
-        return constants.get(name);
-      }
-      return (parameter?: unknown, asked?: unknown) => {
-        if (name in answers) return answers[name];
-        if (name.startsWith('create')) return {};
-        if (name === 'getParameter') {
-          if (parameter === constants.get('VERSION')) return 'WebGL 2.0';
-          if (parameter === constants.get('SCISSOR_BOX')) return [0, 0, 1, 1];
-          if (parameter === constants.get('VIEWPORT')) return [0, 0, 1, 1];
-          return 16;
-        }
-        if (name === 'getProgramParameter')
-          return asked === constants.get('LINK_STATUS') ? true : 0;
-        return undefined;
-      };
-    },
-  });
-  const canvas = document.createElement('canvas');
-  const renderer = new WebGLRenderer({
-    canvas,
-    context: gl as unknown as WebGL2RenderingContext,
-  });
-  renderer.localClippingEnabled = true; // as RuntimeRenderer
-  return renderer;
-}
+import { realRenderer } from '../testing/real-renderer';
 
 function harness(): {
   gl: WebGLRenderer;
+  scene: Scene;
   hold: (mesh: Mesh) => unknown[];
   draw: (...meshes: Mesh[]) => void;
   programOf: (material: Material) => unknown;
@@ -75,6 +37,7 @@ function harness(): {
   const camera = new PerspectiveCamera();
   return {
     gl,
+    scene,
     hold: mesh => keeper.hold([mesh], camera, scene),
     draw: (...meshes) => {
       scene.add(...meshes);
@@ -103,6 +66,122 @@ describe('the shader warm-up on the real three.js renderer', () => {
     expect(program).toBeDefined();
     expect(programOf(plain.material as Material)).toBe(program);
     expect(gl.info.programs).toHaveLength(linked);
+  });
+
+  it('links for the look of a WorldEnvironment, whose numbers then link nothing', () => {
+    const { gl, scene, hold, draw, programOf } = harness();
+    gl.shadowMap.enabled = true;
+    const sun = new DirectionalLight();
+    sun.castShadow = true;
+    scene.add(sun, sun.target);
+    const world = new WorldEnvironment({
+      id: 'world',
+      fog: 'linear',
+      toneMapping: 'neutral',
+      shadowType: 'vsm',
+    });
+    const look = new WorldLook(scene, gl);
+    const box = mesh(new MeshLambertMaterial());
+    box.castShadow = box.receiveShadow = true;
+    scene.add(box);
+    look.apply([world]);
+    const [program] = hold(box);
+    draw(box);
+    expect(programOf(box.material as Material)).toBe(program);
+    const linked = gl.info.programs!.length;
+    Object.assign(world, { fogFar: 50, fogColor: '#f00', exposure: 2, backgroundColor: '#0f0' });
+    look.apply([world]);
+    draw(box);
+    expect(programOf(box.material as Material)).toBe(program);
+    expect(gl.info.programs).toHaveLength(linked);
+  });
+
+  it('lights with a sky from the first frame, frees its maps, makes them again after a lost context', () => {
+    const { gl, scene, hold, draw, programOf } = harness();
+    const world = new WorldEnvironment({
+      id: 'world',
+      background: 'sky',
+      environmentIntensity: 1,
+    });
+    const look = new WorldLook(scene, gl);
+    const box = mesh(new MeshStandardMaterial());
+    look.apply([world]);
+    const [program] = hold(box);
+    const held = gl.info.programs!.length;
+    draw(box);
+    expect(programOf(box.material as Material)).toBe(program);
+    expect(gl.info.programs).toHaveLength(held + 1); // the sky's own; its light maps were made before
+    const lit = gl.info.memory.textures;
+    look.restore();
+    draw(box);
+    const kept = gl.info.memory.textures; // three.js keeps one target to make light maps in
+    expect(kept).toBeLessThan(lit);
+    const linked = gl.info.programs!.length;
+    for (const skyTopColor of ['#112233', '#445566', '#778899']) {
+      Object.assign(world, { skyTopColor });
+      look.apply([world]);
+      draw(box);
+      expect(gl.info.memory.textures).toBe(lit);
+    }
+    expect(gl.info.programs).toHaveLength(linked);
+
+    const lose = (type: string) => gl.domElement.dispatchEvent(new Event(type));
+    lose('webglcontextlost');
+    lose('webglcontextrestored');
+    draw(box);
+    expect(gl.info.memory.textures).toBe(lit);
+    look.restore();
+    draw(box);
+    expect(gl.info.memory.textures).toBe(kept);
+  });
+
+  it('frees what it makes of a loaded image, and leaves the image to the material that shares it', () => {
+    const { gl, scene, draw } = harness();
+    const file = (): Texture => {
+      const texture = new Texture({ width: 128, height: 64 } as never);
+      texture.needsUpdate = true;
+      return texture;
+    };
+    const [first, second] = [file(), file()];
+    const box = mesh(new MeshStandardMaterial());
+    const drawAll = (): number => {
+      // A material that shares the file uploads it so; the fake GL reports no samplers to draw with.
+      for (const texture of [first, second]) gl.initTexture(texture);
+      draw(box);
+      return gl.info.memory.textures;
+    };
+    const uploaded = (texture: Texture): boolean =>
+      (gl.properties.get(texture) as { __webglInit?: boolean }).__webglInit === true;
+    const world = new WorldEnvironment({
+      id: 'world',
+      background: 'image',
+      environmentIntensity: 1,
+    });
+    const look = new WorldLook(scene, gl);
+    const show = (image: Texture): number => {
+      const before = [first, second].map(uploaded);
+      world.image = image;
+      look.apply([world]);
+      expect([first, second].map(uploaded)).toEqual(before); // nothing of theirs is freed
+      return drawAll();
+    };
+
+    const lit = show(first);
+    look.restore();
+    const kept = drawAll();
+    expect(kept).toBeLessThan(lit);
+    for (const image of [first, second, first, second]) {
+      expect(show(image)).toBe(lit);
+    }
+
+    gl.domElement.dispatchEvent(new Event('webglcontextlost'));
+    gl.domElement.dispatchEvent(new Event('webglcontextrestored'));
+    expect(drawAll()).toBe(lit);
+    expect(show(first)).toBe(lit);
+    look.restore();
+    expect([first, second].map(uploaded)).toEqual([true, true]);
+    expect(drawAll()).toBe(kept);
+    expect(first.mapping).toBe(UVMapping);
   });
 
   it('links one program for a 2D material, whatever fog and tone mapping the scene has', () => {

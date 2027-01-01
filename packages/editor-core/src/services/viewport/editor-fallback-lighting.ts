@@ -5,6 +5,7 @@ import {
   HemisphereLightNode,
   PointLightNode,
   SpotLightNode,
+  findWorldEnvironment,
   type NodeBase,
 } from '@pix3/runtime';
 
@@ -36,9 +37,12 @@ export function isExplicitLightNode(node: NodeBase): boolean {
   );
 }
 
-/** Whether any node in the subtrees of `nodes` is a scene-authored light. */
-export function containsExplicitLights(nodes: readonly NodeBase[]): boolean {
-  return nodes.some(
-    node => isExplicitLightNode(node) || containsExplicitLights(node.children as NodeBase[])
-  );
+/** Whether the scene under `roots` has light of its own: a light node, or that of its background. */
+export function containsExplicitLights(roots: readonly NodeBase[]): boolean {
+  const environment = findWorldEnvironment(roots);
+  return (environment?.environmentIntensity ?? 0) > 0 || roots.some(containsLightNode);
+}
+
+function containsLightNode(node: NodeBase): boolean {
+  return isExplicitLightNode(node) || (node.children as NodeBase[]).some(containsLightNode);
 }

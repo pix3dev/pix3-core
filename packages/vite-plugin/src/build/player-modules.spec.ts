@@ -1,7 +1,14 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
-import { devSource, sceneManifestSource, type SceneManifestModel } from './player-modules.ts';
+import {
+  devSource,
+  postprocessingStubSource,
+  sceneManifestSource,
+  type SceneManifestModel,
+} from './player-modules.ts';
 import { parseProjectManifest } from './project-manifest.ts';
 
 /** `virtual:pix3/dev`: a test run's `?run=` exists on the dev server only (core-tests/game10). */
@@ -173,5 +180,18 @@ describe('sceneManifestSource: runtimeStorageNamespace', () => {
     expect(namespace('')).toBe('"my-game"');
     expect(namespace('storage: { namespace: "bad:name" }')).toBe('"my-game"');
     expect(namespace('storage: { namespace: cats-x7k2 }', true)).toBe('null');
+  });
+});
+
+describe('postprocessingStubSource', () => {
+  it('names everything the pipeline takes from the library', () => {
+    const pipeline = readFileSync(
+      new URL('../../../runtime/src/core/PostProcessingPipeline.ts', import.meta.url),
+      'utf8'
+    );
+    const used = new Set([...pipeline.matchAll(/\bpp\.(\w+)/g)].map(match => match[1]));
+    const stub = postprocessingStubSource();
+    expect(used.size).toBeGreaterThan(10);
+    expect([...used].filter(name => !stub.includes(`export const ${name} =`))).toEqual([]);
   });
 });
