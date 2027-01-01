@@ -16,6 +16,7 @@ import { CanvasLayer2D } from '../nodes/2D/CanvasLayer2D';
 import { DirectionalLightNode } from '../nodes/3D/DirectionalLightNode';
 import { PointLightNode } from '../nodes/3D/PointLightNode';
 import { SpotLightNode } from '../nodes/3D/SpotLightNode';
+import { readLightShadow, type LightShadowProps } from '../nodes/3D/light-shadow';
 import { AmbientLightNode } from '../nodes/3D/AmbientLightNode';
 import { resolveSceneNodeType } from './node-type-registry';
 import { HemisphereLightNode } from '../nodes/3D/HemisphereLightNode';
@@ -126,6 +127,8 @@ export interface GeometryMeshProperties {
     color?: string;
     roughness?: number;
     metalness?: number;
+    opacity?: number;
+    blending?: string;
     type?: string;
     aoMap?: string;
     aoMapIntensity?: number;
@@ -157,15 +160,15 @@ export interface InstancedMesh3DProperties {
   };
 }
 
-export interface DirectionalLightNodeProperties {
+export interface DirectionalLightNodeProperties extends LightShadowProps {
   color?: string;
   intensity?: number;
   castShadow?: boolean;
   shadowCameraSize?: number;
-  shadowMapSize?: number;
+  shadowCameraFar?: number;
 }
 
-export interface PointLightNodeProperties {
+export interface PointLightNodeProperties extends LightShadowProps {
   color?: string;
   intensity?: number;
   distance?: number;
@@ -173,7 +176,7 @@ export interface PointLightNodeProperties {
   castShadow?: boolean;
 }
 
-export interface SpotLightNodeProperties {
+export interface SpotLightNodeProperties extends LightShadowProps {
   color?: string;
   intensity?: number;
   distance?: number;
@@ -635,6 +638,10 @@ export class SceneLoader {
       instanceRootId,
       sourcePath: sourcePathForNode,
     });
+    // An instance inside the prefab keeps its own, for the day the outer one is unlinked.
+    if (runtimeId !== instanceRootId && sourceMarker?.inheritedGroups) {
+      marker.inheritedGroups = sourceMarker.inheritedGroups;
+    }
     const metadataWithMarker = definition.metadata ?? {};
     metadataWithMarker.__pix3Prefab = marker;
     definition.metadata = metadataWithMarker;
@@ -1518,6 +1525,8 @@ export class SceneLoader {
           color: string;
           roughness?: number;
           metalness?: number;
+          opacity?: number;
+          blending?: string;
           aoMap?: string;
           aoMapIntensity?: number;
           map?: string;
@@ -1534,6 +1543,13 @@ export class SceneLoader {
         }
         if (typeof material?.metalness === 'number') {
           materialConfig.metalness = material.metalness;
+        }
+        if (typeof material?.opacity === 'number') {
+          materialConfig.opacity = material.opacity;
+        }
+        const blending = this.asString(material?.blending);
+        if (blending) {
+          materialConfig.blending = blending;
         }
         const aoMapSrc = this.asString(material?.aoMap);
         if (aoMapSrc) {
@@ -1625,7 +1641,9 @@ export class SceneLoader {
           castShadow: typeof props.castShadow === 'boolean' ? props.castShadow : true,
           shadowCameraSize:
             typeof props.shadowCameraSize === 'number' ? props.shadowCameraSize : 20,
-          shadowMapSize: typeof props.shadowMapSize === 'number' ? props.shadowMapSize : 2048,
+          shadowCameraFar:
+            typeof props.shadowCameraFar === 'number' ? props.shadowCameraFar : undefined,
+          ...readLightShadow(props),
         });
       }
       case 'PointLightNode': {
@@ -1643,6 +1661,7 @@ export class SceneLoader {
           distance: props.distance ?? 0,
           decay: props.decay ?? 2,
           castShadow: typeof props.castShadow === 'boolean' ? props.castShadow : true,
+          ...readLightShadow(props),
         });
       }
       case 'SpotLightNode': {
@@ -1662,6 +1681,7 @@ export class SceneLoader {
           penumbra: props.penumbra ?? 0,
           decay: props.decay ?? 2,
           castShadow: typeof props.castShadow === 'boolean' ? props.castShadow : true,
+          ...readLightShadow(props),
         });
       }
       case 'AmbientLightNode': {

@@ -143,7 +143,7 @@ export class UnlinkPrefabInstanceOperation implements Operation<OperationInvokeR
     }
 
     const rootEffective = this.normalizeLocalId(marker.localId);
-    const base = await this.readPrefabBase(sceneManager, marker.sourcePath, filePath);
+    const baseMap = await this.buildBaseMap(sceneManager, marker.sourcePath, filePath);
 
     const assign = (node: NodeBase, effectiveLocalId: string, isRoot: boolean): void => {
       const nodeMarker = getPrefabMetadata(node);
@@ -156,7 +156,8 @@ export class UnlinkPrefabInstanceOperation implements Operation<OperationInvokeR
         effectiveLocalId,
         instanceRootId: instanceRoot.nodeId,
         sourcePath: nodeMarker.sourcePath,
-        ...(isRoot ? base : {}),
+        ...(nodeMarker.inheritedGroups ? { inheritedGroups: nodeMarker.inheritedGroups } : {}),
+        ...(isRoot ? { basePropertiesByLocalId: baseMap } : {}),
       };
       (node.metadata as Record<string, unknown>)[PREFAB_METADATA_KEY] = nextMarker;
 
@@ -174,11 +175,11 @@ export class UnlinkPrefabInstanceOperation implements Operation<OperationInvokeR
   }
 
   /**
-   * What a nested instance has from its prefab, by freshly parsing that file: the
-   * groups of its root and the pristine base-property map. Keyed by effectiveLocalId relative to the prefab
+   * Rebuild the pristine base-property map for a nested instance by freshly
+   * parsing its source prefab. Keyed by effectiveLocalId relative to the prefab
    * root — matching the ids reRootInstance assigns to the live subtree. On read
    * failure returns an empty map: serialization then emits every value as an
-   * override, and every group (verbose but lossless).
+   * override (verbose but lossless).
    *
    * Note: we probe `sourcePath` (paired with `marker.localId` for the root key,
    * which stays coherent). For chained-root prefabs (a prefab whose only root is
@@ -186,11 +187,11 @@ export class UnlinkPrefabInstanceOperation implements Operation<OperationInvokeR
    * the intermediate one, so the intermediate's internal overrides are re-emitted
    * as explicit overrides — verbose but still lossless on round-trip.
    */
-  private async readPrefabBase(
+  private async buildBaseMap(
     sceneManager: SceneManager,
     sourcePath: string,
     filePath: string | undefined
-  ): Promise<Pick<PrefabMetadata, 'basePropertiesByLocalId' | 'inheritedGroups'>> {
+  ): Promise<Record<string, Record<string, unknown>>> {
     try {
       const probeDocument = {
         version: '1.0.0',
@@ -199,16 +200,13 @@ export class UnlinkPrefabInstanceOperation implements Operation<OperationInvokeR
       const graph = await sceneManager.parseScene(stringify(probeDocument), { filePath });
       const probeRoot = graph.rootNodes[0];
       const probeMarker = probeRoot ? getPrefabMetadata(probeRoot) : null;
-      return {
-        basePropertiesByLocalId: probeMarker?.basePropertiesByLocalId ?? {},
-        ...(probeMarker?.inheritedGroups ? { inheritedGroups: probeMarker.inheritedGroups } : {}),
-      };
+      return probeMarker?.basePropertiesByLocalId ?? {};
     } catch (error) {
       console.warn('[UnlinkPrefabInstanceOperation] Failed to rebuild nested instance base map', {
         sourcePath,
         error,
       });
-      return { basePropertiesByLocalId: {} };
+      return {};
     }
   }
 

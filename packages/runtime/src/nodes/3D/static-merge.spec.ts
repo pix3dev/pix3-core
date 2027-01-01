@@ -77,6 +77,22 @@ describe('mergeStatic', () => {
     expect(names.filter(n => n.startsWith('merged-'))).toHaveLength(1);
   });
 
+  it('leaves a part one sees through alone, glass or light, baked or not', () => {
+    for (const bake of [false, true]) {
+      const root = model();
+      const glass = part('glass', [0, 1, 0], [0.1, 0.1, 0.1]);
+      const glow = part('glow', [0, 1.5, 0], [0.1, 0.1, 0.1]);
+      glass.opacity = 0.5;
+      glow.blending = 'additive';
+      root.add(glass, glow);
+      const { meshes } = mergeStatic(root, { bake: bake && { aoSamples: 4, subdivide: false } });
+      expect(visibleMeshes(root)).toEqual(
+        expect.arrayContaining([glass.renderMesh, glow.renderMesh, ...meshes])
+      );
+      expect(visibleMeshes(root)).toHaveLength(2 + meshes.length);
+    }
+  });
+
   it('bakes shadow and occlusion: the floor beside the block is darker than its open corner', () => {
     const root = model();
     mergeStatic(root, { bake: { sunDirection: [1, 1, 0], aoSamples: 16, subdivide: 0.1 } });

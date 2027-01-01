@@ -3,10 +3,11 @@ import { Node3D, type Node3DProps } from '../Node3D';
 import type { PropertySchema } from '../../fw/property-schema';
 import { defineProperty, mergeSchemas } from '../../fw/property-schema';
 import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
+import { applyLightShadow, lightShadowSchema, type LightShadowProps } from './light-shadow';
 
 const TARGET_DISTANCE = 5;
 
-export interface SpotLightNodeProps extends Omit<Node3DProps, 'type'> {
+export interface SpotLightNodeProps extends Omit<Node3DProps, 'type'>, LightShadowProps {
   color?: string;
   intensity?: number;
   distance?: number;
@@ -30,6 +31,7 @@ export class SpotLightNode extends Node3D {
 
     this.light = new SpotLight(color, intensity, distance, angle, penumbra, decay);
     this.light.castShadow = props.castShadow ?? true;
+    applyLightShadow(this.light.shadow, props);
     // three.js lights default position to Object3D.DEFAULT_UP (0,1,0); reset so the
     // light (and its SpotLightHelper cone apex) sits exactly at the node origin —
     // matching the icon/gizmo — instead of 1 unit above it. (DirectionalLight does
@@ -127,8 +129,12 @@ export class SpotLightNode extends Node3D {
             node.light.castShadow = node.castShadow;
           },
         }),
+        ...lightShadowSchema(),
       ],
-      groups: { Light: { label: 'Light', expanded: true } },
+      groups: {
+        Light: { label: 'Light', expanded: true },
+        Shadow: { label: 'Shadow', expanded: false },
+      },
     };
 
     return mergeSchemas(base, props);

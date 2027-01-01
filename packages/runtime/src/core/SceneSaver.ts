@@ -24,6 +24,7 @@ import { ScrollContainer2D } from '../nodes/2D/UI/ScrollContainer2D';
 import { DirectionalLightNode } from '../nodes/3D/DirectionalLightNode';
 import { PointLightNode } from '../nodes/3D/PointLightNode';
 import { SpotLightNode } from '../nodes/3D/SpotLightNode';
+import { DEFAULT_SHADOW_FAR, writeLightShadow } from '../nodes/3D/light-shadow';
 import { AmbientLightNode } from '../nodes/3D/AmbientLightNode';
 import { HemisphereLightNode } from '../nodes/3D/HemisphereLightNode';
 import { GeometryMesh } from '../nodes/3D/GeometryMesh';
@@ -669,6 +670,7 @@ export class SceneSaver {
       // saw `undefined`, so inspector color/roughness/metalness edits were lost
       // on save and in the play-mode clone.
       Object.assign(props, node.serializeConfig());
+      delete props.opacity; // a mesh keeps it under `material`
     } else if (node instanceof InstancedMesh3D) {
       props.maxInstances = node.maxInstances;
       // Read from the live material, like the GeometryMesh branch above — an inspector edit that
@@ -695,13 +697,17 @@ export class SceneSaver {
       props.intensity = node.light.intensity;
       props.castShadow = node.light.castShadow;
       props.shadowCameraSize = node.light.shadow.camera.right;
-      props.shadowMapSize = node.light.shadow.mapSize.width;
+      writeLightShadow(props, node.light.shadow, true);
+      const { far } = node.light.shadow.camera;
+      if (far !== DEFAULT_SHADOW_FAR) props.shadowCameraFar = far;
+      else delete props.shadowCameraFar;
     } else if (node instanceof PointLightNode) {
       props.color = '#' + node.light.color.getHexString();
       props.intensity = node.light.intensity;
       props.distance = node.light.distance;
       props.decay = node.light.decay;
       props.castShadow = node.light.castShadow;
+      writeLightShadow(props, node.light.shadow);
     } else if (node instanceof SpotLightNode) {
       props.color = '#' + node.light.color.getHexString();
       props.intensity = node.light.intensity;
@@ -710,6 +716,7 @@ export class SceneSaver {
       props.penumbra = node.light.penumbra;
       props.decay = node.light.decay;
       props.castShadow = node.light.castShadow;
+      writeLightShadow(props, node.light.shadow);
     } else if (node instanceof AmbientLightNode) {
       props.color = '#' + node.light.color.getHexString();
       props.intensity = node.light.intensity;

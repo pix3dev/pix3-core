@@ -64,7 +64,7 @@ import { DirectionalLightNode } from '@pix3/runtime';
 import { SpotLightNode } from '@pix3/runtime';
 import { Camera3D } from '@pix3/runtime';
 import { VirtualCamera3D } from '@pix3/runtime';
-import { PostProcess, PostProcessingPipeline } from '@pix3/runtime';
+import { PostProcess, PostProcessingPipeline, flatPass } from '@pix3/runtime';
 import { GeometryMesh } from '@pix3/runtime';
 import { isShaderEffectHost, type ShaderEffectStack } from '@pix3/runtime';
 import { MeshInstance } from '@pix3/runtime';
@@ -2274,12 +2274,7 @@ export class ViewportRendererService {
       // and before the draw so a vertex dragged this frame lands on this frame.
       this.colliderGizmos.update(appState.selection.nodeIds);
 
-      const savedBackground = this.scene.background;
-      this.scene.background = null;
-      this.renderer.autoClear = false;
-      this.renderer.clearDepth();
-      this.renderer.render(this.scene, this.orthographicCamera);
-      this.scene.background = savedBackground;
+      this.draw2DLayer(this.renderer, this.scene, this.orthographicCamera);
     }
 
     // Render camera preview inset if a camera is selected (camera view already shows it whole)
@@ -2386,6 +2381,20 @@ export class ViewportRendererService {
     if (appState.ui.navigationMode === '2d' && this.selection2DOverlay) {
       this.selection2DHud.reposition();
     }
+  }
+
+  /** Over the 3D picture, as the game draws it: see `flatPass`. */
+  private draw2DLayer(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera
+  ): void {
+    const savedBackground = scene.background;
+    scene.background = null;
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    flatPass(renderer, scene, () => renderer.render(scene, camera));
+    scene.background = savedBackground;
   }
 
   private getPreviewInsetAspect(camera: THREE.Camera): number {

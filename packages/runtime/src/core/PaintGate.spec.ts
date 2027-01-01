@@ -34,6 +34,7 @@ import { Joystick2D } from '../nodes/2D/UI/Joystick2D';
 import { Label2D } from '../nodes/2D/UI/Label2D';
 import { ScrollContainer2D } from '../nodes/2D/UI/ScrollContainer2D';
 import { Slider2D } from '../nodes/2D/UI/Slider2D';
+import { DirectionalLightNode } from '../nodes/3D/DirectionalLightNode';
 import { Particles3D } from '../nodes/3D/Particles3D';
 import { installCanvas2DStub, type Canvas2DStubHandle } from '../testing/canvas-2d-stub';
 
@@ -165,6 +166,19 @@ describe('PaintGate: the picture', () => {
     sun.shadow.bias = 0.01;
     expect(changed()).toBe(true);
     expect(changed()).toBe(false);
+  });
+
+  it('sees every shadow setting of a light node change', () => {
+    const sun = new DirectionalLightNode({ id: 'sun', name: 'Sun' });
+    scene.add(sun);
+    changed();
+    expect(changed()).toBe(false);
+    for (const property of DirectionalLightNode.getPropertySchema().properties) {
+      if (property.ui?.group !== 'Shadow') continue;
+      property.setValue(sun, Number(property.getValue(sun)) / 2 + 0.25);
+      expect(changed(), property.name).toBe(true);
+      expect(changed()).toBe(false);
+    }
   });
 
   it('does not look at what is hidden', () => {

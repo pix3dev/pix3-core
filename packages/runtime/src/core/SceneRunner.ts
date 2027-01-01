@@ -10,6 +10,7 @@ import {
   type Material,
   type Object3D,
 } from 'three';
+import { flatPass } from './flat-pass';
 import { ProgramKeeper } from './program-keeper';
 import { ProgramFinisher, drawablesOf, type Drawable, type WarmProgram } from './shader-warmup';
 import { SceneManager } from './SceneManager';
@@ -2248,7 +2249,9 @@ export class SceneRunner implements PlatformHost {
     const savedBg = this.scene.background;
     this.scene.background = null;
 
-    this.renderer.render(this.scene, this.orthographicCamera);
+    flatPass(this.renderer, this.scene, () =>
+      this.renderer.render(this.scene, this.orthographicCamera)
+    );
 
     this.scene.background = savedBg;
 
@@ -2288,7 +2291,7 @@ export class SceneRunner implements PlatformHost {
     const savedBg = this.scene.background;
     this.scene.background = null;
 
-    this.renderer.render(this.scene, this.overlayCamera);
+    flatPass(this.renderer, this.scene, () => this.renderer.render(this.scene, this.overlayCamera));
 
     this.scene.background = savedBg;
   }
@@ -2406,11 +2409,17 @@ export class SceneRunner implements PlatformHost {
     const camera3D = pass === '3d' ? this.activeCamera?.camera : undefined;
     const camera = camera3D ?? this.orthographicCamera;
     const post = pass === 'overlay' ? null : this.findActivePostProcessNode()?.getConfig();
-    const programs = keeper.hold(drawables, camera, this.scene, options);
-    if (post && (camera3D || post.affect2D)) {
-      programs.push(...keeper.hold(drawables, camera, this.scene, { ...options, offscreen: true }));
-    }
-    return programs;
+    const hold = (): WarmProgram[] => {
+      const programs = keeper.hold(drawables, camera, this.scene, options);
+      if (post && (camera3D || post.affect2D)) {
+        programs.push(
+          ...keeper.hold(drawables, camera, this.scene, { ...options, offscreen: true })
+        );
+      }
+      return programs;
+    };
+    // As it is drawn: fog and tone mapping are a part of the program.
+    return pass === '3d' ? hold() : flatPass(this.renderer, this.scene, hold);
   }
 
   /** See {@link SceneServiceDelegate.holdShaderPrograms}: the meshes under `node` drawing them. */

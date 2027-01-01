@@ -10,10 +10,14 @@ import {
 } from 'three';
 import { Node3D, type Node3DProps } from '../Node3D';
 import {
+  applyTransparency,
+  asGeometryBlending,
   asMaterialType,
   buildFamilyMaterial,
   effectTargetFor,
+  GEOMETRY_BLENDINGS,
   GEOMETRY_MATERIAL_TYPES,
+  type GeometryBlending,
   type GeometryMaterialType,
 } from './material-family';
 import { NodeFiles, picture } from '../../core/node-files';
@@ -74,6 +78,7 @@ type MappedMaterial = Material & {
 export {
   GEOMETRY_MATERIAL_TYPES,
   DEFAULT_GEOMETRY_MATERIAL_TYPE,
+  type GeometryBlending,
   type GeometryMaterialType,
 } from './material-family';
 
@@ -125,6 +130,10 @@ export interface GeometryMeshProps extends Omit<Node3DProps, 'type'> {
     roughness?: number;
     /** `standard` only. */
     metalness?: number;
+    /** 0..1 (default 1); below 1 the mesh is see-through. */
+    opacity?: number;
+    /** `normal` (default) or `additive`: the mesh adds its colour as light. */
+    blending?: string;
     /** res:// path of a baked ambient-occlusion map (see the AO baker). */
     aoMap?: string;
     /** 0..1 strength of the AO map (default 1). */
@@ -165,6 +174,7 @@ export class GeometryMesh
   private _mapSrc = '';
   /** Authored material family; decides what is built and what round-trips. */
   private _materialType: GeometryMaterialType;
+  private _blending: GeometryBlending;
   /**
    * Registry-backed shader effects attached to the mesh material.
    *
@@ -174,7 +184,8 @@ export class GeometryMesh
   private readonly effectStack: ShaderEffectStack;
 
   constructor(props: GeometryMeshProps) {
-    super(props, 'GeometryMesh');
+    // The node's opacity is the material's: one value for the file, `hide()`, a tween and a clip.
+    super({ ...props, opacity: props.material?.opacity ?? props.opacity }, 'GeometryMesh');
 
     const geometryKind = normalizeGeometryKind(props.geometry);
     const size = props.size ?? [1, 1, 1];
@@ -193,6 +204,7 @@ export class GeometryMesh
     const metalness = typeof mat.metalness === 'number' ? mat.metalness : 0.25;
 
     this._materialType = asMaterialType(mat.type);
+    this._blending = asGeometryBlending(mat.blending);
     this.effectStack = new ShaderEffectStack({
       nodeType: 'GeometryMesh',
       target: effectTargetFor(this._materialType),
@@ -203,6 +215,7 @@ export class GeometryMesh
       roughness,
       metalness,
     });
+    applyTransparency(material, this.opacity, this._blending);
     this._aoMapIntensity =
       typeof mat.aoMapIntensity === 'number' ? clamp01Number(mat.aoMapIntensity) : 1;
     (material as Material & { aoMapIntensity?: number }).aoMapIntensity = this._aoMapIntensity;
@@ -286,6 +299,24 @@ export class GeometryMesh
     });
   }
 
+  /** Opacity of the mesh, 0..1. Away from 1 it is drawn see-through (the first time: a new program). */
+  override get opacity(): number {
+    return super.opacity;
+  }
+  override set opacity(value: number) {
+    super.opacity = value;
+    if (this._material) applyTransparency(this._material, this.opacity, this._blending);
+  }
+
+  /** `normal`, or `additive`: the colour is added to what is behind it (a flame, a beam). */
+  get blending(): GeometryBlending {
+    return this._blending;
+  }
+  set blending(value: GeometryBlending) {
+    this._blending = asGeometryBlending(value);
+    if (this._material) applyTransparency(this._material, this.opacity, this._blending);
+  }
+
   /** The authored material family. */
   get materialType(): GeometryMaterialType {
     return this._materialType;
@@ -294,9 +325,9 @@ export class GeometryMesh
   /**
    * Swap the material family in place, carrying over everything the new family can hold.
    *
-   * Colour and the albedo map survive every family; roughness/metalness only exist on `standard`
-   * and are re-defaulted when coming back to it; the AO map survives because all three families
-   * support `aoMap`. Attached shader effects are re-installed onto the new material, and the ones
+   * Colour, opacity, blending and the albedo map survive every family; roughness/metalness only
+   * exist on `standard` and are re-defaulted when coming back to it; the AO map survives because all
+   * three families support `aoMap`. Attached shader effects are re-installed onto the new material, and the ones
    * whose GLSL does not target the new family are dropped with a warning rather than left attached
    * and silently dead.
    */
@@ -314,6 +345,7 @@ export class GeometryMesh
       roughness: std?.roughness ?? 0.35,
       metalness: std?.metalness ?? 0.25,
     });
+    applyTransparency(material, this.opacity, this._blending);
     material.vertexColors = previous?.vertexColors ?? false;
     this._materialType = next;
     this.effectStack.retarget(effectTargetFor(next));
@@ -660,6 +692,12 @@ export class GeometryMesh
       material.roughness = std.roughness;
       material.metalness = std.metalness;
     }
+    if (this.opacity !== 1) {
+      material.opacity = this.opacity;
+    }
+    if (this._blending !== 'normal') {
+      material.blending = this._blending;
+    }
     if (this._aoMapSrc) {
       material.aoMap = this._aoMapSrc;
       material.aoMapIntensity = this._aoMapIntensity;
@@ -811,6 +849,35 @@ export class GeometryMesh
           setValue: (n: unknown, v: unknown) => {
             const mat = (n as GeometryMesh)._stdMaterial;
             if (mat) mat.metalness = Number(v);
+          },
+        }),
+        defineProperty('opacity', 'number', {
+          ui: {
+            label: 'Opacity',
+            description: 'Below 1 the mesh is see-through; it still casts a full shadow',
+            group: 'Material',
+            min: 0,
+            max: 1,
+            step: 0.01,
+            precision: 2,
+            slider: true,
+          },
+          getValue: (n: unknown) => (n as GeometryMesh).opacity,
+          setValue: (n: unknown, v: unknown) => {
+            (n as GeometryMesh).opacity = Number(v);
+          },
+        }),
+        defineProperty('blending', 'enum', {
+          ui: {
+            label: 'Blending',
+            description:
+              'additive: adds its colour to what is behind it, as light (a flame, a beam)',
+            group: 'Material',
+            options: [...GEOMETRY_BLENDINGS],
+          },
+          getValue: (n: unknown) => (n as GeometryMesh).blending,
+          setValue: (n: unknown, v: unknown) => {
+            (n as GeometryMesh).blending = asGeometryBlending(v);
           },
         }),
         defineProperty('aoMapIntensity', 'number', {

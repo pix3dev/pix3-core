@@ -962,11 +962,34 @@ three families. Never stored vertices: an agent edits a silhouette by editing 8�
 | `material.color`          | color   | #4e8df5   | Surface color                                                           |
 | `material.roughness`      | number  | 0.35      | Surface roughness (0-1)                                                 |
 | `material.metalness`      | number  | 0.25      | Metallic appearance (0-1)                                               |
+| `material.opacity`        | number  | 1         | Below 1 the mesh is see-through (see below)                             |
+| `material.blending`       | enum    | normal    | `additive`: adds its colour as light — a flame, a beam (see below)      |
 | `material.map`            | texture | —         | Albedo (diffuse) texture (res://); required for UV Scroll to be visible |
 | `material.aoMap`          | texture | —         | Baked ambient-occlusion map (set by the AO baker)                       |
 | `material.aoMapIntensity` | number  | 1         | Strength of the baked AO map (0 = off)                                  |
 | `castShadow`              | boolean | true      | Whether the mesh casts shadows                                          |
 | `receiveShadow`           | boolean | true      | Whether the mesh receives shadows cast by others                        |
+
+**Glass and light (`material.opacity`, `material.blending`):**
+
+```yaml
+material: { type: basic, color: '#ffb040', opacity: 0.6, blending: additive }
+```
+
+- The node's `opacity` and the material's are one value (`material.opacity` in the file, `opacity` in
+  the inspector, a script, a clip and an instance override), so `scene.tween.fadeOut(node)`,
+  `node.hide(0.3)` and a keyframe fade a mesh. Each mesh fades by itself, not with its parent.
+- A mesh with `opacity` below 1 or `additive` writes no depth and is sorted by its position, far to
+  near: several see-through parts inside one another can draw in the wrong order.
+- From a script set `mesh.opacity` and `mesh.blending`, not the fields of `renderMesh.material`: each
+  write of the node's opacity (`hide()`, `show()`, a fade) puts both on the material again, with the
+  `transparent`, `depthWrite` and `fog` that follow from them.
+- Additive light takes no fog. A see-through mesh still casts a full shadow: set `castShadow: false`.
+- Leaving exactly 1 (and coming back) changes the shader program and can hitch once in play; any
+  change between 0 and 1 does not. Author `0.999` on a mesh that will fade, and the program is
+  prepared with the scene.
+- `core:MergeStatic` leaves such a mesh out: it stays a draw call of its own. A part that is opaque at
+  the start and fades later **is** merged, and its fade then shows nothing: keep it outside the group.
 
 **Shader Effects (attached list):**
 
@@ -1117,8 +1140,6 @@ and its own rays — 15 `roundedBox` rim blocks (segments 2) on an island measur
 - Roughness: 0 = glossy, 1 = matte. Metalness: 0 = non-metal, 1 = metal.
 - Material color/roughness/metalness edits persist through save and play mode
   (the live material is serialized, not a stale authored snapshot).
-- Node opacity does **not** currently fade a GeometryMesh (its material isn't
-  registered for opacity blending).
 - Effects are attached from a registry-backed picker (see above), not fixed
   checkboxes; their params surface per-instance as `fx.<effect>.<param>` schema
   props so they remain keyframe-animatable.
@@ -1297,18 +1318,33 @@ A light source that emits parallel rays in a single direction, like the sun. Ill
 
 **Properties:**
 
-| Property     | Type    | Default | Description           |
-| ------------ | ------- | ------- | --------------------- |
-| `color`      | color   | #ffffff | Light color           |
-| `intensity`  | number  | 1.0     | Light brightness      |
-| `castShadow` | boolean | true    | Enable shadow casting |
+| Property           | Type    | Default | Description                                                                    |
+| ------------------ | ------- | ------- | ------------------------------------------------------------------------------ |
+| `color`            | color   | #ffffff | Light color                                                                    |
+| `intensity`        | number  | 1.0     | Light brightness                                                               |
+| `castShadow`       | boolean | true    | Enable shadow casting                                                          |
+| `shadowCameraSize` | number  | 20      | Half-size of the shadowed box around the light's axis, world units             |
+| `shadowCameraFar`  | number  | 500     | How far from the light shadows reach, from 0.2                                 |
+| `shadowMapSize`    | number  | 2048    | Shadow map resolution in pixels, width and height, from 64                     |
+| `shadowBias`       | number  | 0       | Depth offset; a small negative value (-0.0005) removes stripes on lit surfaces |
+| `shadowNormalBias` | number  | 0       | Offset along the surface normal (0.02); too much detaches the shadow           |
+| `shadowRadius`     | number  | 1       | Softness of the shadow's edge                                                  |
+| `shadowIntensity`  | number  | 1       | Darkness of the shadow, 0-1                                                    |
 
 **Usage Notes:**
 
 - Light direction is determined by node rotation
 - Good for outdoor lighting and sun simulation
 - Constant illumination regardless of distance
-- Shadow map size is auto-calculated
+- Shadows are drawn in a box around the light: `shadowCameraSize` to each side of its axis,
+  `shadowCameraFar` along it. The box does not follow the camera. A smaller box gives sharper
+  shadows than a bigger `shadowMapSize`, and costs nothing
+- Of the shadow settings a saved file carries those that differ from the default (and a sun's
+  `shadowCameraSize` and `shadowMapSize`, always). From a script: `sun.light.shadow.bias`,
+  `.normalBias`, `.radius`, `.intensity`. three.js reads the map size once, so after
+  `shadow.mapSize.set(1024, 1024)` in a running game also free the old map:
+  `shadow.dispose(); shadow.map = null`
+- Shadows are drawn only with `quality.shadows` on in `pix3project.yaml`
 - From a script the three.js light inside holds the look: `sun.light.intensity = 2`,
   `sun.light.color.set('#ffd9a0')`. `sun.castShadow = false` works on the node.
 
@@ -1322,13 +1358,18 @@ A light source that emits rays in all directions from a single point. Like a lig
 
 **Properties:**
 
-| Property     | Type    | Default | Description                  |
-| ------------ | ------- | ------- | ---------------------------- |
-| `color`      | color   | #ffffff | Light color                  |
-| `intensity`  | number  | 1.0     | Light brightness             |
-| `distance`   | number  | 0       | Maximum range (0 = infinite) |
-| `decay`      | number  | 2       | Falloff rate                 |
-| `castShadow` | boolean | true    | Enable shadow casting        |
+| Property           | Type    | Default | Description                                                                    |
+| ------------------ | ------- | ------- | ------------------------------------------------------------------------------ |
+| `color`            | color   | #ffffff | Light color                                                                    |
+| `intensity`        | number  | 1.0     | Light brightness                                                               |
+| `distance`         | number  | 0       | Maximum range (0 = infinite)                                                   |
+| `decay`            | number  | 2       | Falloff rate                                                                   |
+| `castShadow`       | boolean | true    | Enable shadow casting                                                          |
+| `shadowMapSize`    | number  | 512     | Shadow map resolution in pixels, width and height, from 64                     |
+| `shadowBias`       | number  | 0       | Depth offset; a small negative value (-0.0005) removes stripes on lit surfaces |
+| `shadowNormalBias` | number  | 0       | Offset along the surface normal (0.02); too much detaches the shadow           |
+| `shadowRadius`     | number  | 1       | Softness of the shadow's edge                                                  |
+| `shadowIntensity`  | number  | 1       | Darkness of the shadow, 0-1                                                    |
 
 **Usage Notes:**
 
@@ -1349,15 +1390,20 @@ A light source that emits a cone of light in a specific direction. Like a flashl
 
 **Properties:**
 
-| Property     | Type    | Default | Description                  |
-| ------------ | ------- | ------- | ---------------------------- |
-| `color`      | color   | #ffffff | Light color                  |
-| `intensity`  | number  | 1.0     | Light brightness             |
-| `distance`   | number  | 0       | Maximum range (0 = infinite) |
-| `angle`      | number  | 60      | Cone angle (degrees)         |
-| `penumbra`   | number  | 0       | Edge softness (0-1)          |
-| `decay`      | number  | 2       | Falloff rate                 |
-| `castShadow` | boolean | true    | Enable shadow casting        |
+| Property           | Type    | Default | Description                                                                    |
+| ------------------ | ------- | ------- | ------------------------------------------------------------------------------ |
+| `color`            | color   | #ffffff | Light color                                                                    |
+| `intensity`        | number  | 1.0     | Light brightness                                                               |
+| `distance`         | number  | 0       | Maximum range (0 = infinite)                                                   |
+| `angle`            | number  | 60      | Cone angle (degrees)                                                           |
+| `penumbra`         | number  | 0       | Edge softness (0-1)                                                            |
+| `decay`            | number  | 2       | Falloff rate                                                                   |
+| `castShadow`       | boolean | true    | Enable shadow casting                                                          |
+| `shadowMapSize`    | number  | 512     | Shadow map resolution in pixels, width and height, from 64                     |
+| `shadowBias`       | number  | 0       | Depth offset; a small negative value (-0.0005) removes stripes on lit surfaces |
+| `shadowNormalBias` | number  | 0       | Offset along the surface normal (0.02); too much detaches the shadow           |
+| `shadowRadius`     | number  | 1       | Softness of the shadow's edge                                                  |
+| `shadowIntensity`  | number  | 1       | Darkness of the shadow, 0-1                                                    |
 
 **Usage Notes:**
 
@@ -1651,11 +1697,11 @@ filter).
 | Sprite3D             | texture, width, height (world units), billboard, billboardRoll, opacity                            |
 | AnimatedSprite3D     | width, height, fps, playing, loop, freeOnFinish, billboard (default true)                          |
 | InstancedMesh3D      | maxInstances, enablePerInstanceColor, material.type/color (bulk write\*/flush from scripts)        |
-| DirectionalLightNode | color, intensity, castShadow                                                                       |
+| DirectionalLightNode | color, intensity, castShadow, shadowCameraSize, shadowCameraFar, shadow\*                          |
 | AmbientLightNode     | color, intensity (flat fill, no shadows)                                                           |
 | HemisphereLightNode  | skyColor, groundColor, intensity                                                                   |
-| PointLightNode       | color, intensity, distance, decay                                                                  |
-| SpotLightNode        | color, intensity, distance, angle, penumbra                                                        |
+| PointLightNode       | color, intensity, distance, decay, castShadow, shadow\*                                            |
+| SpotLightNode        | color, intensity, distance, angle, penumbra, castShadow, shadow\*                                  |
 | Button2D             | width, height, backgroundColor, buttonAction, slideInPress, textureNormal/Hover/Pressed/Disabled, sliceBorder\* |
 | Slider2D             | width, minValue, maxValue, value, textureTrack/Fill/Thumb, sliceBorder\*                           |
 | Joystick2D           | enabled, radius, floating, slideInPress, axisHorizontal, axisVertical                              |

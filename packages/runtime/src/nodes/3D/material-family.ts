@@ -1,9 +1,11 @@
 import {
+  AdditiveBlending,
   Color,
   Material,
   MeshBasicMaterial,
   MeshLambertMaterial,
   MeshStandardMaterial,
+  NormalBlending,
 } from 'three';
 
 /**
@@ -71,6 +73,38 @@ export const materialFamilyOf = (material: unknown): GeometryMaterialType | null
     return 'basic';
   }
   return null;
+};
+
+/** How a mesh mixes with what is behind it: painted over it, or added to it as light. */
+export const GEOMETRY_BLENDINGS = ['normal', 'additive'] as const;
+export type GeometryBlending = (typeof GEOMETRY_BLENDINGS)[number];
+
+/** Coerce an authored value to a blending, falling back to `normal`. */
+export const asGeometryBlending = (value: unknown): GeometryBlending =>
+  value === 'additive' ? 'additive' : 'normal';
+
+/**
+ * Put opacity and blending on a material with what follows from them: a see-through surface writes
+ * no depth (it would cut out what is behind it), and added light takes no fog (each layer would add
+ * the fog's colour again).
+ *
+ * Only a change of kind asks three for another program: a fade within (0, 1) costs a uniform.
+ */
+export const applyTransparency = (
+  material: Material,
+  opacity: number,
+  blending: GeometryBlending
+): void => {
+  const additive = blending === 'additive';
+  const transparent = additive || opacity < 1;
+  const mode = additive ? AdditiveBlending : NormalBlending;
+  const sameKind = material.transparent === transparent && material.blending === mode;
+  material.opacity = opacity;
+  material.transparent = transparent;
+  material.blending = mode;
+  material.depthWrite = !transparent;
+  (material as Material & { fog: boolean }).fog = !additive;
+  if (!sameKind) material.needsUpdate = true;
 };
 
 /**

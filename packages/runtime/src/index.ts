@@ -22,6 +22,7 @@ export type { PaintPolicy } from './core/PaintGate';
 export * from './core/runtime-time';
 export * from './core/RuntimeRenderer';
 export * from './core/PostProcessingPipeline';
+export { flatPass } from './core/flat-pass';
 export * from './core/InputService';
 export * from './core/SceneService';
 export * from './core/TextureResource';

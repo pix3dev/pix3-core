@@ -521,6 +521,29 @@ describe('ViewportRendererService', () => {
     expect(editorDirectionalLight.visible).toBe(true);
   });
 
+  it('draws the 2D layer without the fog and tone mapping of the scene', () => {
+    const service = new ViewportRendererService();
+    const scene = new THREE.Scene();
+    const fog = (scene.fog = new THREE.Fog('#fff'));
+    const camera = new THREE.OrthographicCamera();
+    const drawn: unknown[] = [];
+    const renderer = {
+      toneMapping: THREE.ACESFilmicToneMapping,
+      clearDepth: () => {},
+      render: (...args: unknown[]) => drawn.push([...args, scene.fog, renderer.toneMapping]),
+    } as unknown as THREE.WebGLRenderer;
+
+    (
+      service as unknown as {
+        draw2DLayer: (gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => void;
+      }
+    ).draw2DLayer(renderer, scene, camera);
+
+    expect(drawn).toEqual([[scene, camera, null, THREE.NoToneMapping]]);
+    expect(scene.fog).toBe(fog);
+    expect(renderer.toneMapping).toBe(THREE.ACESFilmicToneMapping);
+  });
+
   it('only requires full scene sync when the active scene id changes', () => {
     const service = new ViewportRendererService();
 

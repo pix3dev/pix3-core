@@ -233,6 +233,27 @@ describe('a press is settled before anything ticks', () => {
     pick.mockRestore();
   });
 
+  it('a board tap stays one when the same mouse is down on a button before the next frame', () => {
+    add(button());
+    act('down', -80, 0, { mouse: true });
+    pointer('up', -80, 0, { mouse: true });
+    act('down', 0, 0, { mouse: true });
+    act('up', 0, 0, { mouse: true });
+    expect(board.gestures).toMatchObject([{ type: 'tap', at: { x: -80, y: 0 } }]);
+  });
+
+  it('a mouse that moves on after the release is over nothing, and the press is forgotten', () => {
+    add(button());
+    act('down', 0, 0, { mouse: true });
+    pointer('up', 0, 0, { mouse: true });
+    act('move', -40, 0, { mouse: true });
+    expect(input.isPointerOverUI(1)).toBe(true);
+    act('move', -80, 0, { mouse: true });
+    expect(input.pointerEvents).toEqual([]);
+    expect(input.isPointerOverUI(1)).toBe(false);
+    expect(input.isHoveringUI).toBe(false);
+  });
+
   it('answers isHoveringUI for a resting mouse, walls and lists included', () => {
     add(list(), 0, 0);
     act('move', 0, 0, { mouse: true });
@@ -293,6 +314,19 @@ describe('who is on top', () => {
     expect(press(row)).toBe(true);
     under.visible = true;
     container.visible = false;
+    expect(press(under)).toBe(true);
+  });
+
+  it('a row goes before its list, over what the list covers, whatever the three z are', () => {
+    const under = add(watched(button()));
+    const container = add(list({ zIndex: 1 }));
+    const lower = add(watched(button({ zIndex: -3 })), 0, 0, contentOf(container));
+    expect(press(lower)).toBe(true);
+    const row = add(watched(button({ zIndex: -2 })), 0, 0, contentOf(container));
+    add(watched(button({ zIndex: -4 })), 0, 0, contentOf(container));
+    expect(press(row)).toBe(true);
+    expect(seen.get(under)).toEqual([]);
+    under.zIndex = 2;
     expect(press(under)).toBe(true);
   });
 
@@ -479,6 +513,27 @@ describe('slideInPress', () => {
     // Whose the press was at the start does not change.
     expect(board.over.every(([, over]) => !over)).toBe(true);
   });
+
+  it.each([false, true])(
+    'a key that shrinks when pressed keeps a still finger from the key under it (added last: %s)',
+    underLast => {
+      const under = button({ width: 100, slideInPress: true });
+      const key = button({ slideInPress: true, zIndex: 1 });
+      for (const node of underLast ? [key, under] : [under, key]) add(node);
+      const white = signalsOf(under);
+      const black = signalsOf(key);
+      key.onPressed = () => key.scale.setScalar(0.8);
+      key.onReleased = () => key.scale.setScalar(1);
+      act('down', 29, 0);
+      frame(6);
+      act('up', 29, 0);
+      expect([black, white]).toEqual([['pressed', 'released', 'click'], []]);
+      act('down', 29, 0);
+      act('move', 40, 0);
+      frame(3);
+      expect(white).toEqual(['pressed']);
+    }
+  );
 
   const origins: Array<[string, () => Node2D]> = [
     ['a wall', () => wall(40, 40)],
@@ -809,6 +864,29 @@ describe('a press area is the picture', () => {
     const pressed = signalsOf(node);
     node.onPressed = () => node.scale.setScalar(0.8);
     node.onReleased = () => node.scale.setScalar(1);
+    act('down', 29, 0);
+    frame(3);
+    act('up', 29, 0);
+    expect(pressed).toEqual(['pressed', 'released', 'click']);
+  });
+
+  it('a second finger beside a button that shrank gets what is drawn there', () => {
+    const below = signalsOf(add(button({ width: 100 })));
+    const node = add(button());
+    const pressed = signalsOf(node);
+    node.onPressed = () => node.scale.setScalar(0.5);
+    act('down', 29, 0);
+    act('down', -25, 0, { id: 2 });
+    expect(below).toEqual(['pressed']);
+    act('up', -25, 0, { id: 2 });
+    act('up', 29, 0);
+    expect(pressed).toEqual(['pressed', 'released', 'click']);
+  });
+
+  it('a row of a list that shrinks when pressed keeps a finger at its edge', () => {
+    const row = add(button(), 0, 0, contentOf(add(list())));
+    const pressed = signalsOf(row);
+    row.onPressed = () => row.scale.setScalar(0.8);
     act('down', 29, 0);
     frame(3);
     act('up', 29, 0);

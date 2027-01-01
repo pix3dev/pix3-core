@@ -15,6 +15,7 @@ import type {
   SSAOEffect,
 } from 'postprocessing';
 import type { PostProcessConfig } from '../nodes/PostProcess';
+import { flatPass } from './flat-pass';
 
 type PostprocessingModule = typeof import('postprocessing');
 type PostprocessingModuleLoader = () => Promise<PostprocessingModule>;
@@ -287,7 +288,10 @@ export class PostProcessingPipeline {
         this.clearDepthPass = null;
       }
 
-      this.render2DPass = new pp.RenderPass(scene, orthoCamera);
+      const pass2D = new pp.RenderPass(scene, orthoCamera);
+      const render = pass2D.render.bind(pass2D);
+      pass2D.render = (...args) => flatPass(this.renderer, scene, () => render(...args));
+      this.render2DPass = pass2D;
       // Base band clears (color+depth) and paints the scene background; a
       // composited band keeps the 3D color and skips the background.
       this.render2DPass.clearPass.enabled = isBaseBand;

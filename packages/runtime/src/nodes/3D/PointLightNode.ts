@@ -3,8 +3,9 @@ import { Node3D, type Node3DProps } from '../Node3D';
 import type { PropertySchema } from '../../fw/property-schema';
 import { defineProperty, mergeSchemas } from '../../fw/property-schema';
 import { installReactiveSchemaProperties } from '../../fw/reactive-schema-properties';
+import { applyLightShadow, lightShadowSchema, type LightShadowProps } from './light-shadow';
 
-export interface PointLightNodeProps extends Omit<Node3DProps, 'type'> {
+export interface PointLightNodeProps extends Omit<Node3DProps, 'type'>, LightShadowProps {
   color?: string;
   intensity?: number;
   distance?: number;
@@ -24,6 +25,7 @@ export class PointLightNode extends Node3D {
 
     this.light = new PointLight(color, intensity, distance, decay);
     this.light.castShadow = props.castShadow ?? true;
+    applyLightShadow(this.light.shadow, props);
     this.add(this.light);
 
     // The group carries three.js's own flag, which nothing reads: it starts as the light's, and
@@ -74,8 +76,12 @@ export class PointLightNode extends Node3D {
             node.light.castShadow = node.castShadow;
           },
         }),
+        ...lightShadowSchema(),
       ],
-      groups: { Light: { label: 'Light', expanded: true } },
+      groups: {
+        Light: { label: 'Light', expanded: true },
+        Shadow: { label: 'Shadow', expanded: false },
+      },
     };
 
     return mergeSchemas(base, props);

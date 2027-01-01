@@ -286,6 +286,7 @@ export class PaintGate {
       for (const key in shadow)
         if (typeof shadow[key] === 'number') this.num(shadow[key] as number);
       this.value(shadow.mapSize, 0);
+      this.list((shadow.camera as Camera).projectionMatrix.elements); // its box, near and far
     }
     const sh = l.sh as { coefficients: unknown[] } | undefined;
     if (sh) this.value(sh.coefficients, 0);

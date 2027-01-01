@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ACESFilmicToneMapping,
+  Fog,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
@@ -11,6 +13,8 @@ import {
   WebGLRenderer,
   type Material,
 } from 'three';
+import { GeometryMesh } from '../nodes/3D/GeometryMesh';
+import { flatPass } from './flat-pass';
 import { ProgramKeeper } from './program-keeper';
 
 /** three's real renderer over a GL that draws nothing: its own books decide which program is used. */
@@ -99,6 +103,48 @@ describe('the shader warm-up on the real three.js renderer', () => {
     expect(program).toBeDefined();
     expect(programOf(plain.material as Material)).toBe(program);
     expect(gl.info.programs).toHaveLength(linked);
+  });
+
+  it('links one program for a 2D material, whatever fog and tone mapping the scene has', () => {
+    const gl = realRenderer();
+    gl.toneMapping = ACESFilmicToneMapping;
+    const keeper = new ProgramKeeper(gl);
+    const scene = new Scene();
+    scene.fog = new Fog('#fff');
+    const camera = new PerspectiveCamera();
+    const flat = mesh(new MeshBasicMaterial());
+    const [program] = flatPass(gl, scene, () => keeper.hold([flat], camera, scene));
+    const linked = gl.info.programs!.length;
+    scene.add(flat);
+    flatPass(gl, scene, () => gl.render(scene, camera));
+    const now = (): unknown =>
+      (gl.properties.get(flat.material) as { currentProgram?: unknown }).currentProgram;
+    expect(now()).toBe(program);
+    expect(gl.info.programs).toHaveLength(linked);
+    gl.render(scene, camera); // what the 2D pass used to do
+    expect(now()).not.toBe(program);
+  });
+
+  it('links nothing while a GeometryMesh fades between 0 and 1', () => {
+    const { gl, draw } = harness();
+    const node = new GeometryMesh({
+      id: 'glass',
+      name: 'Glass',
+      geometry: 'box',
+      material: { type: 'basic', opacity: 0.999 },
+    });
+    const glass = node.renderMesh!;
+    glass.frustumCulled = false;
+    draw(glass);
+    const linked = gl.info.programs!.map(program => program.id);
+    for (const opacity of [0.7, 0.3, 0]) {
+      node.opacity = opacity;
+      draw(glass);
+      expect(gl.info.programs!.map(program => program.id)).toEqual(linked);
+    }
+    node.opacity = 1; // opaque is another program
+    draw(glass);
+    expect(gl.info.programs!.map(program => program.id)).not.toEqual(linked);
   });
 
   it('leaves the material free to take other uniforms before its first draw', () => {

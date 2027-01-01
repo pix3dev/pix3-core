@@ -223,7 +223,7 @@ version: 1.0.0
 root:
   - id: inner-root
     type: Node3D
-    groups: [inner-root]
+    groups: [inner-root, wheels]
     children:
       - id: inner-child
         type: Node3D
@@ -238,7 +238,7 @@ root:
     children:
       - id: nested
         instance: res://prefabs/inner.pix3scene
-        groups: [axles]
+        groups: [axles, wheels]
 `;
     const sceneText = `
 version: 1.0.0
@@ -281,7 +281,7 @@ root:
     const savedRoot = savedDoc.root[0];
     expect(savedRoot.instance).toBeUndefined();
     expect(savedRoot.children?.[0]?.instance).toBe('res://prefabs/inner.pix3scene');
-    // Its own prefab's groups stay in that prefab's file.
-    expect(savedRoot.children?.[0]?.groups).toEqual(['axles']);
+    // Its own prefab's groups stay in that prefab's file; one the outer prefab names too is its own.
+    expect(savedRoot.children?.[0]?.groups).toEqual(['axles', 'wheels']);
   });
 });

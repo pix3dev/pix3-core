@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ACESFilmicToneMapping,
   BufferGeometry,
+  Fog,
   Group,
   Mesh,
   MeshBasicMaterial,
   type Camera,
   type Material,
   type Object3D,
+  type Scene,
 } from 'three';
 import { AudioService } from './AudioService';
 import { AssetLoader } from './AssetLoader';
@@ -104,6 +107,28 @@ describe('SceneRunner shader warm-up', () => {
     compiled.length = 0;
     await vi.advanceTimersByTimeAsync(3000);
     expect(compiled).toEqual([]);
+  });
+
+  it('compiles the 2D layer as it is drawn: without the fog and tone mapping of the scene', () => {
+    const { inner } = harness();
+    const renderer = (inner as unknown as { renderer: RuntimeRenderer }).renderer;
+    renderer.toneMapping = ACESFilmicToneMapping;
+    const seen: Record<string, unknown> = {};
+    renderer.getWebGLRenderer().compile = ((list: Object3D, _: Camera, scene: Scene) =>
+      list.traverse(o => {
+        const { name } = (o as Mesh).material as Material;
+        seen[name] = [scene.fog !== null, renderer.toneMapping !== 0];
+      })) as never;
+    const world = new NodeBase({ id: 'world', type: 'Group', name: 'world' });
+    const hud = new Node2D({ id: 'hud' });
+    world.add(mesh('3d'));
+    hud.add(mesh('2d'));
+    const camera = new Camera3D({ id: 'camera' });
+    inner.scene.add(camera, world, hud);
+    (inner.scene as Scene).fog = new Fog('#fff');
+    inner.runtimeGraph = { rootNodes: [camera, world, hud] } as unknown as SceneGraph;
+    inner.warmUpShaders();
+    expect(seen).toEqual({ '3d': [true, true], '2d': [false, false] });
   });
 
   it('keeps an onStart request for the first frame, though its objects are freed by then', async () => {

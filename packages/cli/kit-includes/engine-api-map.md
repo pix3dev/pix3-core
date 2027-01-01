@@ -27,10 +27,11 @@ the rest. Everything named exists and is exported from `@pix3/runtime`; search t
   `Label2D`, `Button2D`, `Slider2D`, `Checkbox2D`, `Bar2D`, `Joystick2D`, `InventorySlot2D`,
   `ScrollContainer2D`, `Camera2D`, `CanvasLayer2D` (HUD layer, drawn after post-fx, never
   blooms), `SpineSkeleton2D`.
-- 3D node types: `Node3D`, `Camera3D`, `VirtualCamera3D`, `GeometryMesh`, `MeshInstance`,
+- 3D node types: `Node3D`, `Camera3D`, `VirtualCamera3D`, `GeometryMesh` (glass and fades by `opacity`,
+  light by `blending: 'additive'`: set them on the node, not on its material), `MeshInstance`,
   `InstancedMesh3D`, `Sprite3D`, `AnimatedSprite3D`, `Particles3D`, lights (`Ambient`,
-  `Hemisphere`, `Directional`, `Point`, `Spot`), `PostProcess` (bloom / vignette /
-  chromatic aberration; `affect2D: true` for 2D scenes), `AudioPlayer`.
+  `Hemisphere`; `Directional`, `Point`, `Spot` with shadow size, bias, softness), `PostProcess`
+  (bloom / vignette / chromatic aberration; `affect2D: true` for 2D scenes), `AudioPlayer`.
 
 ## `this.scene` (`SceneService`)
 

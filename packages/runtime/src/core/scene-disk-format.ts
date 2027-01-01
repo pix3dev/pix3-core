@@ -271,6 +271,8 @@ const TYPE_SPECS: Readonly<Record<string, TypeSpec>> = {
           color: { schemaName: 'color' },
           roughness: { schemaName: 'roughness' },
           metalness: { schemaName: 'metalness' },
+          opacity: { schemaName: 'opacity' },
+          blending: { schemaName: 'blending' },
           aoMap: { kind: 'resource-path' },
           aoMapIntensity: { schemaName: 'aoMapIntensity' },
           map: { kind: 'resource-path' },

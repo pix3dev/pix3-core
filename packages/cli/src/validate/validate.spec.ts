@@ -299,6 +299,47 @@ describe('level 1: node types and properties', () => {
     expect(unknown[4].fix).toBe('move it to properties.material.color');
   });
 
+  it('a GeometryMesh takes opacity and blending under material, in range', async () => {
+    const mesh = (id: string, properties: string) =>
+      `  - id: ${id}\n    type: GeometryMesh\n    properties: { ${properties} }\n`;
+    const report = await run({
+      'scenes/a.pix3scene': scene(
+        mesh('good', 'material: { opacity: 0.4, blending: additive }') +
+          mesh('flat', 'opacity: 0.4') +
+          mesh('bad', 'material: { opacity: 4, blending: multiply }')
+      ),
+    });
+    expect(report.diagnostics.filter(d => d.nodeId === 'good')).toEqual([]);
+    expect(report.diagnostics.find(d => d.nodeId === 'flat')?.fix).toBe(
+      'move it to properties.material.opacity'
+    );
+    expect(report.diagnostics.filter(d => d.nodeId === 'bad').map(d => d.path)).toEqual([
+      'root[2].properties.material.blending',
+      'root[2].properties.material.opacity',
+    ]);
+  });
+
+  it('W_PROPERTY_RANGE: a shadow map or a shadow distance too small to draw', async () => {
+    const light = (type: string, properties: string) =>
+      `  - id: ${type}\n    type: ${type}\n    properties: { ${properties} }\n`;
+    const report = await run({
+      'scenes/a.pix3scene': scene(
+        light('DirectionalLightNode', 'shadowCameraFar: 0, shadowMapSize: -5') +
+          light('SpotLightNode', 'shadowMapSize: 0') +
+          light('PointLightNode', 'shadowMapSize: 64')
+      ),
+    });
+    expect(
+      find(report, 'W_PROPERTY_RANGE')
+        .map(d => d.path)
+        .sort()
+    ).toEqual([
+      'root[0].properties.shadowCameraFar',
+      'root[0].properties.shadowMapSize',
+      'root[1].properties.shadowMapSize',
+    ]);
+  });
+
   it('W_WRITE_ONLY_PROPERTY: saved by the editor, not read back (Label2D.texturePath)', async () => {
     const report = await run({
       'sprites/skin.png': PNG,

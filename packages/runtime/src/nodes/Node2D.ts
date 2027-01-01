@@ -131,6 +131,12 @@ export interface Node2DProps extends Omit<NodeBaseProps, 'type'> {
 /** Godot-compatible bound for {@link Node2D.zIndex}. */
 export const Z_INDEX_LIMIT = 4096;
 
+/** What takes a press at a point, and the node whose place in the paint order it has there. */
+interface PressCandidate {
+  readonly node: Node2D;
+  readonly at: Node2D;
+}
+
 export class Node2D extends NodeBase {
   /** Shared scratch for pointer unprojection (single-threaded, reused per call). */
   private static readonly scratchUnproject = new Vector3();
@@ -773,32 +779,38 @@ export class Node2D extends NodeBase {
     screenX: number,
     screenY: number
   ): Node2D | null {
-    let top: Node2D | null = null;
-    let region: Node2D | null = null;
-    let regionIsLater = false;
-    for (const root of roots) {
-      root.traverseVisible(node => {
-        if (!(node instanceof Node2D) || !node.acceptsPressAt(screenX, screenY)) return;
-        const best = node.isPressRegion ? region : top;
-        if (best && node.comparePaintOrder(best) < 0) return;
-        regionIsLater = node.isPressRegion;
-        if (node.isPressRegion) region = node;
-        else top = node;
-      });
-    }
-    return Node2D.topOfRegion(top, region, regionIsLater);
+    let best: PressCandidate | null = null;
+    for (const root of roots) best = Node2D.pressCandidateIn(root, screenX, screenY, best);
+    return best?.node ?? null;
   }
 
-  /** The list or what is in front of it: a row of its own always is, by z or not. */
-  private static topOfRegion(
-    top: Node2D | null,
-    region: Node2D | null,
-    regionIsLater: boolean
-  ): Node2D | null {
-    if (!top || !region) return top ?? region;
-    for (let above = top.parent; above; above = above.parent) if (above === region) return top;
-    const order = region.comparePaintOrder(top);
-    return order > 0 || (order === 0 && regionIsLater) ? region : top;
+  /** The best of `best` and what stands in `object`. */
+  private static pressCandidateIn(
+    object: Object3D,
+    screenX: number,
+    screenY: number,
+    best: PressCandidate | null
+  ): PressCandidate | null {
+    if (!object.visible) return best;
+    const node =
+      object instanceof Node2D && object.acceptsPressAt(screenX, screenY) ? object : null;
+    const region = node?.isPressRegion ? node : null;
+    // The rows of a list compete among themselves; the best stands at least as high as its list.
+    let inner = region ? null : best;
+    if (node && !region) inner = Node2D.upperCandidate(inner, { node, at: node });
+    for (const child of object.children) {
+      inner = Node2D.pressCandidateIn(child, screenX, screenY, inner);
+    }
+    if (!region) return inner;
+    const at = inner && inner.at.comparePaintOrder(region) >= 0 ? inner.at : region;
+    return Node2D.upperCandidate(best, { node: inner?.node ?? region, at });
+  }
+
+  private static upperCandidate(
+    best: PressCandidate | null,
+    later: PressCandidate
+  ): PressCandidate {
+    return best && later.at.comparePaintOrder(best.at) < 0 ? best : later;
   }
 
   /** @internal {@link pressTargetIn} over the scene; over this node's own tree without one. */

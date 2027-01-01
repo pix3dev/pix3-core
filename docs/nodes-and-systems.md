@@ -143,7 +143,7 @@ cost is per skeleton per frame, so budget dozens, not hundreds. Full property ta
 
 **3D content**
 
-- `GeometryMesh` — a primitive or a procedural shape (`extrude`, `lathe`, `tube`, `roundedBox`) with modifiers (`mirror`, `array`, `taper`, `twist`, `bend`, `noise`), flat/smooth shading and vertex colours; supports **shader effects** (§4) and baked/realtime AO. A model of many parts: `core:MergeStatic` (one draw call, light/shadow/AO baked into vertex colours); look at it with `pix3 render`.
+- `GeometryMesh` — a primitive or a procedural shape (`extrude`, `lathe`, `tube`, `roundedBox`) with modifiers (`mirror`, `array`, `taper`, `twist`, `bend`, `noise`), flat/smooth shading and vertex colours, see-through (`material.opacity`, faded by a tween, `hide()` or a clip) or drawn as light (`material.blending: additive`); supports **shader effects** (§4) and baked/realtime AO. A model of many parts: `core:MergeStatic` (one draw call, light/shadow/AO baked into vertex colours); look at it with `pix3 render`.
 - `MeshInstance` — a loaded model (glTF). `InstancedMesh3D` — GPU-instanced copies for crowds.
 - `Sprite3D`, `AnimatedSprite3D` — billboarded sprites in 3D.
 - `Particles3D` — GPU-ish particle system with trails + sub-emitters + world/local sim.
@@ -153,6 +153,8 @@ cost is per skeleton per frame, so budget dozens, not hundreds. Full property ta
 - `Camera3D` — the single render camera (attach `core:CameraBrain` for blending).
 - `VirtualCamera3D` — non-rendering "virtual camera" rigs selected by priority (§4 Camera system).
 - `DirectionalLightNode`, `PointLightNode`, `SpotLightNode`, `AmbientLightNode`, `HemisphereLightNode`.
+  The first three cast shadows, tuned on the node (`shadowMapSize`, `shadowBias`, `shadowNormalBias`,
+  `shadowRadius`, `shadowIntensity`; a sun's box `shadowCameraSize` / `shadowCameraFar`).
 
 **Other**
 
@@ -351,6 +353,10 @@ serialize with the node and render in the editor viewport too. Custom effects:
 Add a `PostProcess` node to enable an EffectComposer pass (bloom / vignette /
 chromatic aberration / AO modes). **Use:** drop one `PostProcess` node; configure
 its properties. Pure-2D scenes can opt 2D in via `affect2D`.
+
+Fog and tone mapping a script sets on the three.js `Scene` and renderer are the look of the 3D world
+only: every pass of the 2D layer and the HUD overlay, in the composer too, is drawn without them
+(`core/flat-pass.ts`). An orthographic `Camera3D` is 3D and keeps them.
 
 ### Localization (i18n)
 
@@ -602,8 +608,8 @@ Every finger has a press of its own. What follows from it:
 **The press area is the picture**, through every scale and rotation above the control, as it
 is drawn in that frame. A button popping in from scale 0 answers to what is there of it, and
 at 0 to nothing: it must not take a tap meant for what the player still sees under it. A
-held control does not get smaller than it was when it was pressed, so a squash on press keeps the
-finger. A control class of your own measures `isPointInBounds` from
+held control does not get smaller for its finger than it was when it was pressed, so a squash on
+press keeps the finger; other fingers get what is drawn. A control class of your own measures `isPointInBounds` from
 `this.pressPoint(worldPoint)`, which is the point in the control's own units (or null).
 
 Hover follows the same topmost hit-test, rather than lighting every overlapping

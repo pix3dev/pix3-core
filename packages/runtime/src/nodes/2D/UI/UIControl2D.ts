@@ -377,12 +377,12 @@ export abstract class UIControl2D extends Node2D implements Interactive {
    * to what is there of it (null at 0: to nothing), like a wall or a clip; an invisible button must
    * not take a tap meant for what the player sees.
    *
-   * While the control is held it does not get smaller than it was when it was pressed: a squash on
-   * `pressed` would drop the finger near its edge.
+   * For the finger that holds it the control does not get smaller than it was when it was pressed: a
+   * squash on `pressed` would drop the finger near its edge.
    */
   protected pressPoint(worldPoint: Vector2): Vector2 | null {
     const own = this.worldPointToOwn(worldPoint);
-    if (own && this.isPressed) {
+    if (own && this.isPressed && this.forHolder) {
       const { x, y } = this.measureWorldScale();
       own.x *= Math.min(1, x / this.pressedScale.x);
       own.y *= Math.min(1, y / this.pressedScale.y);
@@ -391,6 +391,17 @@ export abstract class UIControl2D extends Node2D implements Interactive {
   }
 
   private readonly pressedScale = new Vector2(1, 1);
+  private forHolder = false;
+
+  /** Run a hit test for the finger that holds this control (see {@link pressPoint}). */
+  private testForHolder(test: () => boolean): boolean {
+    this.forHolder = true;
+    try {
+      return test();
+    } finally {
+      this.forHolder = false;
+    }
+  }
 
   private measureWorldScale(): { x: number; y: number } {
     const m = this.matrixWorld.elements;
@@ -568,6 +579,12 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     if (!press?.primary) return false;
     const slidesIn = this.slideInPress && UIControl2D.givesToSlideIn(press.holder);
     if (press.holder !== this && !slidesIn) return false;
+    // A key that shrank when pressed still has its finger.
+    if (press.holder !== this && press.holder instanceof UIControl2D) {
+      if (press.holder.ownedPointerId === pointer.pointerId && press.holder.isStillUnder(pointer)) {
+        return false;
+      }
+    }
     // Nor from under what came up over this control since.
     if (this.hoverTargetOf(pointer) !== this) return false;
     this.input?.takeUIPress(pointer.pointerId, this);
@@ -632,7 +649,7 @@ export abstract class UIControl2D extends Node2D implements Interactive {
   private driveWithPointer(pointer: ResolvedPointer): boolean {
     // Sliding off, or something coming up over it, takes the press from a control; a held slider
     // goes on over anything, the backdrop of its own window too.
-    if (!this.capturesPointer() && this.hoverTargetOf(pointer) !== this) {
+    if (!this.capturesPointer() && !this.isStillUnder(pointer)) {
       this.cancelPointerInteraction();
       return true;
     }
@@ -663,7 +680,7 @@ export abstract class UIControl2D extends Node2D implements Interactive {
       end?.type === 'up'
         ? this.resolveCandidate({ pointerId: ownedPointerId, x: end.x, y: end.y, down: false })
         : null;
-    if (!released || (!this.capturesPointer() && this.hoverTargetOf(released) !== this)) {
+    if (!released || (!this.capturesPointer() && !this.isStillUnder(released))) {
       this.cancelPointerInteraction();
       return true;
     }
@@ -702,6 +719,13 @@ export abstract class UIControl2D extends Node2D implements Interactive {
     this.updatePointerState(chosen.worldX, chosen.worldY, false);
     this.currentPointerId = null;
     return true;
+  }
+
+  /** Whether the control is on top under the pointer it follows, or is about to. */
+  private isStillUnder(pointer: ResolvedPointer): boolean {
+    if (!this.isPressed) return this.hoverTargetOf(pointer) === this;
+    // Not the hit test shared by the controls: that one has the area as it is drawn.
+    return this.testForHolder(() => this.pressTargetAt(pointer.screenX, pointer.screenY) === this);
   }
 
   private hoverTargetOf({ pointerId, screenX, screenY }: ResolvedPointer): object | null {
@@ -885,7 +909,7 @@ export abstract class UIControl2D extends Node2D implements Interactive {
       return;
     }
 
-    const isInBounds = this.showsAt(pointerPos);
+    const isInBounds = this.testForHolder(() => this.showsAt(pointerPos));
     // While a capturing control is held (a slider being dragged), leaving the bounds must not
     // cancel the press — the drag follows the finger past the track's edge, like every native
     // slider. Non-capturing controls keep the old "slide off to cancel" behaviour.

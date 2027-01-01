@@ -1,4 +1,4 @@
-import { WebGLRenderer, Scene, Camera, PCFShadowMap } from 'three';
+import { WebGLRenderer, Scene, Camera, PCFShadowMap, type ToneMapping } from 'three';
 
 export interface RuntimeRendererOptions {
   antialias?: boolean;
@@ -64,6 +64,15 @@ export class RuntimeRenderer {
    * `EffectComposer` (see {@link ./PostProcessingPipeline}). */
   getWebGLRenderer(): WebGLRenderer {
     return this.renderer;
+  }
+
+  /** The WebGL renderer's own, for `flatPass`. */
+  get toneMapping(): ToneMapping {
+    return this.renderer.toneMapping;
+  }
+
+  set toneMapping(toneMapping: ToneMapping) {
+    this.renderer.toneMapping = toneMapping;
   }
 
   /**

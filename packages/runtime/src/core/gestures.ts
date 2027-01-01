@@ -125,7 +125,14 @@ export class GestureTracker {
     const claimed = (pointerId: number): boolean => input?.isPointerOverUI(pointerId) === true;
     // The engine's own UI is settled before anything ticks. An overlay of the game's registers the
     // finger in its own tick, maybe a frame after the press arrived: ask while the press is held.
-    for (const [pointerId, held] of this.presses) if (claimed(pointerId)) held.ui = true;
+    const askUI = (pointerId: number, press: Press): void => {
+      // A mouse released and down again in one frame: the answer is about the new press.
+      const replaced =
+        press.frame !== this.frame &&
+        events.some(event => event.type === 'down' && event.pointerId === pointerId);
+      if (!replaced && claimed(pointerId)) press.ui = true;
+    };
+    for (const [pointerId, held] of this.presses) askUI(pointerId, held);
     for (const event of events) {
       if (event.type === 'down') {
         this.presses.set(event.pointerId, {
@@ -153,7 +160,7 @@ export class GestureTracker {
       const dy = event.y - downY;
       // In CSS px, so a threshold means the same at any device pixel ratio.
       const travel = Math.hypot(dx, dy) / scale;
-      if (claimed(event.pointerId)) press.ui = true;
+      askUI(event.pointerId, press);
       if (!press.swiped && travel >= this.swipeMinPx) {
         press.swiped = true;
       }
